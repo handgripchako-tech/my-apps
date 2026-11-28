@@ -175,6 +175,8 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
   String? error;
   List<Entry> entries = [];
   final Map<String, double> progress = {}; // tag -> 0..1
+  final Map<String, File> waitInstall = {}; // 裏で取り終わり、戻ったら入れるもの
+  DateTime _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
   SharedPreferences? prefs;
 
   @override
@@ -192,7 +194,12 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && progress.isEmpty) load();
+    if (state != AppLifecycleState.resumed) return;
+    if (waitInstall.isNotEmpty) {
+      channel.invokeMethod('dl_clear').catchError((_) {});
+      _installWaiting();
+    }
+    if (progress.isEmpty) load();
   }
 
   Future<void> _init() async {
@@ -299,50 +306,135 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
     }
   }
 
+  /// APKを取る。大きいファイルは途中で切れやすいので、切れたら続きから取り直す（Range）。
+  /// 30秒データが来なければ切れたとみなして、つなぎ直す
   Future<File> _download(Entry e) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-    try {
-      final req = await client.getUrl(_u(e.url));
-      req.headers.set('User-Agent', 'chako-store');
-      final res = await req.close();
-      if (res.statusCode != 200) {
-        await res.drain();
-        throw 'ダウンロード失敗 (${res.statusCode})';
+    final file = File('${Directory.systemTemp.path}/${e.assetName}');
+    final total = e.size;
+    var got = file.existsSync() ? file.lengthSync() : 0;
+    if (total <= 0 || got > total) got = 0;
+    String last = '';
+    var lastShown = -1;
+    for (var attempt = 0; attempt < 40; attempt++) {
+      if (total > 0 && got == total) break;
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+      try {
+        final req = await client.getUrl(_u(e.url));
+        req.headers.set('User-Agent', 'chako-store');
+        if (got > 0) req.headers.set('Range', 'bytes=$got-');
+        final res = await req.close();
+        if (res.statusCode == 200) {
+          got = 0; // 続きに対応していないときは最初から
+        } else if (res.statusCode != 206) {
+          await res.drain();
+          throw 'ダウンロード失敗 (${res.statusCode})';
+        }
+        final t = total > 0 ? total : res.contentLength;
+        final sink = file.openWrite(mode: got > 0 ? FileMode.append : FileMode.write);
+        try {
+          await for (final chunk in res.timeout(const Duration(seconds: 30))) {
+            sink.add(chunk);
+            got += chunk.length;
+            final per = t > 0 ? (got * 1000 ~/ t) : 0;
+            if (per != lastShown && mounted) {
+              lastShown = per;
+              setState(() => progress[e.def.tag] = t > 0 ? got / t : 0);
+              _notifyProgress();
+            }
+          }
+        } finally {
+          await sink.close();
+        }
+        if (total <= 0) return file; // 大きさが分からないときは、最後まで来たら終わり
+      } catch (err) {
+        last = '$err';
+        if ('$err'.startsWith('ダウンロード失敗')) rethrow;
+        await Future.delayed(const Duration(seconds: 2));
+      } finally {
+        client.close(force: true);
       }
-      final total = e.size > 0 ? e.size : res.contentLength;
-      final file = File('${Directory.systemTemp.path}/${e.assetName}');
-      final sink = file.openWrite();
-      var got = 0;
-      await for (final chunk in res) {
-        sink.add(chunk);
-        got += chunk.length;
-        if (total > 0 && mounted) setState(() => progress[e.def.tag] = got / total);
+    }
+    if (total > 0 && file.lengthSync() != total) {
+      throw 'ダウンロードが途中で止まりました。もう一度押すと続きから取ります（$last）';
+    }
+    return file;
+  }
+
+  String _nameOf(String tag) =>
+      entries.firstWhere((x) => x.def.tag == tag, orElse: () => Entry(AppDef(tag, tag, '', ''), '', '', '', 0, DateTime.now())).def.name;
+
+  /// 通知に今の進み具合を出す（0.7秒に1回まで）
+  void _notifyProgress({bool force = false}) {
+    if (progress.isEmpty) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_lastNotify).inMilliseconds < 700) return;
+    _lastNotify = now;
+    final vals = progress.values.toList();
+    final per = (vals.reduce((a, b) => a + b) / vals.length * 100).round().clamp(0, 100);
+    final title = progress.length == 1
+        ? '${_nameOf(progress.keys.first)}をダウンロード中'
+        : '${progress.length}件をダウンロード中';
+    channel.invokeMethod('dl_update', {'title': title, 'text': '$per%', 'percent': per}).catchError((_) {});
+  }
+
+  bool get _isFront =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  Future<void> _installFile(Entry e, File f) async {
+    await prefs?.setString(
+        'pending_${e.def.tag}', '${e.assetId}|${DateTime.now().millisecondsSinceEpoch}');
+    final r = await channel.invokeMethod('install', {'path': f.path});
+    if (r == 'need_permission' && mounted) {
+      _toast('「この提供元のアプリを許可」をオンにして、もう一度押してください');
+    }
+  }
+
+  Future<void> _installWaiting() async {
+    final tags = waitInstall.keys.toList();
+    for (final tag in tags) {
+      final f = waitInstall.remove(tag);
+      final e = entries.where((x) => x.def.tag == tag).firstOrNull;
+      if (f == null || e == null || !f.existsSync()) continue;
+      try {
+        await _installFile(e, f);
+      } catch (err) {
+        _toast('$err');
       }
-      await sink.close();
-      if (e.size > 0 && file.lengthSync() != e.size) {
-        throw 'ファイルが途中で切れました。もう一度試してください';
-      }
-      return file;
-    } finally {
-      client.close();
     }
   }
 
   Future<void> install(Entry e) async {
     if (progress.containsKey(e.def.tag)) return;
     setState(() => progress[e.def.tag] = 0);
+    // 裏に回っても止まらないように、通知付きで動かし続ける
+    channel.invokeMethod('dl_start', {'title': '${e.def.name}をダウンロード中', 'text': '0%'}).catchError((_) {});
     try {
       final f = await _download(e);
-      await prefs?.setString(
-          'pending_${e.def.tag}', '${e.assetId}|${DateTime.now().millisecondsSinceEpoch}');
-      final r = await channel.invokeMethod('install', {'path': f.path});
-      if (r == 'need_permission' && mounted) {
-        _toast('「この提供元のアプリを許可」をオンにして、もう一度押してください');
+      if (_isFront) {
+        await _installFile(e, f);
+      } else {
+        // 裏ではインストール画面を出せないので、戻ってきたら出す
+        waitInstall[e.def.tag] = f;
+        channel.invokeMethod('dl_done', {
+          'title': '${e.def.name}のダウンロード完了',
+          'text': 'タップしてインストール',
+        }).catchError((_) {});
       }
     } catch (err) {
       _toast('$err');
+      if (!_isFront) {
+        channel.invokeMethod('dl_done', {
+          'title': '${e.def.name}のダウンロード失敗',
+          'text': 'ストアを開いて、もう一度押すと続きから取ります',
+        }).catchError((_) {});
+      }
     } finally {
       if (mounted) setState(() => progress.remove(e.def.tag));
+      if (progress.isEmpty) {
+        channel.invokeMethod('dl_stop').catchError((_) {});
+      } else {
+        _notifyProgress(force: true);
+      }
     }
   }
 
