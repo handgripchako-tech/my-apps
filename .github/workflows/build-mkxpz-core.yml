@@ -1,0 +1,74 @@
+name: build-mkxpz-core
+
+# ツクールXP/VX/VX Ace 用の mkxp-z（RetroArch用部品）を Android arm64 向けにビルドする
+on:
+  push:
+    paths:
+      - 'mkxpz-core/**'
+      - '.github/workflows/build-mkxpz-core.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 元のソースを取ってくる（決めた版）
+        run: |
+          set -e
+          SHA=$(tr -d ' \n' < mkxpz-core/UPSTREAM_COMMIT)
+          mkdir upstream && cd upstream
+          git init -q
+          git remote add origin https://github.com/white-axe/mkxp-z
+          git fetch -q --depth 1 origin "$SHA"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
+          git log -1 --format='%H %ci %s'
+
+      - name: 道具を入れる（meson / cmake / ninja）
+        run: |
+          python3 -m pip install --user --break-system-packages meson ninja cmake
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: NDK を入れる
+        run: |
+          sdkmanager "ndk;28.0.13004108" > /dev/null
+          echo "NDK=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+
+      - name: ビルド（android-arm64）
+        working-directory: upstream
+        run: |
+          meson --version; cmake --version | head -1; ninja --version
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          make -f Makefile.libretro platform=android-arm64 \
+            ANDROID_NDK_CLANG="$TC" ANDROID_NDK_LLVM="$TC" NUMPROC=$(nproc) 2>&1 | tail -400
+          test -f mkxp-z_libretro_android.so
+          ls -la mkxp-z_libretro_android.so
+          "$TC/bin/llvm-strip" --strip-unneeded mkxp-z_libretro_android.so
+          ls -la mkxp-z_libretro_android.so
+
+      - name: 部品を保存
+        uses: actions/upload-artifact@v4
+        with:
+          name: mkxp-z_libretro_android
+          path: upstream/mkxp-z_libretro_android.so
+          retention-days: 7
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: mkxp-z部品
+          tag: mkxpz-core
+          status: failure
