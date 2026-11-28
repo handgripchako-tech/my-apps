@@ -36,6 +36,20 @@ jobs:
           python3 -m pip install --user --break-system-packages meson ninja cmake
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: 準備段階（stage1：Ruby を WebAssembly 経由で C に変換）
+        working-directory: upstream
+        run: |
+          set -e
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q automake libtool zip universal-ctags ruby > /dev/null
+          curl -sLo /tmp/wasi.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz
+          mkdir -p ~/wasi-sdk && tar -xzf /tmp/wasi.tgz -C ~/wasi-sdk --strip-components=1
+          curl -sLo /tmp/binaryen.tgz https://github.com/WebAssembly/binaryen/releases/download/version_126/binaryen-version_126-x86_64-linux.tar.gz
+          mkdir -p ~/binaryen && tar -xzf /tmp/binaryen.tgz -C ~/binaryen --strip-components=1
+          cd libretro
+          make -j $(nproc) WASI_SDK="$HOME/wasi-sdk" WASM_OPT="$HOME/binaryen/bin/wasm-opt" CTAGS="$(command -v ctags)" 2>&1 | tail -60
+          ls build/libretro-stage1 | head
+
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
