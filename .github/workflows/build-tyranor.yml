@@ -56,8 +56,6 @@ jobs:
           exit 1
 
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          build-root-directory: upstream
 
       - name: ビルド（Debug）
         working-directory: upstream
