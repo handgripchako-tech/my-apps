@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
   actions: write
+  actions: write
 
 jobs:
   build:
@@ -71,12 +72,29 @@ jobs:
           "$TC/bin/llvm-strip" --strip-unneeded mkxp-z_libretro_android.so
           ls -la mkxp-z_libretro_android.so
 
-      - name: 部品を保存
-        uses: actions/upload-artifact@v4
+      - name: 配る名前にする（-v連番）
+        run: cp upstream/mkxp-z_libretro_android.so mkxp-z_libretro_android-v${{ github.run_number }}.so
+
+      - name: 更新内容
+        uses: ./.github/actions/release-notes
         with:
-          name: mkxp-z_libretro_android
-          path: upstream/mkxp-z_libretro_android.so
-          retention-days: 7
+          paths: mkxpz-core .github/workflows/build-mkxpz-core.yml
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: mkxpz-core
+          apk: mkxp-z_libretro_android-v${{ github.run_number }}.so
+          title: 最新のmkxp-zコア（ツクールXP/VX/VXA）
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: mkxp-z部品
+          tag: mkxpz-core
+          status: success
 
       - name: ntfy 通知（失敗）
         if: failure()
