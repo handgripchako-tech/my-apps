@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 // native/pmd_wav.c の関数を呼ぶ
@@ -162,6 +163,16 @@ class Pmd {
 
   static const _selFile = 'selected_sf2.txt';
 
+  /// サーバーの SoundFont を選んだときの名前の頭（例: server:HiDef.sf2）。
+  /// ネイティブ側はこのファイルを見つけられないので、オフラインのときはスマホ内の音色で鳴る
+  static const serverPrefix = 'server:';
+
+  /// サーバーのアドレス（main.dart が入れる）。MIDIをサーバーで音にするときに使う
+  static String? serverBase;
+
+  /// サーバーで音にして AAC(.m4a) にしたとき、曲の名前(〇〇.wav → 〇〇.m4a)を差し替えてもらう
+  static void Function(String oldFn, String newFn)? onRenamed;
+
   /// 保存してある SoundFont の名前（同梱品が未展開でも一覧に出す）
   static Future<List<String>> soundFonts() async {
     final d = await libDir();
@@ -181,6 +192,7 @@ class Pmd {
     final sel = File('${d.path}/$_selFile');
     if (await sel.exists()) {
       final n = (await sel.readAsString()).trim();
+      if (n.startsWith(serverPrefix)) return n;
       if (n == _bundledSf2 || await File('${d.path}/$n').exists()) return n;
     }
     for (final n in await soundFonts()) {
@@ -344,6 +356,11 @@ class Pmd {
       }
       final src = srcFile(pd, _stemOf(fn));
       if (!await src.exists()) return null;
+      final m4a = File('${pd.path}/${_stemOf(fn)}.m4a');
+      if (fn != '${_stemOf(fn)}.m4a' && await m4a.exists()) {
+        onRenamed?.call(fn, '${_stemOf(fn)}.m4a');
+        return m4a.path;
+      }
       final running = _jobs[fn];
       if (running != null) return await running;
       final job = _render(pd, fn, src, wav);
@@ -360,6 +377,12 @@ class Pmd {
 
   static Future<String?> _render(
       Directory pd, String fn, File src, File wav) async {
+    // サーバーの SoundFont を選んでいる .mid は、サーバーで音にして AAC で受け取る
+    if (_isMid(src.path)) {
+      final m4a = await _serverRender(pd, fn, src);
+      if (m4a != null) return m4a;
+      // サーバーに届かないときは、スマホ内の音色で鳴らす
+    }
     // 途中のファイルは、掃除の対象にならない pmdsrc の中に書く
     final tmp = '${pd.path}/pmdsrc/$fn.tmp';
     final err = await toWav(src.path, tmp);
@@ -371,6 +394,56 @@ class Pmd {
     }
     await File(tmp).rename(wav.path);
     return wav.path;
+  }
+
+  static Future<String?> _serverRender(Directory pd, String fn, File src) async {
+    final base = serverBase;
+    if (base == null) return null;
+    final cur = await currentSoundFont();
+    if (!cur.startsWith(serverPrefix)) return null;
+    final stem = _stemOf(fn);
+    final dst = File('${pd.path}/$stem.m4a');
+    final part = File('${pd.path}/pmdsrc/$stem.m4a.part');
+    try {
+      final u = Uri.parse(base).replace(
+          path: '/music/api/midi_render',
+          queryParameters: {'sf': cur.substring(serverPrefix.length)});
+      final req = http.Request('POST', u)
+        ..headers['Content-Type'] = 'application/octet-stream'
+        ..bodyBytes = await src.readAsBytes();
+      final c = http.Client();
+      try {
+        final res = await c.send(req).timeout(const Duration(seconds: 15 * 60));
+        if (res.statusCode != 200) {
+          await res.stream.drain<void>();
+          return null;
+        }
+        final sink = part.openWrite();
+        try {
+          await sink.addStream(res.stream.timeout(const Duration(minutes: 3)));
+        } finally {
+          await sink.close();
+        }
+      } finally {
+        c.close();
+      }
+      if (await part.length() < 1024) {
+        await part.delete();
+        return null;
+      }
+      await part.rename(dst.path);
+      try {
+        final w = File('${pd.path}/$stem.wav');
+        if (await w.exists()) await w.delete();
+      } catch (_) {}
+      if (fn != '$stem.m4a') onRenamed?.call(fn, '$stem.m4a');
+      return dst.path;
+    } catch (_) {
+      try {
+        if (await part.exists()) await part.delete();
+      } catch (_) {}
+      return null;
+    }
   }
 
   /// PMD由来のWAVだけ消す(PMD本体があるので、また作れる)

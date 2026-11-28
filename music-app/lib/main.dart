@@ -330,6 +330,16 @@ class Api {
   }
 
   // リスト内の未測定の曲を、サーバーが裏で測っておく
+  /// サーバーにある SoundFont（HiDef など、スマホに入れるには大きいもの）
+  Future<List<String>> sfList() async {
+    try {
+      final j = await _get(_u('sf_list'), sec: 8);
+      return [for (final n in (j['sf'] as List? ?? const [])) n.toString()];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> measureList(String plId) async {
     try {
       await _get(_u('measure', {'pl': plId}), sec: 10);
@@ -493,7 +503,7 @@ class Offline {
         status = 'スマホ内の曲の音量を測定中';
         h.notifyUi();
         // WAV(PMD由来など)は端末内で測る (送らないので速く、オフラインでも可)。測れなければサーバーに送る
-        l = await Lufs.ofWav(path) ?? await h.api.uploadLufs(File(path), it.p.split('.').last);
+        l = await Lufs.ofWav(path) ?? await h.api.uploadLufs(File(path), path.split('.').last);
         if (!had) await Pmd.dropWav(phoneDir, fn0);
         if (l == null) break;
         seen[it.p] = l;
@@ -542,8 +552,13 @@ class Offline {
       final dot = fn.lastIndexOf('.');
       final stem = fn.substring(0, dot);
       final dst = File('${pd.path}/$stem.m4a');
-      if (Pmd.hasSrc(pd, fn) && await Pmd.ensureWav(pd, fn) == null) {
-        continue; // PMDの音を作れなかった
+      if (Pmd.hasSrc(pd, fn)) {
+        final made = await Pmd.ensureWav(pd, fn);
+        if (made == null) continue; // PMDの音を作れなかった
+        if (made.toLowerCase().endsWith('.m4a')) {
+          done++; // MIDIをサーバーで音にして、もう AAC になっている
+          continue;
+        }
       }
       final ok = await h.api.compressUpload(
           File('${pd.path}/$fn'), dst, fn.substring(dot + 1).toLowerCase());
@@ -911,6 +926,8 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     _inited = true;
     final prefs = await SharedPreferences.getInstance();
     api = Api(prefs.getString('base') ?? kDefaultBase);
+    Pmd.serverBase = api.base;
+    Pmd.onRenamed = (o, n) => replacePhoneFile('local:$o', 'local:$n');
     await off.init();
     try {
       if (await Permission.notification.isDenied) {
@@ -1011,6 +1028,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('base', b);
     api.base = b;
+    Pmd.serverBase = b;
     await reload();
   }
 
@@ -1104,8 +1122,9 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           Pmd.hasSrc(off.phoneDir, it.p.substring(6))) {
         toast(Pmd.isMidi(it.p) ? 'MIDIを音にしています…' : 'PMDを変換中…');
       }
-      if (it.isPhone) await Pmd.ensureWav(off.phoneDir, it.p.substring(6));
-      final local = off.localPath(it);
+      String? local;
+      if (it.isPhone) local = await Pmd.ensureWav(off.phoneDir, it.p.substring(6));
+      local ??= off.localPath(it);
       var g = 0.0;
       if (S.norm) {
         final mk = '$plId:${pl.items.length}';
@@ -1959,14 +1978,22 @@ class _HomePageState extends State<HomePage> {
   // MIDIの音色（SoundFont）を選ぶ・足す・消す
   Future<void> _menuSf() async {
     final list = await Pmd.soundFonts();
+    for (final n in await h.api.sfList()) {
+      list.add('${Pmd.serverPrefix}$n');
+    }
     final cur = await Pmd.currentSoundFont();
+    if (cur.startsWith(Pmd.serverPrefix) && !list.contains(cur)) list.add(cur);
     if (!mounted) return;
     Widget mi(BuildContext c, String label, String key, {Color fg = Colors.black}) =>
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           child: RBtn(label, fg: fg, onTap: () => Navigator.pop(c, key)),
         );
-    String show(String n) => n == 'GeneralUser-GS.sf2' ? 'GeneralUser GS（同梱）' : n;
+    String show(String n) => n == 'GeneralUser-GS.sf2'
+        ? 'GeneralUser GS（同梱）'
+        : n.startsWith(Pmd.serverPrefix)
+            ? '${n.substring(Pmd.serverPrefix.length)}（サーバー）'
+            : n;
     final a = await showDialog<String>(
       context: context,
       builder: (c) => SimpleDialog(
@@ -1976,7 +2003,7 @@ class _HomePageState extends State<HomePage> {
         children: [
           for (final n in list) mi(c, '${n == cur ? '● ' : '○ '}${show(n)}', 'use:$n'),
           mi(c, '＋ .sf2 を追加（スマホ内から）', 'add'),
-          if (cur != 'GeneralUser-GS.sf2')
+          if (cur != 'GeneralUser-GS.sf2' && !cur.startsWith(Pmd.serverPrefix))
             mi(c, '使っている音色を削除', 'del', fg: const Color(0xFF8A0000)),
           mi(c, '閉じる', 'x'),
         ],
@@ -1988,7 +2015,9 @@ class _HomePageState extends State<HomePage> {
       if (n == cur) return;
       await Pmd.selectSoundFont(n);
       await h.resetMidiRenders();
-      toast('MIDIの音色を「${show(n)}」にしました');
+      toast(n.startsWith(Pmd.serverPrefix)
+          ? 'MIDIの音色を「${show(n)}」にしました（オフラインのときはスマホ内の音色）'
+          : 'MIDIの音色を「${show(n)}」にしました');
     } else if (a == 'add') {
       final r = await FilePicker.platform.pickFiles(type: FileType.any);
       final f = r?.files.single;
@@ -2924,7 +2953,7 @@ class VizStore {
         final path = h.off.localPath(it) ??
             await Pmd.ensureWav(h.off.phoneDir, it.p.substring(6));
         if (path == null) return null;
-        b = await h.api.uploadViz(File(path), it.p.split('.').last);
+        b = await h.api.uploadViz(File(path), path.split('.').last);
       } else {
         final r = await http
             .get(h.api.fileUri(it).replace(path: '/music/api/viz'))
