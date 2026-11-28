@@ -30,6 +30,13 @@ jobs:
           git checkout -q FETCH_HEAD
           git log -1 --format='%H %ci %s'
 
+      - name: 自分用の変更（最初から日本語表示）
+        working-directory: upstream
+        run: |
+          F=app/src/main/java/com/tyranor/next/core/settings/AppSettingsStore.kt
+          sed -i 's/getString(KEY_LANGUAGE, LANGUAGE_ZH)/getString(KEY_LANGUAGE, LANGUAGE_JA)/' "$F"
+          grep -q 'getString(KEY_LANGUAGE, LANGUAGE_JA)' "$F"
+
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key
         with:
