@@ -100,6 +100,22 @@ def g_pc98disk(d):  # フロッピーディスク
     rrect(d, (480, 215, 535, 305), 6, fill=WHITE)
 
 
+def g_yurirei(d):  # 屋上の柵と、ふわっと浮かぶ幽霊ふたり
+    for x in range(150, 720, 70):
+        d.line([(x, 560), (x, 700)], fill=SOFT, width=16)
+    d.line([(130, 570), (734, 570)], fill=SOFT, width=20)
+    for cx, cy, s in ((340, 330, 1.0), (540, 300, 0.85)):
+        r = 120 * s
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=WHITE)
+        d.polygon([(cx - r, cy), (cx + r, cy), (cx + r, cy + 150 * s), (cx - r, cy + 150 * s)], fill=WHITE)
+        b = r / 3
+        for k in range(3):
+            x0 = cx - r + k * 2 * b
+            d.ellipse([x0, cy + 150 * s - b, x0 + 2 * b, cy + 150 * s + b], fill=WHITE)
+        for ex in (-40, 40):
+            d.ellipse([cx + ex * s - 14 * s, cy - 10 * s, cx + ex * s + 14 * s, cy + 22 * s], fill=(60, 70, 120, 255))
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -122,6 +138,7 @@ SPECS = {
     "watamari": (g_watamari, "#7FA8F2", "#3B4FA0"),
     "store":    (g_store,    "#00A58E", "#006B8F"),
     "pc98disk": (g_pc98disk, "#5B6770", "#2C343A"),
+    "yurirei":  (g_yurirei,  "#F3A6C8", "#6A8FD8"),
 }
 
 

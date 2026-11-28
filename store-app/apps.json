@@ -16,6 +16,7 @@
   {"tag": "kana-latest",      "name": "加奈",               "package": "com.chako.kana_app",      "desc": "加奈…おかえり プレーヤー"},
   {"tag": "msx-latest",       "name": "MSX",                "package": "com.chako.msx_app",       "desc": "MSX エミュレータ"},
   {"tag": "np2-latest",       "name": "PC-98エミュ",        "package": "com.chako.np2",           "desc": "NP2kai ベースの PC-98 エミュレータ"},
+  {"tag": "yurirei-latest",   "name": "百合霊さん",         "package": "com.example.yurirei",     "desc": "屋上の百合霊さんをそのまま再生"},
   {"tag": "pc98disk-latest",  "name": "PC98ディスクビューア","package": "com.example.pc98disk",    "desc": "hdi/fdi の中身を見る"},
   {"tag": "psp-latest",       "name": "PSPエミュ",          "package": "jp.chako.psp",            "desc": "PPSSPP ベース"},
   {"tag": "watamari-latest",  "name": "Watamari",           "package": "com.chako.watamari_app",  "desc": "Watamari プレーヤー"},
