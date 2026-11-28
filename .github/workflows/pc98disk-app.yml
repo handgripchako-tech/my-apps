@@ -86,7 +86,7 @@ jobs:
         with:
           tag: pc98disk-latest
           apk: pc98disk-v${{ github.run_number }}.apk
-          title: PC98ディスクビューア (最新)
+          title: 最新のPC98ディスクビューアAPK
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: ntfy 通知（成功）

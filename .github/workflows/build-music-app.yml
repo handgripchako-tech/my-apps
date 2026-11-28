@@ -92,7 +92,7 @@ jobs:
         with:
           tag: music-latest
           apk: music-app-v${{ github.run_number }}.apk
-          title: 最新のギャラリーAPK
+          title: 最新の音楽APK
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: ntfy 通知（成功）
