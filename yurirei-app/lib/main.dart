@@ -137,9 +137,49 @@ class _HomePageState extends State<HomePage> {
     await _openGame();
   }
 
+  Future<void> _openCalendar({int? start, Map<String, dynamic>? save}) async {
+    final g = _game;
+    if (g == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CalendarPage(game: g, scenes: _scenes, start: start, save: save)),
+    );
+    final s = (await SharedPreferences.getInstance()).getString('save');
+    setState(() => _save = s == null ? null : jsonDecode(s) as Map<String, dynamic>);
+  }
+
+  Future<void> _newGame({bool june = false}) async {
+    final g = _game;
+    if (g == null) return;
+    final old = await loadGlobals();
+    if (old.isNotEmpty && mounted) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: const Text('いまの進み具合（既読・選んだ選択肢）を消して始めます。よろしいですか？'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('やめる')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('始める')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    final v = <int, int>{};
+    if (june) applyJuneStart(g, v);
+    await saveGlobals(v);
+    final sp = await SharedPreferences.getInstance();
+    await sp.remove('save');
+    await _openCalendar(start: june ? null : 1001);
+  }
+
   Future<void> _play({int? scene, Map<String, dynamic>? save}) async {
     final g = _game;
     if (g == null) return;
+    if (save != null && save['cal'] == true) {
+      await _openCalendar(save: save);
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => PlayerPage(game: g, scene: scene, save: save, scenes: _scenes)),
@@ -183,17 +223,27 @@ class _HomePageState extends State<HomePage> {
                         label: Text('続きから（${_save!['scene']}）'),
                         onPressed: () => _play(save: _save),
                       ),
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.calendar_month),
+                      label: const Text('カレンダー'),
+                      onPressed: () => _openCalendar(),
+                    ),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.restart_alt),
                       label: const Text('最初から'),
-                      onPressed: _scenes.isEmpty ? null : () => _play(scene: _scenes.first),
+                      onPressed: () => _newGame(),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.fast_forward),
+                      label: const Text('６月から'),
+                      onPressed: () => _newGame(june: true),
                     ),
                   ]),
                 ),
                 const Divider(),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
-                  child: Text('シーン選択', style: TextStyle(color: Colors.white70)),
+                  child: Text('シーン選択（進み具合には残りません）', style: TextStyle(color: Colors.white70)),
                 ),
                 for (final n in _scenes) _SceneTile(game: g, no: n, onTap: () => _play(scene: n)),
               ],
@@ -234,7 +284,8 @@ class ImageStore {
   final List<String> _order = [];
   final Map<String, Future<ui.Image?>> _loading = {};
 
-  ImageStore(this.game);
+  final int keep;
+  ImageStore(this.game, {this.keep = 24});
 
   ui.Image? peek(String arc, String name) => _cache['$arc/$name'];
 
@@ -256,7 +307,7 @@ class ImageStore {
       final im = await c.future;
       _cache[key] = im;
       _order.add(key);
-      while (_order.length > 24) {
+      while (_order.length > keep) {
         _cache.remove(_order.removeAt(0));
       }
       return im;
@@ -352,7 +403,11 @@ class PlayerPage extends StatefulWidget {
   final int? scene;
   final Map<String, dynamic>? save;
   final List<int> scenes;
-  const PlayerPage({super.key, required this.game, this.scene, this.save, required this.scenes});
+  /// カレンダーから遊ぶとき true。変数（既読・フラグ）を引き継いで保存し、シーンが終わったらカレンダーへ戻る
+  final bool calendar;
+  final Map<int, int>? globals;
+  const PlayerPage(
+      {super.key, required this.game, this.scene, this.save, required this.scenes, this.calendar = false, this.globals});
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -382,6 +437,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (widget.save == null && widget.globals != null) eng.vars.addAll(widget.globals!);
     final ok = widget.save != null
         ? eng.restore(widget.save!)
         : eng.load(widget.scene ?? widget.scenes.first);
@@ -413,7 +469,12 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   Future<void> _saveNow() async {
     final sp = await SharedPreferences.getInstance();
-    sp.setString('save', jsonEncode(eng.snapshot(_lastPos)));
+    sp.setString('save', jsonEncode({...eng.snapshot(_lastPos), 'cal': widget.calendar}));
+  }
+
+  Future<void> _saveGlobals() async {
+    if (!widget.calendar) return;
+    await saveGlobals(eng.vars);
   }
 
   void _syncVisuals() {
@@ -448,7 +509,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   void _advance() {
     if (_ended || _choice != null) return;
-    for (var hop = 0; hop < 3; hop++) {
+    for (var hop = 0; hop < 12; hop++) {
       final r = eng.step();
       _syncVisuals();
       if (r is Line) {
@@ -473,12 +534,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         return;
       }
       if (r is SceneEnd) {
+        _saveGlobals();
         final next = _nextScene(r.next);
         if (next == null || !eng.load(next)) {
+          if (widget.calendar) {
+            SharedPreferences.getInstance().then((sp) => sp.remove('save'));
+          }
           setState(() {
             _ended = true;
             _name = '';
-            _text = '（おしまい）';
+            _text = widget.calendar ? '（タップでカレンダーへ）' : '（おしまい）';
           });
           return;
         }
@@ -491,6 +556,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (fromScript != null && fromScript > 0 && widget.game.script(fromScript) != null) {
       return fromScript;
     }
+    if (widget.calendar) return null;
     final i = widget.scenes.indexOf(eng.scene);
     if (i >= 0 && i + 1 < widget.scenes.length) return widget.scenes[i + 1];
     return null;
@@ -617,6 +683,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             onTap: () {
               if (_hideWindow) {
                 setState(() => _hideWindow = false);
+              } else if (_ended && widget.calendar) {
+                Navigator.pop(context);
               } else {
                 _advance();
               }
@@ -656,3 +724,236 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 }
 
+
+// ---------------- 進み具合（既読・フラグ）の保存 ----------------
+Future<Map<int, int>> loadGlobals() async {
+  final s = (await SharedPreferences.getInstance()).getString('gvars');
+  if (s == null) return {};
+  try {
+    return (jsonDecode(s) as Map).map((k, v) => MapEntry(int.parse(k.toString()), (v as num).toInt()));
+  } catch (_) {
+    return {};
+  }
+}
+
+Future<void> saveGlobals(Map<int, int> v) async {
+  final m = <String, int>{};
+  v.forEach((k, x) {
+    if (x != 0 && k != 7971) m['$k'] = x;
+  });
+  await (await SharedPreferences.getInstance()).setString('gvars', jsonEncode(m));
+}
+
+// ---------------- カレンダー ----------------
+class CalendarPage extends StatefulWidget {
+  final Game game;
+  final List<int> scenes;
+  final int? start;
+  final Map<String, dynamic>? save;
+  const CalendarPage({super.key, required this.game, required this.scenes, this.start, this.save});
+
+  @override
+  State<CalendarPage> createState() => _CalendarPageState();
+}
+
+class _CalendarPageState extends State<CalendarPage> with TickerProviderStateMixin {
+  late final ImageStore images = ImageStore(widget.game, keep: 120);
+  Map<int, List<CalDay>> _months = {};
+  TabController? _tab;
+  bool _busy = true;
+
+  static const months = [4, 5, 6, 7, 8, 9, 10, 11];
+  static const wd = ['月', '火', '水', '木', '金', '土', '日'];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (widget.save != null) {
+        await _playWith(save: widget.save);
+      } else if (widget.start != null) {
+        await _playWith(scene: widget.start);
+      } else {
+        await _reload();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tab?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final g = await loadGlobals();
+    final m = <int, List<CalDay>>{};
+    for (final mo in months) {
+      try {
+        m[mo] = calendarMonth(widget.game, g, mo);
+      } catch (_) {
+        m[mo] = const [];
+      }
+    }
+    // 新しいシーンがある最初の月を開く（無ければ選べる日がある最後の月）
+    var idx = months.indexWhere((mo) => m[mo]!.any((d) => d.scenes.any((s) => s.isNew)));
+    if (idx < 0) idx = months.lastIndexWhere((mo) => m[mo]!.isNotEmpty);
+    if (idx < 0) idx = 0;
+    final old = _tab;
+    _tab = TabController(length: months.length, vsync: this, initialIndex: idx);
+    old?.dispose();
+    if (!mounted) return;
+    setState(() {
+      _months = m;
+      _busy = false;
+    });
+  }
+
+  Future<void> _playWith({int? scene, Map<String, dynamic>? save}) async {
+    final g = await loadGlobals();
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlayerPage(
+            game: widget.game, scene: scene, save: save, scenes: widget.scenes, calendar: true, globals: g),
+      ),
+    );
+    await _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tab = _tab;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('カレンダー'),
+        bottom: tab == null
+            ? null
+            : TabBar(
+                controller: tab,
+                isScrollable: true,
+                tabs: [
+                  for (final mo in months)
+                    Tab(
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('$mo月'),
+                        if ((_months[mo] ?? const []).any((d) => d.scenes.any((s) => s.isNew)))
+                          const Padding(
+                            padding: EdgeInsets.only(left: 4),
+                            child: Icon(Icons.circle, size: 8, color: Colors.pinkAccent),
+                          ),
+                      ]),
+                    ),
+                ],
+              ),
+      ),
+      body: _busy || tab == null
+          ? const Center(child: CircularProgressIndicator())
+          : TabBarView(
+              controller: tab,
+              children: [for (final mo in months) _monthView(mo)],
+            ),
+    );
+  }
+
+  Widget _monthView(int mo) {
+    final days = _months[mo] ?? const [];
+    if (days.isEmpty) {
+      return const Center(child: Text('まだ選べる日はありません', style: TextStyle(color: Colors.white54)));
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        for (final d in days) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+            child: Text(_dateLabel(d), style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
+          ),
+          for (final s in d.scenes)
+            _CalSceneTile(game: widget.game, images: images, item: s, onTap: () => _playWith(scene: s.scene)),
+        ],
+      ],
+    );
+  }
+
+  String _dateLabel(CalDay d) {
+    var w = '';
+    try {
+      w = wd[DateTime(2012, d.month, d.day).weekday - 1];
+    } catch (_) {}
+    return '${d.month}月${d.day}日（$w）';
+  }
+}
+
+class _CalSceneTile extends StatelessWidget {
+  final Game game;
+  final ImageStore images;
+  final CalScene item;
+  final VoidCallback onTap;
+  const _CalSceneTile({required this.game, required this.images, required this.item, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+        child: Row(children: [
+          SizedBox(
+            width: 215 * 0.9,
+            height: 80 * 0.9,
+            child: FutureBuilder<ui.Image?>(
+              future: images.get('grpo_sys3', '${num4(item.scene)}.wcg'),
+              builder: (_, snap) {
+                final im = snap.data;
+                if (im == null) {
+                  return Container(
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text('シーン ${item.scene}'),
+                  );
+                }
+                return ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: ColoredBox(color: const Color(0xFFF8F2F6), child: CustomPaint(painter: _TitlePainter(im))),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (item.isNew)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: Colors.pinkAccent, borderRadius: BorderRadius.circular(4)),
+              child: const Text('NEW', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+            )
+          else
+            const Text('既読', style: TextStyle(fontSize: 11, color: Colors.white38)),
+          const Spacer(),
+          Text('${item.scene}', style: const TextStyle(fontSize: 11, color: Colors.white24)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// シーン題名の画像（280×80）の左側だけ描く（右端の「New」おばけは自前の印で出す）
+class _TitlePainter extends CustomPainter {
+  final ui.Image im;
+  _TitlePainter(this.im);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sw = im.width < 215 ? im.width.toDouble() : 215.0;
+    canvas.drawImageRect(
+      im,
+      Rect.fromLTWH(0, 0, sw, im.height.toDouble()),
+      Offset.zero & size,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TitlePainter old) => old.im != im;
+}

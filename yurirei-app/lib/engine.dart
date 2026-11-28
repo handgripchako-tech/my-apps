@@ -79,7 +79,7 @@ class Engine {
   int scene = 0;
   int ip = 0;
   final Map<int, int> vars = {};
-  final List<int> temp = List<int>.filled(16, 0);
+  final Map<int, int> temp = {};
   final Map<int, _Sub> _subKind = {};
 
   int bg = 0;
@@ -134,48 +134,9 @@ class Engine {
     ip = i ?? gsc.code.length;
   }
 
-  int _v(int x) => vars[x] ?? 0;
-  int _t(int x) => temp[x & 15];
-  void _st(int x, int v) => temp[x & 15] = v;
+  int _t(int x) => temp[x] ?? 0;
 
-  void _expr(int op, List<int> a) {
-    final hi = op >> 8;
-    final oper = hi >> 4;
-    final mode = hi & 0xF;
-    if (oper == 0xF) {
-      _st(a[0], _t(a[1]));
-      return;
-    }
-    final r = a[0], x = a[1], y = a[2];
-    final second = switch (mode & 3) { 1 => _t(y), 2 => _v(y), _ => y };
-    if (oper == 1) {
-      if (mode & 8 != 0) {
-        vars[x] = second;
-      } else {
-        _st(x, second);
-      }
-      _st(r, second);
-      return;
-    }
-    final first = (mode & 8) != 0 ? _v(x) : _t(x);
-    final res = switch (oper) {
-      2 => (first != 0 || second != 0) ? 1 : 0,
-      3 => (first != 0 && second != 0) ? 1 : 0,
-      4 => first == second ? 1 : 0,
-      5 => first >= second ? 1 : 0,
-      6 => first > second ? 1 : 0,
-      7 => first <= second ? 1 : 0,
-      8 => first < second ? 1 : 0,
-      9 => first != second ? 1 : 0,
-      0xA => first + second,
-      0xB => first - second,
-      0xC => first * second,
-      0xD => second == 0 ? 0 : first ~/ second,
-      0xE => second == 0 ? 0 : first % second,
-      _ => 0,
-    };
-    _st(r, res);
-  }
+  void _expr(int op, List<int> a) => exprOp(op, a, vars, temp);
 
   _Sub _kindOf(int target) {
     final k = _subKind[target];
@@ -242,7 +203,11 @@ class Engine {
         case 0x05:
           _jump(a[0]);
         case 0x03:
-          if (temp[0] == 0) _jump(a[0]);
+          if (_t(0) == 0) _jump(a[0]);
+        case 0xCA:
+          for (var k = a[0]; k <= a[1]; k++) {
+            vars[k] = a[2];
+          }
         case 0x10:
           return SceneEnd(vars[7971]);
         case 0xC8:
@@ -271,3 +236,136 @@ class Engine {
 }
 
 String num4(int v) => v.toString().padLeft(4, '0');
+
+int _opnd(int kind, int x, bool ind, Map<int, int> vars, Map<int, int> temp) {
+  if (kind == 0) return x;
+  if (kind == 1) return temp[x] ?? 0;
+  if (ind) return vars[vars[x] ?? 0] ?? 0;
+  return vars[x] ?? 0;
+}
+
+/// 式の命令（0x1000 以上）。上位バイト = 演算(上4bit) と 種類(下4bit: 第1・第2引数が 0定数/1一時/2変数)。
+/// 下位バイト 0x10 = 第1引数（代入先）が間接、0x01 = 第2引数が間接。
+void exprOp(int op, List<int> a, Map<int, int> vars, Map<int, int> temp) {
+  final hi = op >> 8;
+  final oper = hi >> 4;
+  final mode = hi & 0xF;
+  final lo = op & 0xFF;
+  if (oper == 0xF) {
+    temp[a[0]] = temp[a[1]] ?? 0;
+    return;
+  }
+  if (a.length < 3) return;
+  final r = a[0], x = a[1], y = a[2];
+  final k1 = mode >> 2, k2 = mode & 3;
+  final second = _opnd(k2, y, lo & 1 != 0, vars, temp);
+  if (oper == 1) {
+    if (k1 == 2) {
+      vars[lo & 0x10 != 0 ? (vars[x] ?? 0) : x] = second;
+    } else {
+      temp[x] = second;
+    }
+    temp[r] = second;
+    return;
+  }
+  final first = _opnd(k1, x, lo & 0x10 != 0, vars, temp);
+  temp[r] = switch (oper) {
+    2 => (first != 0 || second != 0) ? 1 : 0,
+    3 => (first != 0 && second != 0) ? 1 : 0,
+    4 => first == second ? 1 : 0,
+    5 => first >= second ? 1 : 0,
+    6 => first > second ? 1 : 0,
+    7 => first <= second ? 1 : 0,
+    8 => first < second ? 1 : 0,
+    9 => first != second ? 1 : 0,
+    0xA => first + second,
+    0xB => first - second,
+    0xC => first * second,
+    0xD => second == 0 ? 0 : first ~/ second,
+    0xE => second == 0 ? 0 : first.remainder(second),
+    _ => 0,
+  };
+}
+
+/// 式・ジャンプ・0xCA だけを実行する（カレンダーや開始設定の計算用）。戻り値は止まった命令番号。
+int runCalc(Gsc g, int ip, Map<int, int> vars, Map<int, int> temp) {
+  for (var guard = 0; guard < 200000 && ip < g.code.length; guard++) {
+    final ins = g.code[ip++];
+    final a = ins.a;
+    final op = ins.op;
+    if (op >= 0x1000) {
+      exprOp(op, a, vars, temp);
+      continue;
+    }
+    switch (op) {
+      case 0x05:
+        ip = g.index[a[0]] ?? g.code.length;
+      case 0x03:
+        if ((temp[0] ?? 0) == 0) ip = g.index[a[0]] ?? g.code.length;
+      case 0xCA:
+        for (var k = a[0]; k <= a[1]; k++) {
+          vars[k] = a[2];
+        }
+      case 0x10:
+        return ip;
+      default:
+        break;
+    }
+  }
+  return ip;
+}
+
+class CalScene {
+  final int scene;
+  final bool isNew;
+  const CalScene(this.scene, this.isNew);
+}
+
+class CalDay {
+  final int month;
+  final int day;
+  final List<CalScene> scenes;
+  const CalDay(this.month, this.day, this.scenes);
+}
+
+/// その月（4〜11）の、今選べるシーンがある日を返す。月の台本 06xx を日ごとに実行して求める。
+/// 日付はカレンダーのマス（変数 4111〜4167、十の位=週、一の位=曜日 月1〜日7）から出す。
+List<CalDay> calendarMonth(Game game, Map<int, int> globals, int month) {
+  final g = game.script(600 + month - 3);
+  if (g == null) return const [];
+  final vars = Map<int, int>.of(globals);
+  final temp = <int, int>{};
+  vars[4104] = 1;
+  final first = DateTime(2012, month, 1).weekday;
+  final out = <CalDay>[];
+  var ip = 0;
+  final seen = <int>{};
+  while (ip < g.code.length && seen.add(ip)) {
+    final before = [for (var k = 4111; k <= 4167; k++) vars[k] ?? 0];
+    ip = runCalc(g, ip, vars, temp);
+    final n = (vars[4200] ?? 0).clamp(0, 9);
+    var cell = 0;
+    for (var k = 4111; k <= 4167; k++) {
+      if ((vars[k] ?? 0) != before[k - 4111]) {
+        cell = k - 4110;
+        break;
+      }
+    }
+    if (n == 0 || cell == 0) continue;
+    final day = (cell ~/ 10) * 7 + cell % 10 - (first - 1);
+    final list = <CalScene>[];
+    for (var i = 0; i < n; i++) {
+      final sc = vars[4201 + 2 * i] ?? 0;
+      if (sc >= 1000) list.add(CalScene(sc, (vars[4202 + 2 * i] ?? 0) != 0));
+    }
+    if (list.isNotEmpty) out.add(CalDay(month, day, list));
+  }
+  return out;
+}
+
+/// 「６月から開始」の設定（台本 0590 の変数設定だけ実行）
+void applyJuneStart(Game game, Map<int, int> globals) {
+  final g = game.script(590);
+  if (g == null) return;
+  runCalc(g, 0, globals, <int, int>{});
+}
