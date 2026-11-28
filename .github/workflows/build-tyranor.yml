@@ -1,0 +1,106 @@
+name: build-tyranor
+
+# Tyranor-Next（オープンソースのノベル総合プレーヤー）を自分用にビルドする
+on:
+  push:
+    paths:
+      - 'tyranor/**'
+      - '.github/workflows/build-tyranor.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 元のソースを取ってくる（決めた版）
+        run: |
+          set -e
+          SHA=$(tr -d ' \n' < tyranor/UPSTREAM_COMMIT)
+          mkdir upstream && cd upstream
+          git init -q
+          git remote add origin https://github.com/Weiss-UltimateSavior/Tyranor-Next
+          git fetch -q --depth 1 origin "$SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %ci %s'
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_RELEASE }}
+          path: release.jks
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: SDK・NDK を入れる
+        run: |
+          packages=("platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.0.13004108")
+          for attempt in 1 2 3; do
+            if sdkmanager --channel=3 "${packages[@]}" > /dev/null; then exit 0; fi
+            rm -rf "${ANDROID_HOME}/.temp" "${ANDROID_HOME}/.downloadIntermediates" "${ANDROID_HOME}/ndk/28.0.13004108"
+            sleep $((attempt * 15))
+          done
+          exit 1
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          build-root-directory: upstream
+
+      - name: ビルド（Debug）
+        working-directory: upstream
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: 自分の鍵で署名し直す
+        run: |
+          set -e
+          ls -la upstream/app/build/outputs/apk/debug/
+          SRC=$(ls upstream/app/build/outputs/apk/debug/*.apk | head -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -f -p 4 "$SRC" aligned.apk
+          "$BT/apksigner" sign --ks release.jks --ks-pass pass:galleryapp --key-pass pass:galleryapp \
+            --out tyranor-v${{ github.run_number }}.apk aligned.apk
+          "$BT/apksigner" verify --print-certs tyranor-v${{ github.run_number }}.apk | head -3
+          ls -la tyranor-v${{ github.run_number }}.apk
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: tyranor .github/workflows/build-tyranor.yml
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: tyranor-latest
+          apk: tyranor-v${{ github.run_number }}.apk
+          title: 最新のTyranorAPK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: Tyranor
+          tag: tyranor-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: Tyranor
+          tag: tyranor-latest
+          status: failure
