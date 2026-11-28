@@ -18,5 +18,6 @@
   {"tag": "np2-latest",       "name": "PC-98エミュ",        "package": "com.chako.np2",           "desc": "NP2kai ベースの PC-98 エミュレータ"},
   {"tag": "pc98disk-latest",  "name": "PC98ディスクビューア","package": "com.example.pc98disk",    "desc": "hdi/fdi の中身を見る"},
   {"tag": "psp-latest",       "name": "PSPエミュ",          "package": "jp.chako.psp",            "desc": "PPSSPP ベース"},
-  {"tag": "watamari-latest",  "name": "Watamari",           "package": "com.chako.watamari_app",  "desc": "Watamari プレーヤー"}
+  {"tag": "watamari-latest",  "name": "Watamari",           "package": "com.chako.watamari_app",  "desc": "Watamari プレーヤー"},
+  {"tag": "tyranor-latest",   "name": "Tyranor（ノベル総合）", "package": "com.tyranor.next", "desc": "アルテミス・吉里吉里・NScripterなどのノベルを動かす（オープンソース版をビルド）"}
 ]
