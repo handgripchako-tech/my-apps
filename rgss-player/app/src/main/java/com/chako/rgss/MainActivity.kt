@@ -114,13 +114,17 @@ class MainActivity : Activity() {
                 listOf("VX", "RPGVX", "rgss-rtp", "vx", "約36MB"),
                 listOf("VX Ace", "RPGVXAce", "rgss-rtp-vxace", "vxace", "約190MB"),
             )) {
-                if (File(Paths.system, "mkxp-z/RTP/$dir/Graphics").isDirectory) {
-                    list.addView(text("RTP（$label）: 入っています", 12f))
+                val rd = File(Paths.system, "mkxp-z/RTP/$dir")
+                val ok = File(rd, ".complete").isFile ||
+                    (dir == "RPGVX" && File(rd, "Graphics").isDirectory && File(rd, "Audio").isDirectory)
+                if (ok) {
+                    val n = rd.walkTopDown().count { it.isFile && it.name != ".complete" }
+                    list.addView(text("RTP（$label）: 入っています（$n ファイル）", 12f))
                 } else {
                     list.addView(text("ツクール$label の RTP（共通素材）が入っていません。", 14f, Color.YELLOW))
                     list.addView(Button(this).apply {
                         text = "$label の RTP を入れる（自宅サーバーから・$size）"
-                        setOnClickListener { installRtp(this, tag, key) }
+                        setOnClickListener { installRtp(this, tag, key, dir) }
                     })
                 }
             }
@@ -144,14 +148,14 @@ class MainActivity : Activity() {
         list.addView(text(
             "\nゲームは初回だけアプリ専用の場所へコピーしてから動かします（読み込みを速くするため）。" +
                 "ゲームのファイルを差し替えたときは、次の起動で自動でコピーし直します。\n" +
-                "セーブの置き場: ${Paths.saves.path}\n" +
+                "セーブの控え（ゲームを閉じるたびに写します）: ${Paths.saves.path}\n" +
                 "動かないときの記録: ${Paths.log.path}",
             12f
         ).apply { gravity = Gravity.START })
     }
 
     // 自宅サーバーの置き場から RTP の zip を落として、アプリ専用の system/mkxp-z/RTP/ に展開する
-    private fun installRtp(b: Button, tag: String, key: String) {
+    private fun installRtp(b: Button, tag: String, key: String, dir: String) {
         b.isEnabled = false
         b.text = "準備中…"
         thread {
@@ -165,6 +169,8 @@ class MainActivity : Activity() {
                 c.readTimeout = 60000
                 val total = c.contentLengthLong
                 val dest = File(Paths.system, "mkxp-z/RTP")
+                // 途中で止まった前回の分は消してから入れ直す
+                File(dest, dir).deleteRecursively()
                 var got = 0L
                 var files = 0
                 var last = 0L
@@ -193,6 +199,8 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+                // 最後まで展開できた印
+                File(dest, "$dir/.complete").writeText("$name $files\n")
                 "RTP を入れました（$files ファイル）"
             } catch (e: Exception) {
                 "失敗しました: ${e.message}（Tailscale がオンか確認してください）"
@@ -253,6 +261,7 @@ class MainActivity : Activity() {
 
 object Paths {
     val base = File(Environment.getExternalStorageDirectory(), "RPGPlayer")
+    // セーブの控え（見える場所）。ゲームはアプリ専用の場所のセーブを使い、終わるたびにここへ写す
     val saves = File(base, "saves")
     val games = File(base, "games")
     val log = File(base, "log.txt")
@@ -263,14 +272,17 @@ object Paths {
     lateinit var system: File
     // ゲームのコピー先
     lateinit var gameCache: File
+    // ゲームが実際に使うセーブの場所（速い）
+    lateinit var privSaves: File
 
     fun init(ctx: android.content.Context) {
         system = File(ctx.filesDir, "system")
         gameCache = File(ctx.filesDir, "games")
+        privSaves = File(ctx.filesDir, "saves")
     }
 
     fun ensure() {
-        for (d in listOf(base, system, saves, games, gameCache, File(system, "mkxp-z/RTP"))) d.mkdirs()
+        for (d in listOf(base, system, saves, games, gameCache, privSaves, File(system, "mkxp-z/RTP"))) d.mkdirs()
     }
 }
 
@@ -307,4 +319,19 @@ fun copyTree(src: File, dst: File, progress: ((Int, Int) -> Unit)? = null): Int 
         else if (it.isDirectory && (it.list()?.isEmpty() == true)) it.delete()
     }
     return copied
+}
+
+/** src の中で、dst に無いか dst より新しいファイルだけ写す（消すことはしない） */
+fun syncNewer(src: File, dst: File) {
+    if (!src.isDirectory) return
+    for (f in src.walkTopDown()) {
+        if (!f.isFile) continue
+        val out = File(dst, f.relativeTo(src).path)
+        if (out.isFile && out.lastModified() >= f.lastModified()) continue
+        out.parentFile?.mkdirs()
+        val tmp = File(out.path + ".part")
+        f.inputStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+        if (!tmp.renameTo(out)) { out.delete(); tmp.renameTo(out) }
+        out.setLastModified(f.lastModified())
+    }
 }

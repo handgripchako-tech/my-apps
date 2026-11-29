@@ -60,11 +60,13 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         root.addView(status, FrameLayout.LayoutParams(-1, -1))
         thread {
             val path = prepareGame(File(ini))
+            // 見える場所のセーブ（以前の版のもの・手で置いたもの）を取り込む
+            try { syncNewer(Paths.saves, Paths.privSaves) } catch (_: Exception) {}
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 root.removeView(status)
                 val core = File(applicationInfo.nativeLibraryDir, "libmkxpz.so").path
-                Native.nStart(core, path, Paths.system.path, Paths.saves.path, Paths.log.path)
+                Native.nStart(core, path, Paths.system.path, Paths.privSaves.path, Paths.log.path)
                 ui.post(watch)
             }
         }
@@ -164,6 +166,12 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     override fun onPause() {
         super.onPause()
         Native.nPause(true)
+        if (!isFinishing) thread { backupSaves() }
+    }
+
+    // セーブを見える場所（RPGPlayer/saves）へ控える
+    private fun backupSaves() {
+        try { syncNewer(Paths.privSaves, Paths.saves) } catch (_: Exception) {}
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {}
@@ -197,6 +205,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         super.onDestroy()
         if (isFinishing) {
             Native.nStop()
+            backupSaves()
             // コアは同じプロセスで2回目の起動ができないので、プロセスごと終える
             ui.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 200)
         }
