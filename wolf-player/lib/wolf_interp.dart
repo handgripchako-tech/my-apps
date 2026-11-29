@@ -200,6 +200,17 @@ class WolfRuntime {
   bool heldOk = false, heldCancel = false, heldSub = false;
   bool _okEdge = false, _cancelEdge = false, _subEdge = false;
   int _dirEdge = 0;
+  // ゲーム独自のキー（キーコンフィグの枠: 0 決定 1 キャンセル 2 サブ 3 メニュー 4 タブ← 5 タブ→
+  // 6 タブ決定 7 スキップ 8 超必殺 9 説明・地図 10,11 予備）
+  final Set<int> heldSlots = {};
+  static const _kbDefault = [144, 145, 146, 147, 130, 131, 129, 132, 133, 115, 118, 119];
+  static const _padDefault = [303, 301, 302, 304, 305, 307, 306, 308, 310, 309, 311, 312];
+  List<int> _heldSlotList() => [if (heldOk) 0, if (heldCancel) 1, if (heldSub) 2, ...heldSlots];
+  int _slotCode(int slot, bool pad) {
+    final v = vars[(pad ? 2900020 : 2900032) + slot];
+    if (v != null && v != 0) return v;
+    return (pad ? _padDefault : _kbDefault)[slot];
+  }
 
   void press({int dir = 0, bool ok = false, bool cancel = false, bool sub = false}) {
     if (dir != 0) _dirEdge = dir;
@@ -857,16 +868,29 @@ class WolfRuntime {
     }
   }
 
-  int _keyNow(int word) {
-    final opt = word & 0xff;
-    final type = (word >> 8) & 0x0f;
-    if (type == 1) {
-      // キーボードのキー番号（ウディタは Z=144 / X=145 / Enter=128 / Esc=101 / Space=157 など）
-      if (heldOk) return 144;
-      if (heldCancel) return 145;
+  /// キーボード(1)・パッド(2)の直接判定。押しているボタンをゲームのキー設定のコードにする
+  int _keyDevice(int word, int type, int codeArg, WFrame? fr) {
+    final pad = type == 2;
+    final specific = ((word >> 12) & 0x0f) == 1;
+    final held = _heldSlotList();
+    if (specific) {
+      final want = get(codeArg, fr);
+      for (final k in held) {
+        if (_slotCode(k, pad) == want) return 1;
+      }
       return 0;
     }
-    if (type != 0) return 0; // パッドの直接指定は未対応（押されていない扱い）
+    for (final k in held) {
+      return _slotCode(k, pad);
+    }
+    return 0;
+  }
+
+  int _keyNow(int word, [int codeArg = 0, WFrame? fr]) {
+    final opt = word & 0xff;
+    final type = (word >> 8) & 0x0f;
+    if (type == 1 || type == 2) return _keyDevice(word, type, codeArg, fr);
+    if (type != 0) return 0;
     if ((opt & 0x10) != 0 && heldOk) return 10;
     if ((opt & 0x20) != 0 && heldCancel) return 11;
     if ((opt & 0x40) != 0 && heldSub) return 12;
@@ -1161,6 +1185,16 @@ class WolfRuntime {
         return;
       case 123:
         final word = arg(1);
+        if ((word & 0x80) != 0 && ((word >> 8) & 0x0f) != 0) {
+          final v = _keyNow(word, arg(2), fr);
+          if (v == 0) {
+            fr.pc = i; // 押されるまで待つ
+            t.wait = 1;
+            return;
+          }
+          set(arg(0), v, fr);
+          return;
+        }
         if ((word & 0x80) != 0 && ((word >> 8) & 0x0f) == 0) {
           t.waiting = 'key';
           t.keyVar = arg(0);
@@ -1168,7 +1202,7 @@ class WolfRuntime {
           _pollKey(t);
           return;
         }
-        set(arg(0), _keyNow(word), fr);
+        set(arg(0), _keyNow(word, arg(2), fr), fr);
         return;
       case 130:
         _move(fr, a);

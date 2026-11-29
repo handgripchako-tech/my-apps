@@ -969,7 +969,46 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         Positioned(right: 24, bottom: 110, child: _key('決定', 40, holdOk, _ok)),
         Positioned(right: 110, bottom: 40, child: _key('キャンセル', 34, holdCancel, _cancel)),
         Positioned(right: 24, bottom: 24, child: _key('ダッシュ', 26, dash, (d) => setState(() => dash = d))),
+        // ゲーム独自のキー（キー設定の枠）
+        Positioned(
+          right: 8,
+          top: 44,
+          child: Row(children: [
+            for (final (slot, name) in const [(3, 'メニュー'), (2, 'サブ'), (4, '◀タブ'), (5, 'タブ▶'), (6, 'タブ決定'), (7, 'スキップ'), (8, '超必殺'), (9, '地図')])
+              Padding(padding: const EdgeInsets.only(left: 4), child: _slotKey(slot, name)),
+          ]),
+        ),
       ]),
+    );
+  }
+
+  final Set<int> _slots = {};
+  Widget _slotKey(int slot, String name) {
+    void f(bool d) {
+      final r = rt;
+      setState(() => d ? _slots.add(slot) : _slots.remove(slot));
+      if (r == null) return;
+      if (slot == 2) {
+        r.heldSub = d;
+        if (d) r.press(sub: true);
+      } else if (d) {
+        r.heldSlots.add(slot);
+      } else {
+        r.heldSlots.remove(slot);
+      }
+    }
+
+    final on = _slots.contains(slot);
+    return GestureDetector(
+      onTapDown: (_) => f(true),
+      onTapUp: (_) => f(false),
+      onTapCancel: () => f(false),
+      child: Container(
+        width: 58,
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        decoration: BoxDecoration(color: on ? Colors.white38 : Colors.white12, borderRadius: BorderRadius.circular(6)),
+        child: Text(name, textAlign: TextAlign.center, style: const TextStyle(fontSize: 10, color: Colors.white)),
+      ),
     );
   }
 
