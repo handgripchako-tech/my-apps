@@ -304,6 +304,11 @@ class _HomePageState extends State<HomePage> {
                         onPressed: () => _play(save: _save),
                       ),
                     FilledButton.tonalIcon(
+                      icon: const Icon(Icons.music_note),
+                      label: const Text('BGM鑑賞'),
+                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MusicRoomPage(game: g))),
+                    ),
+                    FilledButton.tonalIcon(
                       icon: const Icon(Icons.calendar_month),
                       label: const Text('カレンダー'),
                       onPressed: () => _openCalendar(),
@@ -1355,7 +1360,7 @@ class _TitleScreenState extends State<TitleScreen> {
       _g = g;
       _away = false;
     });
-    sound.playBgm(3);
+    sound.playBgm(_titleTrack);
     if (first) {
       final i = DateTime.now().microsecondsSinceEpoch % calls.length;
       Future.delayed(const Duration(milliseconds: 700), () {
@@ -1371,6 +1376,12 @@ class _TitleScreenState extends State<TitleScreen> {
   }
 
   bool get _cleared => (_g[7991] ?? 0) != 0;
+
+  /// タイトルの曲（BGM鑑賞で鍵のボタンを押した曲。無ければ Track03）
+  int get _titleTrack {
+    final k = _g[7987] ?? 0;
+    return k >= 1 && k <= musicTracks.length ? musicTracks[k - 1] : 3;
+  }
 
   int get _bg {
     if (_cleared) return 9103;
@@ -1440,7 +1451,7 @@ class _TitleScreenState extends State<TitleScreen> {
             _voices = false;
             _voiceOn = 0;
           });
-          sound.playBgm(3);
+          sound.playBgm(_titleTrack);
         } else {
           setState(() => _voiceOn = id);
           sound.playVoice(voiceOf[id]!);
@@ -1508,7 +1519,7 @@ class _TitleScreenState extends State<TitleScreen> {
         if (_voices) {
           sound.stopVoice();
           setState(() => _voices = false);
-          sound.playBgm(3);
+          sound.playBgm(_titleTrack);
         }
         setState(() => _slides = null);
       },
@@ -1873,3 +1884,167 @@ class _RectPainter extends CustomPainter {
 
 Map<int, int> slotVars(Map<String, dynamic> r) => ((r['vars'] as Map?) ?? {})
     .map((k, v) => MapEntry(int.parse(k.toString()), (v as num).toInt()));
+
+// ---------------- BGM鑑賞（原作の 0401 と同じ絵・配置） ----------------
+// 台紙 grpo_sys1 9001 を x=100 に、曲名 9201〜9215（選択中 9301〜）を x=206, y=62+28(i-1) に。
+// 13 曲目は var8048、14・15 曲目はクリア（var7990）で出る。出ていない曲は 9216（線）。
+// ボタン 68×68: 停止 9011(226,509) 前 9012(296,509) 再生 9013(366,509) 次 9014(436,509) 鍵 9015(506,509)
+// （押している／動作中は 91xx）、電源 9002(630,460) で戻る。鍵は var7987 に曲を覚えさせ、9004 を曲名の左(178)に出す。
+const musicTracks = [21, 22, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 23, 24];
+
+class MusicRoomPage extends StatefulWidget {
+  final Game game;
+  const MusicRoomPage({super.key, required this.game});
+  @override
+  State<MusicRoomPage> createState() => _MusicRoomPageState();
+}
+
+class _MusicRoomPageState extends State<MusicRoomPage> {
+  late final ImageStore images = ImageStore(widget.game, keep: 50);
+  late final Sound sound = Sound(widget.game);
+  Map<int, int> _g = {};
+  int _sel = 0; // 1〜15
+  bool _playing = false;
+  String _flash = '';
+
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    loadGlobals().then((g) {
+      if (mounted) setState(() => _g = g);
+    });
+  }
+
+  @override
+  void dispose() {
+    sound.dispose();
+    super.dispose();
+  }
+
+  bool _open(int i) {
+    if (i == 13) return (_g[8048] ?? 0) != 0;
+    if (i == 14 || i == 15) return (_g[7990] ?? 0) != 0;
+    return i >= 1 && i <= 15;
+  }
+
+  Future<void> _play(int i) async {
+    if (!_open(i)) return;
+    setState(() {
+      _sel = i;
+      _playing = true;
+    });
+    sound.resetBgm();
+    await sound.playBgm(musicTracks[i - 1]);
+  }
+
+  Future<void> _stop() async {
+    setState(() => _playing = false);
+    await sound.bgm.stop();
+    sound.resetBgm();
+  }
+
+  void _step(int d) {
+    var i = _sel == 0 ? (d > 0 ? 0 : 1) : _sel;
+    for (var n = 0; n < 15; n++) {
+      i = (i - 1 + d + 15) % 15 + 1;
+      if (_open(i)) {
+        _play(i);
+        return;
+      }
+    }
+  }
+
+  Future<void> _key() async {
+    if (_sel == 0) return;
+    final g = await loadGlobals();
+    if ((g[7987] ?? 0) == _sel) {
+      g.remove(7987);
+    } else {
+      g[7987] = _sel;
+    }
+    await saveGlobals(g);
+    if (mounted) setState(() => _g = g);
+  }
+
+  void _btn(String b, VoidCallback f) {
+    setState(() => _flash = b);
+    Future.delayed(const Duration(milliseconds: 180), () {
+      if (mounted) setState(() => _flash = '');
+    });
+    f();
+  }
+
+  void _tap(Offset p) {
+    // 曲名
+    if (p.dx >= 178 && p.dx < 614 && p.dy >= 62 && p.dy < 62 + 28 * 15) {
+      final i = ((p.dy - 62) ~/ 28) + 1;
+      if (_open(i)) _play(i);
+      return;
+    }
+    bool hit(double x, double y, double w, double h) => p.dx >= x && p.dx < x + w && p.dy >= y && p.dy < y + h;
+    if (hit(226, 509, 68, 68)) return _btn('stop', _stop);
+    if (hit(296, 509, 68, 68)) return _btn('prev', () => _step(-1));
+    if (hit(366, 509, 68, 68)) return _btn('play', () => _play(_sel == 0 ? 1 : _sel));
+    if (hit(436, 509, 68, 68)) return _btn('next', () => _step(1));
+    if (hit(506, 509, 68, 68)) return _btn('key', _key);
+    if (hit(620, 450, 50, 120)) Navigator.pop(context);
+  }
+
+  Widget _pic(int no, double x, double y) {
+    final name = '${num4(no)}.wcg';
+    return Positioned(
+      left: x,
+      top: y,
+      child: FutureBuilder<ui.Image?>(
+        future: images.get('grpo_sys1', name),
+        initialData: images.peek('grpo_sys1', name),
+        builder: (_, snap) {
+          final im = snap.data;
+          if (im == null) return const SizedBox.shrink();
+          return RawImage(image: im, width: im.width.toDouble(), height: im.height.toDouble());
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final key = _g[7987] ?? 0;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: AspectRatio(
+          aspectRatio: stageW / stageH,
+          child: FittedBox(
+            child: SizedBox(
+              width: stageW,
+              height: stageH,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (e) => _tap(e.localPosition),
+                child: ClipRect(
+                  child: Stack(children: [
+                    _pic(9001, 100, 0),
+                    for (var i = 1; i <= 15; i++)
+                      _open(i)
+                          ? _pic((_sel == i ? 9300 : 9200) + i, 206, 62.0 + 28 * (i - 1))
+                          : _pic(9216, 206, 62.0 + 28 * (i - 1)),
+                    if (key >= 1 && key <= 15) _pic(9004, 178, 62.0 + 28 * (key - 1)),
+                    _pic(!_playing || _flash == 'stop' ? 9111 : 9011, 226, 509),
+                    _pic(_flash == 'prev' ? 9112 : 9012, 296, 509),
+                    _pic(_playing ? 9113 : 9013, 366, 509),
+                    _pic(_flash == 'next' ? 9114 : 9014, 436, 509),
+                    _pic(_sel != 0 && key == _sel ? 9115 : 9015, 506, 509),
+                    _pic(9002, 630, 460),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
