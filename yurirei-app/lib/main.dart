@@ -11,6 +11,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:media_kit/media_kit.dart';
 import 'lwg.dart';
+import 'msk.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -527,7 +528,7 @@ class PlayerPage extends StatefulWidget {
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
+class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final Engine eng = Engine(widget.game);
   late final ImageStore images = ImageStore(widget.game);
   late final Sound sound = Sound(widget.game);
@@ -566,6 +567,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _wipe.dispose();
     sound.dispose();
     if (!widget.calendar) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -621,6 +623,35 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Duration _veilDur = Duration.zero;
   bool _busy = false;
 
+  // ---- ワイプ（マスク） ----
+  late final AnimationController _wipe = AnimationController(vsync: this);
+  final Map<int, ui.Image?> _masks = {};
+  ui.Image? _wipeMask;
+  ui.Image? _wipeBg; // 背景を直接ワイプで出すときの新しい絵
+  Color? _wipeColor; // 黒（白）をワイプで出し入れするとき
+  bool _wipeOut = false;
+
+  Future<ui.Image?> _mask(int no) async {
+    if (_masks.containsKey(no)) return _masks[no];
+    ui.Image? im;
+    try {
+      final b = widget.game.arc('grps')?.read('ef$no.msk');
+      final m = b == null ? null : await compute(decodeMask, b);
+      if (m != null) {
+        final c = Completer<ui.Image>();
+        ui.decodeImageFromPixels(m.rgba, m.width, m.height, ui.PixelFormat.rgba8888, c.complete);
+        im = await c.future;
+      }
+    } catch (_) {}
+    _masks[no] = im;
+    return im;
+  }
+
+  Future<void> _runWipe(int ms) async {
+    _wipe.duration = Duration(milliseconds: ms < 50 ? 50 : ms);
+    await _wipe.forward(from: 0);
+  }
+
   Future<void> _veilTo(double v, int ms) async {
     setState(() {
       _veil = v;
@@ -636,6 +667,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     final bgFx = eng.bgFx;
     final bgMs = eng.bgFrames > 0 ? eng.bgFrames * frameMs : (fxMs > 0 ? fxMs : 24 * frameMs);
     eng.bgFx = 0;
+    final maskNo = eng.bgMask > 0 ? eng.bgMask : eng.fxMask;
+    eng.bgMask = 0;
+    eng.fxMask = 0;
+    final mask = bgChanged && maskNo > 0 && _bgImg != null ? await _mask(maskNo) : null;
 
     // 新しい絵を先に読み込んでおく
     final bgId = eng.bg;
@@ -653,11 +688,60 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     final throughVeil = bgChanged && (bgFx == 2 || bgFx == 3) && _bgImg != null;
     if (throughVeil) {
       _veilColor = bgFx == 3 ? Colors.white : Colors.black;
-      await _veilTo(1, bgMs);
+      if (mask != null) {
+        // 黒（白）をマスクの形で被せる
+        setState(() {
+          _wipeMask = mask;
+          _wipeColor = _veilColor;
+          _wipeOut = false;
+        });
+        await _runWipe(bgMs);
+        if (!mounted) return;
+        setState(() {
+          _veil = 1;
+          _veilDur = Duration.zero;
+          _wipeColor = null;
+        });
+      } else {
+        await _veilTo(1, bgMs);
+      }
     }
     final newBg = await bgF;
     final newSp = await Future.wait(spF);
     if (!mounted) return;
+    if (!throughVeil && mask != null && newBg != null) {
+      // 新しい背景をマスクの形で出す（立ち絵は先に消える）
+      setState(() {
+        for (var i = 0; i < 5; i++) {
+          if (sp[i] == 0) {
+            _shownSp[i] = 0;
+            _spImg[i] = null;
+          }
+        }
+        _spDur = Duration.zero;
+        _wipeMask = mask;
+        _wipeBg = newBg;
+      });
+      await _runWipe(bgMs);
+      if (!mounted) return;
+      setState(() {
+        _bgDur = Duration.zero;
+        _spDur = Duration(milliseconds: fxMs);
+        _shownBg = bgId;
+        _bgImg = newBg;
+        _wipeBg = null;
+        for (var i = 0; i < 5; i++) {
+          _shownSp[i] = sp[i];
+          _spImg[i] = newSp[i];
+        }
+      });
+      sound.playBgm(eng.bgm);
+      if (eng.seRequest > 0) {
+        sound.playSe(eng.seRequest);
+        eng.seRequest = 0;
+      }
+      return;
+    }
     setState(() {
       _bgDur = Duration(milliseconds: throughVeil ? 0 : (bgChanged ? (bgFx == 0 ? 0 : bgMs) : fxMs));
       _spDur = Duration(milliseconds: throughVeil ? 0 : (bgChanged && bgFx != 0 ? bgMs : fxMs));
@@ -670,7 +754,20 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     });
     if (throughVeil) {
       await Future.delayed(const Duration(milliseconds: 15 * frameMs));
-      await _veilTo(0, bgMs);
+      if (mask != null && mounted) {
+        // 黒（白）をマスクの形で外す
+        setState(() {
+          _wipeMask = mask;
+          _wipeColor = _veilColor;
+          _wipeOut = true;
+          _veil = 0;
+          _veilDur = Duration.zero;
+        });
+        await _runWipe(bgMs);
+        if (mounted) setState(() => _wipeColor = null);
+      } else {
+        await _veilTo(0, bgMs);
+      }
     }
     sound.playBgm(eng.bgm);
     if (eng.seRequest > 0) {
@@ -788,6 +885,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               : RawImage(key: ObjectKey(bgIm), image: bgIm, fit: BoxFit.cover),
         ),
       ),
+      if (_wipeBg != null && _wipeMask != null)
+        Positioned.fill(
+          child: AnimatedBuilder(
+            animation: _wipe,
+            builder: (_, __) => CustomPaint(
+                painter: WipePainter(mask: _wipeMask!, t: _wipe.value, image: _wipeBg)),
+          ),
+        ),
     ];
     for (var i = 0; i < 5; i++) {
       final im = _spImg[i];
@@ -818,6 +923,17 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         ),
       ),
     ));
+    if (_wipeColor != null && _wipeMask != null) {
+      children.add(Positioned.fill(
+        child: IgnorePointer(
+          child: AnimatedBuilder(
+            animation: _wipe,
+            builder: (_, __) => CustomPaint(
+                painter: WipePainter(mask: _wipeMask!, t: _wipe.value, color: _wipeColor, out: _wipeOut)),
+          ),
+        ),
+      ));
+    }
     if (!_hideWindow && _veil < 0.5) {
       children.add(Positioned(
         left: 20,
@@ -2047,4 +2163,46 @@ class _MusicRoomPageState extends State<MusicRoomPage> {
       ),
     );
   }
+}
+
+/// マスクの濃さが t まで来たところだけ image（または color）を描く。out = true なら逆（消えていく）。
+class WipePainter extends CustomPainter {
+  final ui.Image mask;
+  final double t;
+  final ui.Image? image;
+  final Color? color;
+  final bool out;
+  WipePainter({required this.mask, required this.t, this.image, this.color, this.out = false});
+
+  static const soft = 24.0; // 境目のぼかし（濃さの段数）
+
+  @override
+  void paint(Canvas c, Size s) {
+    final r = Offset.zero & s;
+    c.saveLayer(r, Paint());
+    final im = image;
+    if (im != null) {
+      c.drawImageRect(im, Rect.fromLTWH(0, 0, im.width.toDouble(), im.height.toDouble()), r, Paint());
+    } else {
+      c.drawRect(r, Paint()..color = color ?? Colors.black);
+    }
+    // 出す: alpha = k(T − 濃さ)、消す: alpha = 255 − k(T − 濃さ)
+    const k = 255 / soft;
+    final tt = t * (255 + soft);
+    final m = out
+        ? <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, k, 0, 0, 0, 255 - k * tt]
+        : <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -k, 0, 0, 0, k * tt];
+    c.drawImageRect(
+      mask,
+      Rect.fromLTWH(0, 0, mask.width.toDouble(), mask.height.toDouble()),
+      r,
+      Paint()
+        ..blendMode = BlendMode.dstIn
+        ..colorFilter = ColorFilter.matrix(m),
+    );
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(WipePainter o) => o.t != t || o.mask != mask || o.image != image || o.color != color || o.out != out;
 }

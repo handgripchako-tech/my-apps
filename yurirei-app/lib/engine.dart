@@ -92,6 +92,9 @@ class Engine {
   /// 背景切り替えの演出（0 = なし / 1 = 直接クロスフェード / 2 = 黒を挟む / 3 = 白を挟む）
   int bgFx = 0;
   int bgFrames = 0;
+  /// ワイプのマスク番号（grps.xfl の efNN.msk、0 = なし）。0x0F 111 の演出の絶対値、または 0x1C の種類（11〜）
+  int bgMask = 0;
+  int fxMask = 0;
 
   Engine(this.game);
 
@@ -232,6 +235,7 @@ class Engine {
             final e = _i16(a[3]);
             bgFrames = a[4] < 65536 ? a[4] : 0;
             bgFx = e == 0 ? 0 : (e < 0 ? 1 : (a[5] != 0 ? 3 : 2));
+            bgMask = e.abs() >= 11 && e.abs() < 100 ? e.abs() : 0;
             if (a.length > 6 && a[6] > 0 && a[6] < 65536) bgm = a[6];
             for (var i = 0; i < 5; i++) {
               sprites[i] = 0;
@@ -246,6 +250,7 @@ class Engine {
           if (a.length >= 3 && a[1] < 65536 && a[2] < 65536) {
             final t = a[1] > a[2] ? a[1] : a[2];
             if (a[0] != 0 && t > fxFrames) fxFrames = t;
+            if (a[0] >= 11 && a[0] < 100) fxMask = a[0];
           }
         case 0x3C:
           bgm = a[0];
