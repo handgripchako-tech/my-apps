@@ -874,6 +874,8 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
             'マップ: ${game.mapList.length} / コモンイベント: ${game.commons.length}',
             '現在: $mapName (${r?.mapId}) ($px,$py)',
             'ピクチャ: ${r?.pics.length ?? 0}',
+            if (r != null) '変数: 1000129=${r.get(1000129, null)} 1000130=${r.get(1000130, null)} 2100188=${r.get(2100188, null)} 2100120=${r.get(2100120, null)}',
+            if (r != null) '足跡: ${r.trace.reversed.take(18).join(' / ')}',
             '場所: ${game.fs.dataDir}（${game.fs.seen}件）',
             for (final e in game.fs.errors) '開けない: $e',
             '書庫: ${game.fs.archives.map((a) => '${a.filePath.split('/').last}(${a.entries.length})').join(' ')}',

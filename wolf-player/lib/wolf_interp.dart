@@ -379,6 +379,7 @@ class WolfRuntime {
   // ------------------------------------------------------------------
   // マップ
   void setMap(int id, WolfMap m) {
+    tr('マップ $id');
     mapId = id;
     map = m;
     erased.clear();
@@ -648,6 +649,7 @@ class WolfRuntime {
         if (erased.contains(e.id)) continue;
         final p = pageOf(e);
         if (p != null && p.trigger == 1) {
+          tr('自動 EV${e.id}p${e.pages.indexOf(p)}');
           startEvent(e, p);
           return true;
         }
@@ -655,6 +657,7 @@ class WolfRuntime {
     }
     for (final c in commons) {
       if (c.trigger == 1 && c.cmds.length > 1 && _commonCond(c)) {
+        tr('自動 CE${c.id}');
         callCommon(main, c.id, const [], const [], -1);
         return true;
       }
@@ -666,6 +669,12 @@ class WolfRuntime {
   // 1フレーム分
   String lastErr = '';
   int frameNo = 0;
+  /// 調査用の足跡（メインの流れで何が始まったか）
+  final List<String> trace = [];
+  void tr(String x) {
+    trace.add('f$frameNo $x');
+    if (trace.length > 30) trace.removeAt(0);
+  }
   void update() {
     frameNo++;
     try {
@@ -813,6 +822,7 @@ class WolfRuntime {
   void callCommon(WThread t, int cid, List<int> nums, List<String> ss, int retVar) {
     if (cid < 0 || cid >= commons.length) return;
     final c = commons[cid];
+    if (identical(t, main)) tr('CE$cid${nums.isEmpty ? '' : nums}');
     for (var i = 0; i < nums.length; i++) {
       cself[cid * 100 + i] = nums[i];
     }
