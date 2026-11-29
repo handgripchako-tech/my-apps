@@ -339,17 +339,40 @@ class WolfFs {
   final List<WolfArchive> archives = [];
   WolfFs(this.dataDir);
   final List<String> errors = [];
+  int seen = 0;
 
   static Future<WolfFs> open(String dataDir) async {
     final fs = WolfFs(dataDir);
     final dir = Directory(dataDir);
-    for (final f in dir.listSync()) {
-      if (f is File && f.path.toLowerCase().endsWith('.wolf')) {
-        try {
-          fs.archives.add(await WolfArchive.open(f.path));
-        } catch (e) {
-          fs.errors.add('${f.path.split('/').last}: $e');
-        }
+    final names = <String>[];
+    try {
+      for (final f in dir.listSync(followLinks: true)) {
+        names.add(f.path.split('/').last);
+      }
+    } catch (e) {
+      fs.errors.add('一覧の取得: $e');
+    }
+    fs.seen = names.length;
+    // 種類（File/Link など）は見ずに、名前が .wolf なら開いてみる
+    for (final n in names) {
+      if (!n.toLowerCase().endsWith('.wolf')) continue;
+      final path = '$dataDir/$n';
+      try {
+        fs.archives.add(await WolfArchive.open(path));
+      } catch (e) {
+        fs.errors.add('$n: $e');
+      }
+    }
+    // 一覧に出なかった標準の書庫も、名前を決め打ちで開いてみる
+    for (final n in const ['BGM.wolf', 'エフェクト.wolf', '効果音.wolf', 'キャラチップ.wolf', 'システム画像.wolf']) {
+      if (names.contains(n)) continue;
+      final f = File('$dataDir/$n');
+      if (!f.existsSync()) continue;
+      fs.errors.add('$n は一覧に出ないが存在する');
+      try {
+        fs.archives.add(await WolfArchive.open(f.path));
+      } catch (e) {
+        fs.errors.add('$n: $e');
       }
     }
     return fs;
