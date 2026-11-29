@@ -127,6 +127,10 @@ class WolfRuntime {
   final Map<String, Map<int, Object>> saves = {}; // 変数の保存先（ファイル名ごと）
   final Map<int, WPic> pics = {};
   final List<String> log = [];
+  void _note(String s) {
+    log.add(s);
+    if (log.length > 300) log.removeAt(0);
+  }
 
   int mapId = -1;
   WolfMap? map;
@@ -777,7 +781,13 @@ class WolfRuntime {
   int _keyNow(int word) {
     final opt = word & 0xff;
     final type = (word >> 8) & 0x0f;
-    if (type != 0) return 0; // キーボード・パッドの直接指定は未対応
+    if (type == 1) {
+      // キーボードのキー番号（ウディタは Z=144 / X=145 / Enter=128 / Esc=101 / Space=157 など）
+      if (heldOk) return 144;
+      if (heldCancel) return 145;
+      return 0;
+    }
+    if (type != 0) return 0; // パッドの直接指定は未対応（押されていない扱い）
     if ((opt & 0x10) != 0 && heldOk) return 10;
     if ((opt & 0x20) != 0 && heldCancel) return 11;
     if ((opt & 0x40) != 0 && heldSub) return 12;
@@ -958,6 +968,7 @@ class WolfRuntime {
             3 => lhs.startsWith(rhs),
             _ => false,
           };
+          if (n == 1 && (op & 1) != 0) _note('比較 "$lhs" と "$rhs" → $ok');
           if (ok) {
             hit = k;
             break;
@@ -1267,6 +1278,11 @@ class WolfRuntime {
             if (s.startsWith('\ufeff')) s = s.substring(1);
             files[path] = s;
             reading.remove(path);
+            _note('読込 $path → ${s.length > 20 ? '${s.substring(0, 20)}…' : s}');
+          }, onError: (e) {
+            files[path] = '<NoFile>';
+            reading.remove(path);
+            _note('読込失敗 $path: $e');
           });
         }
         t.wait = 1;
