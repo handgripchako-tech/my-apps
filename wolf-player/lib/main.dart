@@ -892,7 +892,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             color: Colors.black38,
-            child: Text('$mapName  ($px,$py)', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            child: Text('$mapName  ($px,$py)${rt?.status ?? ''}', style: const TextStyle(fontSize: 11, color: Colors.white70)),
           ),
         ),
         Positioned(
@@ -1025,16 +1025,16 @@ class _MapPainter extends CustomPainter {
       }
       canvas.restore();
     }
+    // 画面の色（暗くする方向だけ。マップとキャラにだけかける）
+    if (r != null && r.tone < 100) {
+      final a = (1 - r.tone / 100).clamp(0.0, 1.0);
+      canvas.drawRect(const Rect.fromLTWH(0, 0, vw, vh), Paint()..color = Color.fromRGBO(0, 0, 0, a));
+    }
     // ピクチャ
     if (r != null) {
       final keys = r.pics.keys.toList()..sort();
       for (final k in keys) {
         _drawPic(canvas, r.pics[k]!);
-      }
-      // 画面の色（暗くする方向だけ）
-      if (r.tone < 100) {
-        final a = (1 - r.tone / 100).clamp(0.0, 1.0);
-        canvas.drawRect(const Rect.fromLTWH(0, 0, vw, vh), Paint()..color = Color.fromRGBO(0, 0, 0, a));
       }
     }
     canvas.restore();
