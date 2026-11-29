@@ -504,28 +504,66 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     await saveGlobals(eng.vars);
   }
 
-  void _syncVisuals() {
-    if (eng.bg != _shownBg) {
-      final id = eng.bg;
-      _shownBg = id;
-      images.get('grpe', '${num4(id)}.wcg').then((im) {
-        if (!mounted || _shownBg != id) return;
-        setState(() => _bgImg = im);
-      });
-    }
+  /// 1コマの長さ（原作のコマ数をミリ秒にする）
+  static const frameMs = 22;
+
+  Duration _bgDur = const Duration(milliseconds: 600);
+  Duration _spDur = Duration.zero;
+  double _veil = 0; // 黒（白）幕の濃さ
+  Color _veilColor = Colors.black;
+  Duration _veilDur = Duration.zero;
+  bool _busy = false;
+
+  Future<void> _veilTo(double v, int ms) async {
+    setState(() {
+      _veil = v;
+      _veilDur = Duration(milliseconds: ms);
+    });
+    await Future.delayed(Duration(milliseconds: ms + 16));
+  }
+
+  Future<void> _syncVisuals() async {
+    final fxMs = eng.fxFrames * frameMs;
+    eng.fxFrames = 0;
+    final bgChanged = eng.bg != _shownBg;
+    final bgFx = eng.bgFx;
+    final bgMs = eng.bgFrames > 0 ? eng.bgFrames * frameMs : (fxMs > 0 ? fxMs : 24 * frameMs);
+    eng.bgFx = 0;
+
+    // 新しい絵を先に読み込んでおく
+    final bgId = eng.bg;
+    final sp = [for (var i = 0; i < 5; i++) eng.sprites[i]];
+    final bgF = bgChanged ? images.get('grpe', '${num4(bgId)}.wcg') : Future.value(_bgImg);
+    final spF = <Future<ui.Image?>>[];
     for (var i = 0; i < 5; i++) {
-      final id = eng.sprites[i];
-      if (id == _shownSp[i]) continue;
-      _shownSp[i] = id;
-      final f = spriteFile(id);
-      if (f == null) {
-        setState(() => _spImg[i] = null);
-        continue;
+      if (sp[i] == _shownSp[i]) {
+        spF.add(Future.value(_spImg[i]));
+      } else {
+        final f = spriteFile(sp[i]);
+        spF.add(f == null ? Future.value(null) : images.get(f.$1, f.$2));
       }
-      images.get(f.$1, f.$2).then((im) {
-        if (!mounted || _shownSp[i] != id) return;
-        setState(() => _spImg[i] = im);
-      });
+    }
+    final throughVeil = bgChanged && (bgFx == 2 || bgFx == 3) && _bgImg != null;
+    if (throughVeil) {
+      _veilColor = bgFx == 3 ? Colors.white : Colors.black;
+      await _veilTo(1, bgMs);
+    }
+    final newBg = await bgF;
+    final newSp = await Future.wait(spF);
+    if (!mounted) return;
+    setState(() {
+      _bgDur = Duration(milliseconds: throughVeil ? 0 : (bgChanged ? (bgFx == 0 ? 0 : bgMs) : fxMs));
+      _spDur = Duration(milliseconds: throughVeil ? 0 : (bgChanged && bgFx != 0 ? bgMs : fxMs));
+      _shownBg = bgId;
+      _bgImg = newBg;
+      for (var i = 0; i < 5; i++) {
+        _shownSp[i] = sp[i];
+        _spImg[i] = newSp[i];
+      }
+    });
+    if (throughVeil) {
+      await Future.delayed(const Duration(milliseconds: 15 * frameMs));
+      await _veilTo(0, bgMs);
     }
     sound.playBgm(eng.bgm);
     if (eng.seRequest > 0) {
@@ -534,48 +572,54 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     }
   }
 
-  void _advance() {
-    if (_ended || _choice != null) return;
-    for (var hop = 0; hop < 12; hop++) {
-      final r = eng.step();
-      _syncVisuals();
-      if (r is Line) {
-        setState(() {
-          if (r.append) {
-            _text = _text + r.text;
-          } else {
-            _name = r.name;
-            _text = r.text;
-            _lastPos = r.pos;
-          }
-          _log.add((r.name, r.text));
-          if (_log.length > 200) _log.removeAt(0);
-        });
-        sound.playVoice(r.voice);
-        _saveNow();
-        return;
-      }
-      if (r is ChoiceReq) {
-        sound.stopVoice();
-        setState(() => _choice = r);
-        return;
-      }
-      if (r is SceneEnd) {
-        _saveGlobals();
-        final next = _nextScene(r.next);
-        if (next == null || !eng.load(next)) {
-          if (widget.calendar) {
-            SharedPreferences.getInstance().then((sp) => sp.remove('save'));
-          }
+  Future<void> _advance() async {
+    if (_ended || _choice != null || _busy) return;
+    _busy = true;
+    try {
+      for (var hop = 0; hop < 12; hop++) {
+        final r = eng.step();
+        await _syncVisuals();
+        if (!mounted) return;
+        if (r is Line) {
           setState(() {
-            _ended = true;
-            _name = '';
-            _text = widget.calendar ? '（タップでカレンダーへ）' : '（おしまい）';
+            if (r.append) {
+              _text = _text + r.text;
+            } else {
+              _name = r.name;
+              _text = r.text;
+              _lastPos = r.pos;
+            }
+            _log.add((r.name, r.text));
+            if (_log.length > 200) _log.removeAt(0);
           });
+          sound.playVoice(r.voice);
+          _saveNow();
           return;
         }
-        continue;
+        if (r is ChoiceReq) {
+          sound.stopVoice();
+          setState(() => _choice = r);
+          return;
+        }
+        if (r is SceneEnd) {
+          _saveGlobals();
+          final next = _nextScene(r.next);
+          if (next == null || !eng.load(next)) {
+            if (widget.calendar) {
+              SharedPreferences.getInstance().then((sp) => sp.remove('save'));
+            }
+            setState(() {
+              _ended = true;
+              _name = '';
+              _text = widget.calendar ? '（タップでカレンダーへ）' : '（おしまい）';
+            });
+            return;
+          }
+          continue;
+        }
       }
+    } finally {
+      _busy = false;
     }
   }
 
@@ -630,7 +674,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       Positioned.fill(child: Container(color: Colors.black)),
       Positioned.fill(
         child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 600),
+          duration: _bgDur,
           layoutBuilder: _fadeLayout,
           child: bgIm == null
               ? const SizedBox.expand(key: ValueKey('bg-none'))
@@ -642,7 +686,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       final im = _spImg[i];
       children.add(Positioned.fill(
         child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
+          duration: _spDur,
           layoutBuilder: _fadeLayout,
           child: im == null
               ? SizedBox.expand(key: ValueKey('sp-none-$i'))
@@ -658,7 +702,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         ),
       ));
     }
-    if (!_hideWindow) {
+    children.add(Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: _veil,
+          duration: _veilDur,
+          child: ColoredBox(color: _veilColor),
+        ),
+      ),
+    ));
+    if (!_hideWindow && _veil < 0.5) {
       children.add(Positioned(
         left: 20,
         right: 20,

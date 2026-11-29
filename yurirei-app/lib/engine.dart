@@ -87,6 +87,12 @@ class Engine {
   int bgm = 0;
   int seRequest = 0;
 
+  /// 次の画面更新の切り替え時間（コマ数、0x1C や立ち絵の引数から。0 = すぐ）
+  int fxFrames = 0;
+  /// 背景切り替えの演出（0 = なし / 1 = 直接クロスフェード / 2 = 黒を挟む / 3 = 白を挟む）
+  int bgFx = 0;
+  int bgFrames = 0;
+
   Engine(this.game);
 
   bool load(int no, {int pos = 0}) {
@@ -161,6 +167,8 @@ class Engine {
     final p = a.sublist(1);
     switch (_kindOf(a[0])) {
       case _Sub.show1:
+        // [番号, 位置, 演出, コマ数, コマ数]
+        if (p.length > 3 && p[2] != 0 && p[3] < 65536 && p[3] > fxFrames) fxFrames = p[3];
         var slot = p[1];
         if (slot < 1 || slot > 5) slot = 3;
         sprites[slot - 1] = p[0];
@@ -169,6 +177,8 @@ class Engine {
           sprites[i] = p[i];
         }
       case _Sub.clear:
+        // [位置(0=全部), 演出, コマ数, コマ数]
+        if (p.length > 2 && p[1] != 0 && p[2] < 65536 && p[2] > fxFrames) fxFrames = p[2];
         // 引数 0 = 全部、1〜5 = その位置だけ消す
         final k = p.isEmpty ? 0 : p[0];
         for (var i = 0; i < 5; i++) {
@@ -216,14 +226,27 @@ class Engine {
           _sub(a);
         case 0x0F:
           if (a[0] == 111) {
-            // 背景の切り替え（台本 0111）は立ち絵の層 11〜15 も消す
+            // 背景の切り替え（台本 0111）: [111, ?, 背景, 演出, コマ数, 白?, BGM, 待ち, 消す層]
+            // 演出 >0 = 黒（白）を挟む、<0 = 直接クロスフェード、0 = すぐ。立ち絵の層 11〜15 も消す。
             bg = a[2];
+            final e = _i16(a[3]);
+            bgFrames = a[4] < 65536 ? a[4] : 0;
+            bgFx = e == 0 ? 0 : (e < 0 ? 1 : (a[5] != 0 ? 3 : 2));
+            if (a.length > 6 && a[6] > 0 && a[6] < 65536) bgm = a[6];
             for (var i = 0; i < 5; i++) {
               sprites[i] = 0;
             }
           }
         case 0x14:
           bg = a[0];
+          bgFx = 1;
+          bgFrames = 0;
+        case 0x1C:
+          // 0x1A〜0x1C の間の変化を [種類, コマ数, コマ数] で見せる
+          if (a.length >= 3 && a[1] < 65536 && a[2] < 65536) {
+            final t = a[1] > a[2] ? a[1] : a[2];
+            if (a[0] != 0 && t > fxFrames) fxFrames = t;
+          }
         case 0x3C:
           bgm = a[0];
         case 0x3E:
@@ -235,6 +258,8 @@ class Engine {
     return SceneEnd(vars[7971]);
   }
 }
+
+int _i16(int x) => (x >= 0x8000 && x < 0x10000) ? x - 0x10000 : x;
 
 /// 立ち絵番号 → (アーカイブ名, ファイル名)
 (String, String)? spriteFile(int id) {
