@@ -50,6 +50,12 @@ class Game {
   }
 }
 
+/// 背景の切り替えが続くときの一時停止（前の背景を見せてから続ける）
+class BgHold {
+  final int frames;
+  const BgHold(this.frames);
+}
+
 class Line {
   final String name;
   final String text;
@@ -196,6 +202,7 @@ class Engine {
 
   /// 次に止まるところ（Line / ChoiceReq / SceneEnd）まで進める
   Object step() {
+    var bgDone = false;
     for (var guard = 0; guard < 200000; guard++) {
       if (ip >= gsc.code.length) return SceneEnd(vars[7971]);
       final ins = gsc.code[ip++];
@@ -231,7 +238,14 @@ class Engine {
         case 0xC8:
           _sub(a);
         case 0x0F:
+          if (a[0] == 111 && bgDone) {
+            // 背景の切り替えが続く（例: 場面の頭の 白888 → 校舎1031 → 屋上1181）。
+            // 原作は1枚ずつ切り替えを見せるので、ここで一度止めて前の絵を見せる
+            ip--;
+            return BgHold(bgFrames);
+          }
           if (a[0] == 111) {
+            bgDone = true;
             // 背景の切り替え（台本 0111）: [111, ?, 背景, 演出, コマ数, 白?, BGM, 待ち, 消す層]
             // 演出 >0 = 黒（白）を挟む、<0 = 直接クロスフェード、0 = すぐ。立ち絵の層 11〜15 も消す。
             bg = a[2];

@@ -886,6 +886,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         final r = eng.step();
         await _syncVisuals();
         if (!mounted) return;
+        if (r is BgHold) {
+          if (!_skip && Prefs.effects) {
+            await Future.delayed(Duration(milliseconds: (r.frames > 0 ? r.frames : 24) * frameMs + 1000));
+            if (!mounted) return;
+          }
+          continue;
+        }
         if (r is Line) {
           final key = '${eng.scene}:${r.pos}';
           final wasRead = !_read.add(key);
