@@ -549,17 +549,6 @@ class WolfRuntime {
     return '  [$w ${fr.ceid >= 0 ? 'CE${fr.ceid}' : 'EV${fr.evid}'}:$pc/$code]';
   }
 
-  /// 画面の隅に出す状態（どこで止まっているか）
-  String get status {
-    if (main.idle) return '';
-    final w = main.waiting ?? (main.wait > 0 ? 'wait' : 'run');
-    final fr = main.frames.isEmpty ? null : main.frames.last;
-    if (fr == null) return '  [$w]';
-    final pc = fr.pc.clamp(0, fr.cmds.length - 1);
-    final code = fr.cmds.isEmpty ? 0 : fr.cmds[pc].code;
-    return '  [$w ${fr.ceid >= 0 ? 'CE${fr.ceid}' : 'EV${fr.evid}'}:$pc/$code]';
-  }
-
   bool get busy => !main.idle || message != null || choices != null || pendingMap != null;
 
   /// 自動実行（マップの自動ページ・コモンの自動）を探して始める
