@@ -17,6 +17,8 @@ abstract class WolfHost {
   String charGraphic(int n);
   /// 音を鳴らす（kind 0 BGM / 1 BGS / 2 SE、file が空なら止める）
   void playSound(int kind, String file, int volume, int tempo, int loopMs);
+  /// セーブなど、残しておくデータが変わった（画面側がまとめて保存する）
+  void storeChanged();
   /// マップの幅・高さ
   int get mapWidth;
   int get mapHeight;
@@ -81,6 +83,11 @@ class WPic {
   double fx = 0, fy = 0, fo = 0, fz = 0, tx = 0, ty = 0, to = 0, tz = 0;
   int moveLeft = 0, moveTotal = 0;
   bool erasing = false;
+  // エフェクト: 自動パターン切り替え（1 一回 / 2 ループ / 3 往復）
+  int autoMode = 0, autoFrom = 1, autoTo = 1, autoWait = 1, autoCount = 0, autoStep = 1;
+  // 描画位置のずれ・シェイク
+  double shiftX = 0, shiftY = 0;
+  int shakeLeft = 0, shakePow = 0;
   WPic(this.file, this.type, this.x, this.y, this.opacity, this.zoom, this.anchor, this.blend, this.divW, this.divH, this.pattern);
   WPic copy() => WPic(file, type, x, y, opacity, zoom, anchor, blend, divW, divH, pattern)
     ..text = text
@@ -93,7 +100,11 @@ class WPic {
     ..to = to
     ..tz = tz
     ..moveLeft = moveLeft
-    ..moveTotal = moveTotal;
+    ..moveTotal = moveTotal
+    ..autoMode = autoMode
+    ..autoFrom = autoFrom
+    ..autoTo = autoTo
+    ..autoWait = autoWait;
 }
 
 /// マップ上のキャラ（主人公・イベント）
@@ -155,6 +166,17 @@ class WolfRuntime {
   String? message;
   List<String>? choices;
   int choiceCancel = -1;
+
+  // 画面のシェイク・スクロール（画面側が描くときに足す）
+  double shakeX = 0, shakeY = 0;
+  int shakeLeft = 0, shakePower = 0, shakeSpeed = 0;
+  bool shakeHoriz = false;
+  double scrollX = 0, scrollY = 0, scrollTX = 0, scrollTY = 0, scrollSpeed = 4;
+  bool get scrolling => scrollX != scrollTX || scrollY != scrollTY;
+  // イベント中でも主人公を動かせる（230/231）
+  bool heroFree = false;
+  // 予約されたコモン（211）
+  final List<int> reserved = [];
 
   // 画面の色（%）と変化
   double tone = 100, toneFrom = 100, toneTo = 100;
@@ -358,6 +380,7 @@ class WolfRuntime {
     }
     hero.route = null;
     hero.ox = hero.oy = 0;
+    scrollX = scrollY = scrollTX = scrollTY = 0;
     // マップのBGM・BGS（システムDB マップ設定）
     if (sdb.types.isNotEmpty) {
       final ms = sdb.types[0];
@@ -628,6 +651,10 @@ class WolfRuntime {
     _updateActors();
     if (pendingMap != null) return;
     _run(main);
+    if (main.idle && reserved.isNotEmpty && pendingMap == null) {
+      callCommon(main, reserved.removeAt(0), const [], const [], -1);
+      _run(main);
+    }
     if (main.idle && message == null && choices == null && pendingMap == null && !ended) {
       if (_autorun()) _run(main);
     }
@@ -711,7 +738,43 @@ class WolfRuntime {
         p.zoom = p.tz + (p.fz - p.tz) * r;
         if (p.moveLeft == 0 && p.erasing) gone.add(k);
       }
+      if (p.autoMode != 0 && ++p.autoCount >= math.max(1, p.autoWait)) {
+        p.autoCount = 0;
+        var n = p.pattern + p.autoStep;
+        if (p.autoMode == 3) {
+          if (n > p.autoTo || n < p.autoFrom) {
+            p.autoStep = -p.autoStep;
+            n = p.pattern + p.autoStep;
+          }
+        } else if (n > p.autoTo) {
+          if (p.autoMode == 1) {
+            p.autoMode = 0;
+            n = p.autoTo;
+          } else {
+            n = p.autoFrom;
+          }
+        }
+        p.pattern = n;
+      }
+      if (p.shakeLeft > 0) p.shakeLeft--;
     });
+    // 画面のシェイク
+    if (shakeLeft > 0) {
+      shakeLeft--;
+      final t = shakeLeft * (shakeSpeed + 1) * 0.35;
+      final d = math.sin(t) * shakePower * 2.0;
+      shakeX = shakeHoriz ? d : 0;
+      shakeY = shakeHoriz ? 0 : d;
+    } else {
+      shakeX = shakeY = 0;
+    }
+    // 画面スクロール（主人公からのずれ、ピクセル）
+    if (scrollX != scrollTX || scrollY != scrollTY) {
+      final sp = scrollSpeed;
+      double step(double a, double b) => (b - a).abs() <= sp ? b : a + (b > a ? sp : -sp);
+      scrollX = step(scrollX, scrollTX);
+      scrollY = step(scrollY, scrollTY);
+    }
     for (final k in gone) {
       pics.remove(k);
     }
@@ -742,6 +805,10 @@ class WolfRuntime {
     }
     if (t.waiting == 'move') {
       if (t.moveWho != null ? t.moveWho!.route != null : anyMoving) return;
+      t.waiting = null;
+    }
+    if (t.waiting == 'scroll') {
+      if (scrolling) return;
       t.waiting = null;
     }
     if (t.waiting == 'key') {
@@ -1125,6 +1192,45 @@ class WolfRuntime {
           host.playSound(kind, f, a.length > 4 ? a[4] : 100, a.length > 5 ? a[5] : 100, a.length > 6 ? a[6] : 0);
         }
         return;
+      case 280:
+        final w = arg(0);
+        final ty = (w >> 8) & 0xff;
+        if (ty == 2) {
+          shakeLeft = 0;
+        } else {
+          shakePower = w & 0x0f;
+          shakeSpeed = (w >> 4) & 0x0f;
+          shakeHoriz = ty == 1;
+          shakeLeft = math.max(1, g(arg(1)));
+        }
+        return;
+      case 281:
+        final w = arg(0);
+        final sop = w & 0x0f, spd = (w >> 4) & 0x0f;
+        final px = ((w >> 8) & 2) != 0;
+        scrollSpeed = const [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 99999, 32][spd.clamp(0, 9)].toDouble();
+        if (sop == 0) {
+          final unit = px ? 1 : 16;
+          scrollTX += g(arg(1)) * unit;
+          scrollTY += g(arg(2)) * unit;
+        } else if (sop == 1) {
+          scrollTX = scrollTY = 0;
+        }
+        if (((w >> 8) & 1) != 0 && scrolling) t.waiting = 'scroll';
+        return;
+      case 290:
+        _effect(fr, a);
+        return;
+      case 230:
+        heroFree = true;
+        return;
+      case 231:
+        heroFree = false;
+        return;
+      case 211:
+        final id = g(arg(0));
+        reserved.add(id >= 500000 ? id - 500000 : id);
+        return;
       case 201:
         final who = actorOf(arg(0), fr);
         if (who == null || c.route == null) return;
@@ -1158,30 +1264,57 @@ class WolfRuntime {
         tilesChanged = true;
         return;
       case 220:
+        final file = _saveName(arg(1), fr);
+        if (arg(0) == 0) {
+          slots[file] = snapshot();
+          _note('セーブ $file');
+          host.storeChanged();
+        } else {
+          final sn = slots[file];
+          if (sn == null) {
+            _note('ロード失敗（無い） $file');
+            return;
+          }
+          _note('ロード $file');
+          restore(sn);
+        }
+        return;
       case 221:
-        if (c.code == 221) {
-          final file = _saveName(arg(1), fr);
-          final sv = saves[file];
-          final src = arg(2);
-          Object? x;
-          if (src == 9000024) {
-            x = sv == null ? 0 : 1;
-          } else {
-            x = sv?[src];
-          }
-          final dst = arg(0);
-          if (isStr(dst)) {
-            sets(dst, '${x ?? ''}', fr);
-          } else {
-            set(dst, _toInt(x), fr);
-          }
+        final file = _saveName(arg(1), fr);
+        final sn = slots[file];
+        final sv = saves[file];
+        final src = arg(2);
+        Object? x;
+        if (src == 9000024) {
+          x = (sv != null || sn != null) ? 1 : 0;
+        } else if (sn != null) {
+          x = _snapGet(sn, src);
+        } else {
+          x = sv?[src];
+        }
+        final dst = arg(0);
+        if (isStr(dst)) {
+          sets(dst, '${x ?? ''}', fr);
+        } else {
+          set(dst, _toInt(x), fr);
         }
         return;
       case 222:
         final file = _saveName(arg(1), fr);
-        final m = saves.putIfAbsent(file, () => {});
         final src = arg(0), dst = arg(2);
-        m[dst] = isStr(dst) ? gets(src, fr) : g(src);
+        final sn = slots[file];
+        final v = isStr(dst) ? gets(src, fr) : g(src);
+        if (sn != null) {
+          if (isStr(dst)) {
+            (sn['strs'] as Map)['$dst'] = v;
+          } else {
+            (sn['vars'] as Map)['$dst'] = v;
+          }
+        } else {
+          final m = saves.putIfAbsent(file, () => {});
+          m[dst] = v;
+        }
+        host.storeChanged();
         return;
       case 270:
         // パーティのグラフィック（1人目を主人公として使う）
@@ -1208,8 +1341,132 @@ class WolfRuntime {
   }
 
   String _saveName(int v, WFrame fr) {
-    if (isStr(v)) return gets(v, fr);
-    return 'slot${get(v, fr)}';
+    if (isStr(v)) return gets(v, fr).replaceAll('\\', '/');
+    final n = get(v, fr);
+    return 'Save/SaveData${n.toString().padLeft(2, '0')}.sav';
+  }
+
+  // ------------------------------------------------------------------
+  // セーブ・ロード
+  final Map<String, Map<String, dynamic>> slots = {}; // セーブデータ（ファイル名ごと）
+  final Set<String> written = {}; // ゲームが書き出したファイル
+
+  Map<String, dynamic> snapshot() => {
+        'vars': {for (final e in vars.entries) '${e.key}': e.value},
+        'strs': {for (final e in strs.entries) '${e.key}': e.value},
+        'mself': Map<String, int>.from(mself),
+        'cself': {for (final e in cself.entries) '${e.key}': e.value},
+        'cdb': [
+          for (final t in cdb.types) [t.ints.map((r) => List<int>.from(r)).toList(), t.strs.map((r) => List<String>.from(r)).toList()]
+        ],
+        'map': mapId,
+        'x': hero.x,
+        'y': hero.y,
+        'dir': hero.dir,
+        'hg': heroGraphic,
+        'time': DateTime.now().toIso8601String(),
+      };
+
+  Object? _snapGet(Map<String, dynamic> sn, int v) {
+    if (isStr(v)) return (sn['strs'] as Map)['$v'] ?? '';
+    return (sn['vars'] as Map)['$v'] ?? 0;
+  }
+
+  void restore(Map<String, dynamic> sn) {
+    vars
+      ..clear()
+      ..addAll({for (final e in (sn['vars'] as Map).entries) int.parse(e.key as String): (e.value as num).toInt()});
+    strs
+      ..clear()
+      ..addAll({for (final e in (sn['strs'] as Map).entries) int.parse(e.key as String): '${e.value}'});
+    vars.addAll({9000115: 330, 9000116: 640, 9000117: 480});
+    mself
+      ..clear()
+      ..addAll({for (final e in (sn['mself'] as Map).entries) e.key as String: (e.value as num).toInt()});
+    cself
+      ..clear()
+      ..addAll({for (final e in (sn['cself'] as Map).entries) int.parse(e.key as String): e.value is num ? (e.value as num).toInt() : '${e.value}'});
+    final db = sn['cdb'] as List?;
+    if (db != null) {
+      for (var i = 0; i < db.length && i < cdb.types.length; i++) {
+        final t = cdb.types[i];
+        final rows = db[i] as List;
+        final ints = rows[0] as List, ss = rows[1] as List;
+        t.ints
+          ..clear()
+          ..addAll([for (final r in ints) [for (final x in r as List) (x as num).toInt()]]);
+        t.strs
+          ..clear()
+          ..addAll([for (final r in ss) [for (final x in r as List) '$x']]);
+      }
+    }
+    heroGraphic = (sn['hg'] as String?) ?? heroGraphic;
+    heroGraphicSet = heroGraphic.isNotEmpty;
+    // 動いているものを全部止めて、保存した場所へ
+    for (final t in [main, ...mapThreads, ...commonThreads.values]) {
+      t.frames.clear();
+      t.waiting = null;
+      t.wait = 0;
+    }
+    commonThreads.clear();
+    message = null;
+    choices = null;
+    pics.clear();
+    tone = toneFrom = toneTo = 100;
+    toneLeft = 0;
+    hero.dir = (sn['dir'] as num?)?.toInt() ?? 2;
+    pendingMap = ((sn['map'] as num).toInt(), (sn['x'] as num).toInt(), (sn['y'] as num).toInt());
+    restoredMap = true;
+  }
+
+  /// 今のマップに入り直すとき（ロード直後）、マップ移動として扱う
+  bool restoredMap = false;
+
+  /// 残しておくデータ（セーブ・書き出したファイル・変数ファイル）
+  Map<String, dynamic> storeJson() => {
+        'slots': slots,
+        'files': {for (final k in written) k: files[k] ?? ''},
+        'saves': {
+          for (final e in saves.entries) e.key: {for (final v in e.value.entries) '${v.key}': v.value}
+        },
+      };
+
+  void loadStore(Map<String, dynamic> j) {
+    final sl = j['slots'] as Map?;
+    if (sl != null) {
+      for (final e in sl.entries) {
+        slots[e.key as String] = Map<String, dynamic>.from(e.value as Map);
+      }
+    }
+    final fs = j['files'] as Map?;
+    if (fs != null) {
+      for (final e in fs.entries) {
+        files[e.key as String] = '${e.value}';
+        written.add(e.key as String);
+      }
+    }
+    final sv = j['saves'] as Map?;
+    if (sv != null) {
+      for (final e in sv.entries) {
+        saves[e.key as String] = {
+          for (final v in (e.value as Map).entries) int.parse(v.key as String): v.value is num ? (v.value as num).toInt() : '${v.value}'
+        };
+      }
+    }
+  }
+
+  /// フォルダ内のファイル名（改行区切り）
+  String listFolder(String dir) {
+    var d = dir.replaceAll('\\', '/');
+    if (d.endsWith('/')) d = d.substring(0, d.length - 1);
+    final names = <String>{};
+    for (final k in [...slots.keys, ...written, ...saves.keys]) {
+      final i = k.lastIndexOf('/');
+      final folder = i < 0 ? '' : k.substring(0, i);
+      if (folder.toLowerCase() == d.toLowerCase()) names.add(k.substring(i + 1));
+    }
+    final l = names.toList()..sort();
+    return l.join('\n');
   }
 
   void _setVar(WFrame fr, List<int> a) {
@@ -1302,6 +1559,10 @@ class WolfRuntime {
       case 6:
         final path = (st.isEmpty ? src : expand(st[0], fr)).replaceAll('\\', '/');
         files[path] = old;
+        written.add(path);
+        host.storeChanged();
+      case 7:
+        sets(tgt, listFolder(src), fr);
       case 8:
         sets(tgt, old.replaceAll(src, ''), fr);
       case 9:
@@ -1561,6 +1822,46 @@ class WolfRuntime {
           p.zoom = nz;
           p.moveLeft = 0;
         }
+      }
+    }
+  }
+
+  /// エフェクト（290）。ピクチャの自動パターン・位置ずれ・シェイクだけ
+  void _effect(WFrame fr, List<int> a) {
+    if (a.length < 7) return;
+    final opt = a[0];
+    final target = opt & 0x0f, ty = (opt >> 4) & 0x0f;
+    int g(int v) => get(v, fr);
+    if (target == 2 && ty == 1) {
+      shakePower = 4;
+      shakeSpeed = 4;
+      shakeLeft = math.max(1, g(a[1]));
+      return;
+    }
+    if (target != 0) return;
+    final from = g(a[2]);
+    var to = g(a[3]);
+    if (to < from) to = from;
+    for (var k = from; k <= to && k < from + 1000; k++) {
+      final p = pics[k];
+      if (p == null) continue;
+      switch (ty) {
+        case 2:
+          p.shiftX = g(a[4]).toDouble();
+          p.shiftY = g(a[5]).toDouble();
+        case 3:
+          p.shakePow = g(a[4]);
+          p.shakeLeft = math.max(1, g(a[1]));
+        case 8:
+        case 9:
+        case 10:
+          p.autoMode = ty - 7;
+          p.autoWait = math.max(1, g(a[1]));
+          p.autoFrom = g(a[4]);
+          p.autoTo = g(a[5]);
+          p.autoStep = 1;
+          p.autoCount = 0;
+          p.pattern = p.autoFrom;
       }
     }
   }

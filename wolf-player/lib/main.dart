@@ -1,6 +1,7 @@
 // ウディタプレーヤー（試作4: イベント実行・音）
 // ゲームの .wolf を展開せずに直接読み、マップ・イベント・ピクチャ・文章を動かす。
 // 音・セーブ・キャラの移動命令はまだ。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -365,6 +366,10 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   void dispose() {
     ticker.dispose();
     sound.dispose();
+    if (_storeTimer?.isActive ?? false) {
+      _storeTimer!.cancel();
+      _writeStore();
+    }
     SystemChrome.setPreferredOrientations([]);
     super.dispose();
   }
@@ -433,6 +438,41 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
 
   late final WolfSound sound = WolfSound((p) => game.read(p));
 
+  // ---- セーブの保存先（ゲームのフォルダの Save/wolfplayer.json）
+  File get _storeFile => File('${widget.entry.root}/Save/wolfplayer.json');
+  Timer? _storeTimer;
+
+  Future<void> _loadStore(WolfRuntime r) async {
+    try {
+      final f = _storeFile;
+      if (await f.exists()) {
+        r.loadStore(jsonDecode(await f.readAsString()) as Map<String, dynamic>);
+      }
+    } catch (e) {
+      r.log.add('セーブの読み込み失敗: $e');
+    }
+  }
+
+  @override
+  void storeChanged() {
+    _storeTimer?.cancel();
+    _storeTimer = Timer(const Duration(milliseconds: 500), _writeStore);
+  }
+
+  Future<void> _writeStore() async {
+    final r = rt;
+    if (r == null) return;
+    try {
+      final f = _storeFile;
+      await f.parent.create(recursive: true);
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(jsonEncode(r.storeJson()), flush: true);
+      await tmp.rename(f.path);
+    } catch (e) {
+      r.log.add('セーブの書き込み失敗: $e');
+    }
+  }
+
   @override
   void playSound(int kind, String file, int volume, int tempo, int loopMs) {
     sound.play(kind, file.replaceAll('\\', '/'), volume: volume <= 0 ? 100 : volume, tempo: tempo <= 0 ? 100 : tempo, loopMs: loopMs);
@@ -458,6 +498,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       final u = game.db, c = game.cdb, s = game.sysDb;
       if (u == null || c == null || s == null) throw 'データベースが読めません';
       final r = WolfRuntime(this, u, c, s, game.commons);
+      await _loadStore(r);
       rt = r;
       final sp = game.startPos ?? (0, 0, 0);
       r.pendingMap = sp;
@@ -643,7 +684,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     r.heldCancel = holdCancel;
     // 主人公の移動（イベント中は止める。移動は実行側が進める）
     final h = r.hero;
-    if (map != null && !h.moving && h.route == null && holdDir != null && !r.busy) {
+    if (map != null && !h.moving && h.route == null && holdDir != null && (!r.busy || (r.heroFree && r.message == null && r.choices == null))) {
       final d = holdDir!;
       h.dir = d;
       h.step = dash ? 0.25 : 0.125;
@@ -693,8 +734,11 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     sound.stopAll();
     // DB は書き換わっているので読み直す
     setState(() => ready = false);
-    game.load((x) => setState(() => log = x)).then((_) {
+    final flush = (_storeTimer?.isActive ?? false) ? _writeStore() : Future.value();
+    _storeTimer?.cancel();
+    flush.then((_) => game.load((x) => setState(() => log = x))).then((_) async {
       final r = WolfRuntime(this, game.db!, game.cdb!, game.sysDb!, game.commons);
+      await _loadStore(r);
       r.pendingMap = game.startPos ?? (0, 0, 0);
       setState(() {
         rt = r;
@@ -830,7 +874,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
             for (final e in game.fs.errors) '開けない: $e',
             '書庫: ${game.fs.archives.map((a) => '${a.filePath.split('/').last}(${a.entries.length})').join(' ')}',
             '',
-            '※ セーブはまだです。',
+            'セーブ: ${r?.slots.length ?? 0}件（Save/wolfplayer.json）',
             '',
             '--- 記録（最後の30件）',
             ...?r?.log.reversed.take(30),
@@ -980,10 +1024,12 @@ class _MapPainter extends CustomPainter {
       var camX = pxp - vw / 2, camY = pyp - vh / 2;
       camX = mw <= vw ? (mw - vw) / 2 : camX.clamp(0.0, mw - vw).toDouble();
       camY = mh <= vh ? (mh - vh) / 2 : camY.clamp(0.0, mh - vh).toDouble();
+      camX += r?.scrollX ?? 0;
+      camY += r?.scrollY ?? 0;
       s._camX = camX;
       s._camY = camY;
       canvas.save();
-      canvas.translate(-camX, -camY);
+      canvas.translate(-camX + (r?.shakeX ?? 0), -camY + (r?.shakeY ?? 0));
       final chunkPx = _GamePageState.chunkTiles * cs;
       final c0x = (camX / chunkPx).floor(), c1x = ((camX + vw) / chunkPx).floor();
       final c0y = (camY / chunkPx).floor(), c1y = ((camY + vh) / chunkPx).floor();
@@ -1074,7 +1120,10 @@ class _MapPainter extends CustomPainter {
     final pat = math.max(0, pc.pattern - 1) % (pc.divW * pc.divH);
     final src = Rect.fromLTWH((pat % pc.divW) * cw, (pat ~/ pc.divW) * ch, cw, ch);
     final w = cw * z, h = ch * z;
-    final (dx, dy) = _anchor(pc, w, h);
+    var (dx, dy) = _anchor(pc, w, h);
+    dx += pc.shiftX;
+    dy += pc.shiftY;
+    if (pc.shakeLeft > 0) dx += math.sin(pc.shakeLeft * 1.3) * pc.shakePow * 2;
     canvas.drawImageRect(img, src, Rect.fromLTWH(dx, dy, w, h), paint);
   }
 
