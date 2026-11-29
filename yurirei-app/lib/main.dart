@@ -1442,6 +1442,8 @@ class _CalendarPageState extends State<CalendarPage> {
   }
   Map<int, CalMonth> _months = {};
   int _month = 4;
+  // 次に進む日（原作 0520: var7973 が月、var7972 がマスの番号 1..42 の7列並び）に grpo_sys1 3004 の印
+  int _nextMonth = 0, _nextCell = 0;
   CalDay? _open;
   int _openDate = 0;
   bool _busy = true;
@@ -1497,6 +1499,8 @@ class _CalendarPageState extends State<CalendarPage> {
     }
     if (!mounted) return;
     setState(() {
+      _nextMonth = g[7973] ?? 0;
+      _nextCell = g[7972] ?? 0;
       _months = m;
       _month = month;
       _open = null;
@@ -1692,6 +1696,11 @@ class _CalendarPageState extends State<CalendarPage> {
                             if (m != null)
                               for (final e in m.cells.entries)
                                 _pic('grpo_sys2', e.value, 38.0 + 84 * (e.key % 10 - 1), 60.0 + 84 * (e.key ~/ 10)),
+                            if (m != null &&
+                                _nextMonth == _month &&
+                                _nextCell > 0 &&
+                                (m.cells[(_nextCell - 1) ~/ 7 * 10 + (_nextCell - 1) % 7 + 1] ?? 0) > 0)
+                              _pic('grpo_sys1', 3004, 57.0 + 84 * ((_nextCell - 1) % 7), 37.0 + 84 * ((_nextCell - 1) ~/ 7)),
                             if (open != null) ...[
                               _pic('grpo_sys1', 3003, 0, 0),
                               _pic('grpo_sys1', 3002, 200, 100),
