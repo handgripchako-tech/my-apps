@@ -1240,15 +1240,20 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         width: 616,
         height: 158,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(30, 24, 22, 8),
+          padding: const EdgeInsets.fromLTRB(30, 26, 0, 0),
+          alignment: Alignment.topLeft,
           decoration: BoxDecoration(
             color: const Color(0xC8101828),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: const Color(0x887AA0E8), width: 1.5),
           ),
-          child: Text(_vis,
-              style: TextStyle(
-                  fontSize: 24, height: 1.3, color: _color ? const Color(0xFF9FDBFF) : Colors.white)),
+          // 原作 0x5b: 文字は 480×120（24px で1行20字）。右の操作パネルに掛からないよう幅を固定
+          child: SizedBox(
+            width: 480,
+            child: Text(_vis,
+                style: TextStyle(
+                    fontSize: 24, height: 1.25, color: _color ? const Color(0xFF9FDBFF) : Colors.white)),
+          ),
         ),
       ));
       if (_name.isNotEmpty) {
