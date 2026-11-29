@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Paths.init(this)
         super.onCreate(savedInstanceState)
         // 他のアプリ（Tyranor など）から パス付きで呼ばれたら、そのまま起動する
         intent?.let { pathFromIntent(it) }?.let { p ->
@@ -91,7 +92,23 @@ class MainActivity : Activity() {
         }
         Paths.ensure()
         val vx = File(Paths.system, "mkxp-z/RTP/RPGVX")
-        if (!File(vx, "Graphics").isDirectory) {
+        val oldVx = File(Paths.oldSystem, "mkxp-z/RTP/RPGVX")
+        if (!File(vx, "Graphics").isDirectory && File(oldVx, "Graphics").isDirectory) {
+            list.addView(text("RTP をアプリ専用の場所へ移しています…（起動を速くするため・初回だけ）", 14f, Color.YELLOW))
+            thread {
+                val msg = try {
+                    copyTree(File(Paths.oldSystem, "mkxp-z/RTP"), File(Paths.system, "mkxp-z/RTP"))
+                    Paths.oldSystem.deleteRecursively()
+                    "RTP を移しました"
+                } catch (e: Exception) {
+                    "RTP を移せませんでした: ${e.message}"
+                }
+                runOnUiThread {
+                    android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+                    refresh()
+                }
+            }
+        } else if (!File(vx, "Graphics").isDirectory) {
             list.addView(text("ツクールVX の RTP（共通素材）が入っていません。", 14f, Color.YELLOW))
             list.addView(Button(this).apply {
                 text = "RTP を入れる（自宅サーバーから・約36MB）"
@@ -117,16 +134,15 @@ class MainActivity : Activity() {
             })
         }
         list.addView(text(
-            "\nRTP が必要なゲームは、RTP のフォルダを次の場所に置きます:\n" +
-                "  ${Paths.system.path}/mkxp-z/RTP/RPGVX（VX）\n" +
-                "  ${Paths.system.path}/mkxp-z/RTP/RPGVXAce（VX Ace）\n" +
-                "  ${Paths.system.path}/mkxp-z/RTP/Standard（XP）\n" +
+            "\nゲームは初回だけアプリ専用の場所へコピーしてから動かします（読み込みを速くするため）。" +
+                "ゲームのファイルを差し替えたときは、次の起動で自動でコピーし直します。\n" +
+                "セーブの置き場: ${Paths.saves.path}\n" +
                 "動かないときの記録: ${Paths.log.path}",
             12f
         ).apply { gravity = Gravity.START })
     }
 
-    // 自宅サーバーの置き場から RTP の zip を落として、RPGPlayer/system/mkxp-z/RTP/ に展開する
+    // 自宅サーバーの置き場から RTP の zip を落として、アプリ専用の system/mkxp-z/RTP/ に展開する
     private fun installRtp(b: Button) {
         b.isEnabled = false
         b.text = "準備中…"
@@ -229,15 +245,58 @@ class MainActivity : Activity() {
 
 object Paths {
     val base = File(Environment.getExternalStorageDirectory(), "RPGPlayer")
-    val system = File(base, "system")
     val saves = File(base, "saves")
     val games = File(base, "games")
     val log = File(base, "log.txt")
+    // 以前の置き場（Download 側は読み込みが遅いので、今はアプリ専用の場所を使う）
+    val oldSystem = File(base, "system")
+
+    // RTP・互換スクリプトはアプリ専用の場所（速い）
+    lateinit var system: File
+    // ゲームのコピー先
+    lateinit var gameCache: File
+
+    fun init(ctx: android.content.Context) {
+        system = File(ctx.filesDir, "system")
+        gameCache = File(ctx.filesDir, "games")
+    }
 
     fun ensure() {
-        for (d in listOf(base, system, saves, games, File(system, "mkxp-z/RTP"))) d.mkdirs()
+        for (d in listOf(base, system, saves, games, gameCache, File(system, "mkxp-z/RTP"))) d.mkdirs()
     }
 }
 
 @Suppress("unused")
 private fun View.gone() { visibility = View.GONE }
+
+/** フォルダを丸ごとコピーする（同じ大きさ・日時のファイルは飛ばす）。コピーした数を返す */
+fun copyTree(src: File, dst: File, progress: ((Int, Int) -> Unit)? = null): Int {
+    val files = src.walkTopDown().filter { it.isFile }.toList()
+    val keep = HashSet<String>()
+    var done = 0
+    var copied = 0
+    for (f in files) {
+        val rel = f.relativeTo(src).path
+        keep += rel
+        val out = File(dst, rel)
+        val len = f.length()
+        val mt = f.lastModified()
+        if (!(out.isFile && out.length() == len && out.lastModified() == mt)) {
+            out.parentFile?.mkdirs()
+            val tmp = File(out.path + ".part")
+            f.inputStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
+            if (!tmp.renameTo(out)) { out.delete(); tmp.renameTo(out) }
+            out.setLastModified(mt)
+            copied++
+        }
+        done++
+        progress?.invoke(done, files.size)
+    }
+    // 元に無くなったファイルは消す
+    dst.walkBottomUp().forEach {
+        if (it == dst) return@forEach
+        if (it.isFile && it.relativeTo(dst).path !in keep) it.delete()
+        else if (it.isDirectory && (it.list()?.isEmpty() == true)) it.delete()
+    }
+    return copied
+}

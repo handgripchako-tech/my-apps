@@ -14,7 +14,11 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
+import android.graphics.Color
+import android.view.Gravity
+import kotlin.concurrent.thread
 import java.io.File
 
 /** ゲーム画面。別プロセス（:game）で動かし、終わったらプロセスごと閉じる */
@@ -43,11 +47,58 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         setContentView(root)
         hideBars()
 
+        Paths.init(this)
         Paths.ensure()
         installCompat()
-        val core = File(applicationInfo.nativeLibraryDir, "libmkxpz.so").path
-        Native.nStart(core, ini, Paths.system.path, Paths.saves.path, Paths.log.path)
-        ui.post(watch)
+        status = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.BLACK)
+            text = "準備中…"
+        }
+        root.addView(status, FrameLayout.LayoutParams(-1, -1))
+        thread {
+            val path = prepareGame(File(ini))
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                root.removeView(status)
+                val core = File(applicationInfo.nativeLibraryDir, "libmkxpz.so").path
+                Native.nStart(core, path, Paths.system.path, Paths.saves.path, Paths.log.path)
+                ui.post(watch)
+            }
+        }
+    }
+
+    private lateinit var status: TextView
+
+    // ゲームをアプリ専用の場所へコピーして、そちらの Game.ini を返す（Download からだと起動が遅い）。
+    // 前回と中身が同じならコピーは飛ばす。容量不足や失敗のときは元の場所のまま動かす。
+    private fun prepareGame(ini: File): String {
+        val src = ini.parentFile ?: return ini.path
+        return try {
+            val need = src.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val dst = File(Paths.gameCache, src.name)
+            // 他のゲームのコピーは消して容量を空ける（コピーは最新の1本だけ持つ）
+            Paths.gameCache.listFiles()?.forEach { if (it.name != dst.name) it.deleteRecursively() }
+            if (Paths.gameCache.usableSpace < need + (200L shl 20) && !dst.isDirectory) {
+                return ini.path
+            }
+            var last = 0L
+            copyTree(src, dst) { done, total ->
+                val now = System.currentTimeMillis()
+                if (now - last > 200) {
+                    last = now
+                    runOnUiThread { status.text = "ゲームを準備中…（初回だけ）\n$done / $total ファイル" }
+                }
+            }
+            File(dst, ini.name).path
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, "コピーできなかったので元の場所から動かします: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+            ini.path
+        }
     }
 
     // コアの状態を見張って、失敗・終了ならこの画面を閉じる
