@@ -338,6 +338,7 @@ class WolfFs {
   final String dataDir;
   final List<WolfArchive> archives = [];
   WolfFs(this.dataDir);
+  final List<String> errors = [];
 
   static Future<WolfFs> open(String dataDir) async {
     final fs = WolfFs(dataDir);
@@ -346,7 +347,9 @@ class WolfFs {
       if (f is File && f.path.toLowerCase().endsWith('.wolf')) {
         try {
           fs.archives.add(await WolfArchive.open(f.path));
-        } catch (_) {}
+        } catch (e) {
+          fs.errors.add('${f.path.split('/').last}: $e');
+        }
       }
     }
     return fs;

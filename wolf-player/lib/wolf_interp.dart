@@ -82,6 +82,18 @@ class WPic {
   int moveLeft = 0, moveTotal = 0;
   bool erasing = false;
   WPic(this.file, this.type, this.x, this.y, this.opacity, this.zoom, this.anchor, this.blend, this.divW, this.divH, this.pattern);
+  WPic copy() => WPic(file, type, x, y, opacity, zoom, anchor, blend, divW, divH, pattern)
+    ..text = text
+    ..fx = fx
+    ..fy = fy
+    ..fo = fo
+    ..fz = fz
+    ..tx = tx
+    ..ty = ty
+    ..to = to
+    ..tz = tz
+    ..moveLeft = moveLeft
+    ..moveTotal = moveTotal;
 }
 
 /// マップ上のキャラ（主人公・イベント）
@@ -1453,9 +1465,11 @@ class WolfRuntime {
       return v;
     }
 
-    final time = at(2, 0);
-    if (op == 2) {
-      final end = (((opt >> 24) & 1) != 0 && a.length > 3) ? get(a[3], fr) : n;
+    final time = op == 3 ? 0 : at(2, 0);
+    final ranged = ((opt >> 24) & 1) != 0;
+    if (op == 2 || op == 3) {
+      // 範囲指定: 消去は a[5]（op 3 は a[2]）が終わりの番号
+      final end = !ranged ? n : (op == 3 ? at(2, n) : at(5, n));
       for (var k = n; k <= math.max(n, end); k++) {
         final p = pics[k];
         if (p == null) continue;
@@ -1503,10 +1517,16 @@ class WolfRuntime {
         p.moveLeft = p.moveTotal = time;
       }
       pics[n] = p;
+      if (ranged && a.length > 14) {
+        final end = at(14, n);
+        for (var k = n + 1; k <= end && k < n + 1000; k++) {
+          pics[k] = p.copy();
+        }
+      }
       return;
     }
     if (op == 1) {
-      final end = (((opt >> 24) & 1) != 0 && a.length > 13) ? get(a[13], fr) : n;
+      final end = (ranged && a.length > 14) ? get(a[14], fr) : n;
       for (var k = n; k <= math.max(n, end); k++) {
         final p = pics[k];
         if (p == null) continue;
