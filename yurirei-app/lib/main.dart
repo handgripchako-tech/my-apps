@@ -762,7 +762,11 @@ Future<void> saveGlobals(Map<int, int> v) async {
   await (await SharedPreferences.getInstance()).setString('gvars', jsonEncode(m));
 }
 
-// ---------------- カレンダー ----------------
+// ---------------- カレンダー（原作の 0520 と同じ絵・配置） ----------------
+// 800×600 の画面: 背景 grpo_sys1 230X（月）、上の月タブ 2201〜2208（新しいシーンありは 2211〜）、
+// マス 84px（左上 38,60）に grpo_sys2 の「マスの値」番号の絵。
+// 日を押すと 3003（暗幕）・3002（台紙）・日付の絵（0530 で求める 24xx）を 200,100 に、
+// シーンの題名（grpo_sys3、新規=シーン番号、既読=+5000）を斜めに並べる。
 class CalendarPage extends StatefulWidget {
   final Game game;
   final List<int> scenes;
@@ -774,55 +778,65 @@ class CalendarPage extends StatefulWidget {
   State<CalendarPage> createState() => _CalendarPageState();
 }
 
-class _CalendarPageState extends State<CalendarPage> with TickerProviderStateMixin {
-  late final ImageStore images = ImageStore(widget.game, keep: 120);
-  Map<int, List<CalDay>> _months = {};
-  TabController? _tab;
+class _CalendarPageState extends State<CalendarPage> {
+  late final ImageStore images = ImageStore(widget.game, keep: 160);
+  Map<int, CalMonth> _months = {};
+  int _month = 4;
+  CalDay? _open;
+  int _openDate = 0;
   bool _busy = true;
 
   static const months = [4, 5, 6, 7, 8, 9, 10, 11];
-  static const wd = ['月', '火', '水', '木', '金', '土', '日'];
+  static const titlePos = [(234.0, 181.0), (286.0, 215.0), (239.0, 257.0), (292.0, 291.0), (244.0, 332.0), (297.0, 367.0), (250.0, 408.0)];
 
   @override
   void initState() {
     super.initState();
+    _landscape();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (widget.save != null) {
         await _playWith(save: widget.save);
       } else if (widget.start != null) {
         await _playWith(scene: widget.start);
       } else {
-        await _reload();
+        await _reload(pickMonth: true);
       }
     });
   }
 
+  void _landscape() {
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
   @override
   void dispose() {
-    _tab?.dispose();
+    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload({bool pickMonth = false}) async {
     final g = await loadGlobals();
-    final m = <int, List<CalDay>>{};
+    final m = <int, CalMonth>{};
     for (final mo in months) {
       try {
         m[mo] = calendarMonth(widget.game, g, mo);
       } catch (_) {
-        m[mo] = const [];
+        m[mo] = CalMonth(mo, const [], const {});
       }
     }
-    // 新しいシーンがある最初の月を開く（無ければ選べる日がある最後の月）
-    var idx = months.indexWhere((mo) => m[mo]!.any((d) => d.scenes.any((s) => s.isNew)));
-    if (idx < 0) idx = months.lastIndexWhere((mo) => m[mo]!.isNotEmpty);
-    if (idx < 0) idx = 0;
-    final old = _tab;
-    _tab = TabController(length: months.length, vsync: this, initialIndex: idx);
-    old?.dispose();
+    var month = _month;
+    if (pickMonth || (m[month]?.days.isEmpty ?? true)) {
+      final i = months.indexWhere((mo) => m[mo]!.anyNew);
+      final j = months.lastIndexWhere((mo) => m[mo]!.days.isNotEmpty);
+      month = months[i >= 0 ? i : (j >= 0 ? j : 0)];
+    }
     if (!mounted) return;
     setState(() {
       _months = m;
+      _month = month;
+      _open = null;
       _busy = false;
     });
   }
@@ -837,141 +851,136 @@ class _CalendarPageState extends State<CalendarPage> with TickerProviderStateMix
             game: widget.game, scene: scene, save: save, scenes: widget.scenes, calendar: true, globals: g),
       ),
     );
+    _landscape();
     await _reload();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final tab = _tab;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('カレンダー'),
-        bottom: tab == null
-            ? null
-            : TabBar(
-                controller: tab,
-                isScrollable: true,
-                tabs: [
-                  for (final mo in months)
-                    Tab(
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Text('$mo月'),
-                        if ((_months[mo] ?? const []).any((d) => d.scenes.any((s) => s.isNew)))
-                          const Padding(
-                            padding: EdgeInsets.only(left: 4),
-                            child: Icon(Icons.circle, size: 8, color: Colors.pinkAccent),
-                          ),
-                      ]),
-                    ),
-                ],
-              ),
-      ),
-      body: _busy || tab == null
-          ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: tab,
-              children: [for (final mo in months) _monthView(mo)],
-            ),
-    );
-  }
-
-  Widget _monthView(int mo) {
-    final days = _months[mo] ?? const [];
-    if (days.isEmpty) {
-      return const Center(child: Text('まだ選べる日はありません', style: TextStyle(color: Colors.white54)));
+  void _tapStage(Offset p) {
+    final open = _open;
+    if (open != null) {
+      // 題名を押した？（重なっているので、押した高さに一番近いもの）
+      int? best;
+      var bestD = 1e9;
+      for (var i = 0; i < open.scenes.length && i < titlePos.length; i++) {
+        final (x, y) = titlePos[i];
+        if (p.dx < x || p.dx > x + 280 || p.dy < y || p.dy > y + 80) continue;
+        final d = (p.dy - (y + 40)).abs();
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      if (best != null) {
+        _playWith(scene: open.scenes[best].scene);
+      } else {
+        setState(() => _open = null);
+      }
+      return;
     }
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 24),
-      children: [
-        for (final d in days) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-            child: Text(_dateLabel(d), style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
-          ),
-          for (final s in d.scenes)
-            _CalSceneTile(game: widget.game, images: images, item: s, onTap: () => _playWith(scene: s.scene)),
-        ],
-      ],
-    );
+    // 月のタブ
+    if (p.dy < 56) {
+      for (var i = 0; i < months.length; i++) {
+        final x = 22.0 + 64 * i;
+        if (p.dx >= x && p.dx < x + 64) {
+          final mo = months[i];
+          if ((_months[mo]?.days.isNotEmpty ?? false) && mo != _month) setState(() => _month = mo);
+          return;
+        }
+      }
+      return;
+    }
+    // マス
+    final col = ((p.dx - 38) / 84).floor();
+    final row = ((p.dy - 60) / 84).floor();
+    if (col < 0 || col > 6 || row < 0 || row > 5) return;
+    final cell = row * 10 + col + 1;
+    final m = _months[_month];
+    CalDay? d;
+    for (final x in m?.days ?? const <CalDay>[]) {
+      if (x.cell == cell) d = x;
+    }
+    if (d == null) return;
+    setState(() {
+      _open = d;
+      _openDate = dateImage(widget.game, _month, cell);
+    });
   }
 
-  String _dateLabel(CalDay d) {
-    var w = '';
-    try {
-      w = wd[DateTime(2012, d.month, d.day).weekday - 1];
-    } catch (_) {}
-    return '${d.month}月${d.day}日（$w）';
-  }
-}
-
-class _CalSceneTile extends StatelessWidget {
-  final Game game;
-  final ImageStore images;
-  final CalScene item;
-  final VoidCallback onTap;
-  const _CalSceneTile({required this.game, required this.images, required this.item, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-        child: Row(children: [
-          SizedBox(
-            width: 215 * 0.9,
-            height: 80 * 0.9,
-            child: FutureBuilder<ui.Image?>(
-              future: images.get('grpo_sys3', '${num4(item.scene)}.wcg'),
-              builder: (_, snap) {
-                final im = snap.data;
-                if (im == null) {
-                  return Container(
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Text('シーン ${item.scene}'),
-                  );
-                }
-                return ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: ColoredBox(color: const Color(0xFFF8F2F6), child: CustomPaint(painter: _TitlePainter(im))),
-                );
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (item.isNew)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(color: Colors.pinkAccent, borderRadius: BorderRadius.circular(4)),
-              child: const Text('NEW', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-            )
-          else
-            const Text('既読', style: TextStyle(fontSize: 11, color: Colors.white38)),
-          const Spacer(),
-          Text('${item.scene}', style: const TextStyle(fontSize: 11, color: Colors.white24)),
-        ]),
+  Widget _pic(String arc, int no, double x, double y, {double opacity = 1}) {
+    if (no <= 0) return const SizedBox.shrink();
+    final name = '${num4(no)}.wcg';
+    return Positioned(
+      left: x,
+      top: y,
+      child: FutureBuilder<ui.Image?>(
+        future: images.get(arc, name),
+        initialData: images.peek(arc, name),
+        builder: (_, snap) {
+          final im = snap.data;
+          if (im == null) return const SizedBox.shrink();
+          return Opacity(
+            opacity: opacity,
+            child: RawImage(image: im, width: im.width.toDouble(), height: im.height.toDouble()),
+          );
+        },
       ),
     );
   }
-}
-
-/// シーン題名の画像（280×80）の左側だけ描く（右端の「New」おばけは自前の印で出す）
-class _TitlePainter extends CustomPainter {
-  final ui.Image im;
-  _TitlePainter(this.im);
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final sw = im.width < 215 ? im.width.toDouble() : 215.0;
-    canvas.drawImageRect(
-      im,
-      Rect.fromLTWH(0, 0, sw, im.height.toDouble()),
-      Offset.zero & size,
-      Paint()..filterQuality = FilterQuality.medium,
+  Widget build(BuildContext context) {
+    final m = _months[_month];
+    final open = _open;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: _busy
+          ? const Center(child: CircularProgressIndicator())
+          : Stack(children: [
+              Center(
+                child: AspectRatio(
+                  aspectRatio: stageW / stageH,
+                  child: FittedBox(
+                    child: SizedBox(
+                      width: stageW,
+                      height: stageH,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: (e) => _tapStage(e.localPosition),
+                        child: ClipRect(
+                          child: Stack(children: [
+                            _pic('grpo_sys1', 2300 + _month - 3, 0, 0),
+                            for (var i = 0; i < months.length; i++)
+                              _pic('grpo_sys1', ((_months[months[i]]?.anyNew ?? false) ? 2211 : 2201) + i, 22.0 + 64 * i, 10,
+                                  opacity: (_months[months[i]]?.days.isEmpty ?? true)
+                                      ? 0.35
+                                      : (months[i] == _month ? 1 : 0.8)),
+                            if (m != null)
+                              for (final e in m.cells.entries)
+                                _pic('grpo_sys2', e.value, 38.0 + 84 * (e.key % 10 - 1), 60.0 + 84 * (e.key ~/ 10)),
+                            if (open != null) ...[
+                              _pic('grpo_sys1', 3003, 0, 0),
+                              _pic('grpo_sys1', 3002, 200, 100),
+                              _pic('grpo_sys1', _openDate, 200, 100),
+                              for (var i = 0; i < open.scenes.length && i < titlePos.length; i++)
+                                _pic('grpo_sys3', open.scenes[i].scene + (open.scenes[i].isNew ? 0 : 5000),
+                                    titlePos[i].$1, titlePos[i].$2),
+                            ],
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 4,
+                top: 4,
+                child: IconButton(
+                  icon: const Icon(Icons.arrow_back, color: Colors.white70),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+            ]),
     );
   }
-
-  @override
-  bool shouldRepaint(covariant _TitlePainter old) => old.im != im;
 }

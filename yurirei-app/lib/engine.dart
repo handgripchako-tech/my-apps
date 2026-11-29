@@ -324,15 +324,27 @@ class CalScene {
 class CalDay {
   final int month;
   final int day;
+  /// カレンダーのマス番号（十の位=週 0〜5、一の位=曜日 月1〜日7）
+  final int cell;
   final List<CalScene> scenes;
-  const CalDay(this.month, this.day, this.scenes);
+  const CalDay(this.month, this.day, this.cell, this.scenes);
+}
+
+class CalMonth {
+  final int month;
+  final List<CalDay> days;
+  /// マス番号 → 絵の番号（grpo_sys2）。0 は何も描かない
+  final Map<int, int> cells;
+  const CalMonth(this.month, this.days, this.cells);
+  bool get anyNew => days.any((d) => d.scenes.any((s) => s.isNew));
 }
 
 /// その月（4〜11）の、今選べるシーンがある日を返す。月の台本 06xx を日ごとに実行して求める。
 /// 日付はカレンダーのマス（変数 4111〜4167、十の位=週、一の位=曜日 月1〜日7）から出す。
-List<CalDay> calendarMonth(Game game, Map<int, int> globals, int month) {
+/// マスの変数の値は、そのまま grpo_sys2 の絵の番号になる（原作の 0520 と同じ）。
+CalMonth calendarMonth(Game game, Map<int, int> globals, int month) {
   final g = game.script(600 + month - 3);
-  if (g == null) return const [];
+  if (g == null) return CalMonth(month, const [], const {});
   final vars = Map<int, int>.of(globals);
   final temp = <int, int>{};
   vars[4104] = 1;
@@ -343,7 +355,7 @@ List<CalDay> calendarMonth(Game game, Map<int, int> globals, int month) {
   while (ip < g.code.length && seen.add(ip)) {
     final before = [for (var k = 4111; k <= 4167; k++) vars[k] ?? 0];
     ip = runCalc(g, ip, vars, temp);
-    final n = (vars[4200] ?? 0).clamp(0, 9);
+    final n = (vars[4200] ?? 0).clamp(0, 7);
     var cell = 0;
     for (var k = 4111; k <= 4167; k++) {
       if ((vars[k] ?? 0) != before[k - 4111]) {
@@ -358,9 +370,23 @@ List<CalDay> calendarMonth(Game game, Map<int, int> globals, int month) {
       final sc = vars[4201 + 2 * i] ?? 0;
       if (sc >= 1000) list.add(CalScene(sc, (vars[4202 + 2 * i] ?? 0) != 0));
     }
-    if (list.isNotEmpty) out.add(CalDay(month, day, list));
+    if (list.isNotEmpty) out.add(CalDay(month, day, cell, list));
   }
-  return out;
+  final cells = <int, int>{};
+  for (var k = 4111; k <= 4167; k++) {
+    final v = vars[k] ?? 0;
+    if (v > 0) cells[k - 4110] = v;
+  }
+  return CalMonth(month, out, cells);
+}
+
+/// 日付の絵の番号（grpo_sys1 の 24xx）。原作の 0530 を、月(7985)とマスの層番号(4100)を入れて実行する
+int dateImage(Game game, int month, int cell) {
+  final g = game.script(530);
+  if (g == null) return 0;
+  final vars = <int, int>{7985: month, 4100: 21 + (cell ~/ 10) * 7 + (cell % 10) - 1};
+  runCalc(g, 0, vars, <int, int>{});
+  return vars[4103] ?? 0;
 }
 
 /// 「６月から開始」の設定（台本 0590 の変数設定だけ実行）
