@@ -21,5 +21,6 @@
   {"tag": "psp-latest",       "name": "PSPエミュ",          "package": "jp.chako.psp",            "desc": "PPSSPP ベース"},
   {"tag": "watamari-latest",  "name": "Watamari",           "package": "com.chako.watamari_app",  "desc": "Watamari プレーヤー"},
   {"tag": "tyranor-latest",   "name": "Tyranor（ノベル総合）", "package": "com.tyranor.next", "desc": "アルテミス・吉里吉里・NScripterなどのノベルを動かす（オープンソース版をビルド）"},
-  {"tag": "mkxpz-core",       "name": "mkxp-z コア（ツクールXP/VX/VXA）", "package": "", "desc": "RetroArch に入れて使う部品（.so）。ブラウザから落として「コアをインストール」で入れる"}
+  {"tag": "mkxpz-core",       "name": "mkxp-z コア（ツクールXP/VX/VXA）", "package": "", "desc": "RetroArch に入れて使う部品（.so）。ブラウザから落として「コアをインストール」で入れる"},
+  {"tag": "rgss-latest",      "name": "ツクールプレーヤー",   "package": "com.chako.rgss",          "desc": "ツクールXP/VX/VX Ace のゲームを動かす（mkxp-z）"}
 ]

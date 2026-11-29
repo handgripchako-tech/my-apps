@@ -116,6 +116,17 @@ def g_yurirei(d):  # 屋上の柵と、ふわっと浮かぶ幽霊ふたり
             d.ellipse([cx + ex * s - 14 * s, cy - 10 * s, cx + ex * s + 14 * s, cy + 22 * s], fill=(60, 70, 120, 255))
 
 
+def g_rgss(d):  # 剣と盾（ツクールのRPG）
+    # 盾
+    d.polygon([(230, 300), (430, 260), (430, 520), (330, 640), (230, 520)], fill=SOFT)
+    d.line([(330, 300), (330, 600)], fill=WHITE, width=18)
+    # 剣（右上から左下へ）
+    line(d, [(640, 190), (420, 560)], 46)
+    line(d, [(460, 430), (600, 520)], 34)
+    line(d, [(410, 580), (370, 650)], 30)
+    d.ellipse([340, 640, 390, 690], fill=WHITE)
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -139,6 +150,7 @@ SPECS = {
     "store":    (g_store,    "#00A58E", "#006B8F"),
     "pc98disk": (g_pc98disk, "#5B6770", "#2C343A"),
     "yurirei":  (g_yurirei,  "#F3A6C8", "#6A8FD8"),
+    "rgss":     (g_rgss,     "#C0392B", "#5B1A12"),
 }
 
 

@@ -1,0 +1,157 @@
+name: build-rgss-player
+
+# ツクールXP/VX/VXA を動かす自作プレーヤー（mkxp-z コア + 自作の枠）
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'rgss-player/**'
+      - 'mkxpz-core/UPSTREAM_COMMIT'
+      - '.github/workflows/build-rgss-player.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_DEBUG }}
+          path: rgss-player/debug.keystore
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # コア（mkxp-z）はビルドに25分かかるので、版が同じなら前回の物を使う
+      - name: コアのキャッシュ
+        id: corecache
+        uses: actions/cache@v4
+        with:
+          path: core-out
+          key: mkxpz-android-arm64-${{ hashFiles('mkxpz-core/UPSTREAM_COMMIT') }}-v1
+
+      - name: 元のソースを取ってくる（決めた版）
+        if: steps.corecache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          SHA=$(tr -d ' \n' < mkxpz-core/UPSTREAM_COMMIT)
+          mkdir upstream && cd upstream
+          git init -q
+          git remote add origin https://github.com/white-axe/mkxp-z
+          git fetch -q --depth 1 origin "$SHA"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
+          git log -1 --format='%H %ci %s'
+
+      - name: 道具を入れる（meson / cmake / ninja）
+        if: steps.corecache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m pip install --user --break-system-packages meson ninja cmake
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: 準備段階（stage1：Ruby を WebAssembly 経由で C に変換）
+        if: steps.corecache.outputs.cache-hit != 'true'
+        working-directory: upstream
+        run: |
+          set -e
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q automake libtool zip universal-ctags ruby > /dev/null
+          curl -sLo /tmp/wasi.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz
+          mkdir -p ~/wasi-sdk && tar -xzf /tmp/wasi.tgz -C ~/wasi-sdk --strip-components=1
+          curl -sLo /tmp/binaryen.tgz https://github.com/WebAssembly/binaryen/releases/download/version_126/binaryen-version_126-x86_64-linux.tar.gz
+          mkdir -p ~/binaryen && tar -xzf /tmp/binaryen.tgz -C ~/binaryen --strip-components=1
+          cd libretro
+          make -j $(nproc) WASI_SDK="$HOME/wasi-sdk" WASM_OPT="$HOME/binaryen/bin/wasm-opt" CTAGS="$(command -v ctags)" 2>&1 | tail -60
+          ls build/libretro-stage1 | head
+
+      - uses: android-actions/setup-android@v3
+        if: steps.corecache.outputs.cache-hit != 'true'
+        with:
+          packages: platform-tools
+
+      - name: NDK を入れる
+        if: steps.corecache.outputs.cache-hit != 'true'
+        run: |
+          sdkmanager "ndk;28.0.13004108" > /dev/null
+          echo "NDK=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+
+      - name: ビルド（android-arm64）
+        if: steps.corecache.outputs.cache-hit != 'true'
+        working-directory: upstream
+        run: |
+          meson --version; cmake --version | head -1; ninja --version
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          make -f Makefile.libretro platform=android-arm64 \
+            ANDROID_NDK_CLANG="$TC" ANDROID_NDK_LLVM="$TC" NUMPROC=$(nproc) 2>&1 | tail -400
+          test -f mkxp-z_libretro_android.so
+          ls -la mkxp-z_libretro_android.so
+          "$TC/bin/llvm-strip" --strip-unneeded mkxp-z_libretro_android.so
+          ls -la mkxp-z_libretro_android.so
+
+      - name: コアをキャッシュ用に置く
+        if: steps.corecache.outputs.cache-hit != 'true'
+        run: mkdir -p core-out && cp upstream/mkxp-z_libretro_android.so core-out/
+
+      - name: コアを APK の部品として配置
+        run: |
+          J=rgss-player/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$J"
+          cp core-out/mkxp-z_libretro_android.so "$J/libmkxpz.so"
+          ls -la "$J"
+          readelf -d "$J/libmkxpz.so" | grep -E 'NEEDED|SONAME' || true
+
+      - name: アイコンを作る
+        run: |
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+          python3 tools/make_icon.py rgss rgss-player/app/src/main/res
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.9'
+
+      - name: APK をビルド
+        working-directory: rgss-player
+        run: gradle --no-daemon assembleRelease
+
+      - name: 配る名前にする
+        run: cp rgss-player/app/build/outputs/apk/release/app-release.apk rgss-player-v${{ github.run_number }}.apk
+
+      - name: 更新内容
+        uses: ./.github/actions/release-notes
+        with:
+          paths: rgss-player
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: rgss-latest
+          apk: rgss-player-v${{ github.run_number }}.apk
+          title: 最新のツクールプレーヤーAPK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ツクールプレーヤー
+          tag: rgss-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ツクールプレーヤー
+          tag: rgss-latest
+          status: failure

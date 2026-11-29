@@ -1,0 +1,6 @@
+debug.keystore
+app/build/
+.gradle/
+app/src/main/jniLibs/
+app/src/main/res/mipmap-*/
+app/src/main/res/drawable-nodpi/
