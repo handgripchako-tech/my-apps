@@ -84,7 +84,23 @@ class Item {
   final String? m;
   final String t;
   double? l; // スマホ内の曲の音量(LUFS)。サーバーで測ってもらった値
-  Item({required this.u, required this.p, this.m, required this.t, this.l});
+  final String? f; // 同じ曲かどうかの目印（ファイル名＋サイズ）。パスが変わっても同じ
+  Item({required this.u, required this.p, this.m, required this.t, this.l, this.f});
+
+  // 重複チェック用の目印。どれか1つでも同じなら「同じ曲」とみなす
+  List<String> get dupKeys {
+    final k = <String>[];
+    if (isPhone) {
+      // スマホ内の曲は「元のファイル名＋サイズ」から名前を決めているので、拡張子を除いた名前で比べる
+      final fn = p.substring(6);
+      final dot = fn.lastIndexOf('.');
+      k.add('L:${dot > 0 ? fn.substring(0, dot) : fn}');
+    } else {
+      k.add('S:$p|${m ?? ''}');
+    }
+    if (f != null && f!.isNotEmpty) k.add('F:$f');
+    return k;
+  }
 
   // サーバー上の同じ曲なら同じキー (スマホ保存の識別に使う)
   late final String key = _hash('$p|${m ?? ''}');
@@ -98,10 +114,11 @@ class Item {
         m: j['m']?.toString(),
         t: (j['t'] ?? '').toString(),
         l: (j['l'] is num && (j['l'] as num) != 0) ? (j['l'] as num).toDouble() : null, // 0.0 は測定失敗の印
+        f: (j['f'] is String && (j['f'] as String).isNotEmpty) ? j['f'] as String : null,
       );
 
   Map<String, dynamic> toJson() =>
-      {'u': u, 'p': p, 'm': m, 't': t, if (l != null) 'l': l};
+      {'u': u, 'p': p, 'm': m, 't': t, if (l != null) 'l': l, if (f != null) 'f': f};
 }
 
 class PList {
@@ -962,8 +979,15 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         toast('この曲は開けませんでした');
         return;
       }
-      addItems([it]);
       final pl = curPl;
+      final same = findDup(it);
+      if (same != null) {
+        // もうリストにある曲なら、追加せずにそれを再生する
+        toast('同じ曲がリストにあるので、それを再生します');
+        await playItem(pl.id, same.u);
+        return;
+      }
+      addItems([it]);
       if (pl.items.isNotEmpty) await playItem(pl.id, pl.items.last.u);
     } catch (_) {}
   }
@@ -979,17 +1003,22 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     if (pd == null) return null;
     final dot = name.lastIndexOf('.');
     final ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
+    final fid = '${name.split('/').last.toLowerCase()}|$size';
     if (ext == 'mid' || ext == 'midi' || ext == 'mus') {
-      if (!await Pmd.probe(src)) return null;
       final stem = _hash('pmd|$name|$size');
+      final it = Item(u: _uid(), p: 'local:$stem.wav', m: null, t: _stem(name), f: fid);
+      if (findDup(it) != null) return it; // もうリストにある曲はコピーしない（addItems で弾かれる）
+      if (!await Pmd.probe(src)) return null;
       await Pmd.addSource(pd, src, stem);
-      return Item(u: _uid(), p: 'local:$stem.wav', m: null, t: _stem(name));
+      return it;
     }
     if (!_audioExts.contains(ext)) return null;
     final fn = '${_hash('$name|$size')}.$ext';
+    final it = Item(u: _uid(), p: 'local:$fn', m: null, t: _stem(name), f: fid);
+    if (findDup(it) != null) return it;
     final dst = File('${pd.path}/$fn');
     if (!await dst.exists()) await File(src).copy(dst.path);
-    return Item(u: _uid(), p: 'local:$fn', m: null, t: _stem(name));
+    return it;
   }
 
   Future<void> reload() async {
@@ -1062,7 +1091,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       for (var i = 0; i < pl.items.length; i++) {
         final it = pl.items[i];
         if (it.p == oldP) {
-          pl.items[i] = Item(u: it.u, p: newP, m: it.m, t: it.t, l: it.l);
+          pl.items[i] = Item(u: it.u, p: newP, m: it.m, t: it.t, l: it.l, f: it.f);
         }
       }
     }
@@ -1418,11 +1447,33 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     _notify();
   }
 
+  /// いまのリストに、同じ曲（パスが違ってもファイル名＋サイズが同じ）があればそれを返す
+  Item? findDup(Item it, [PList? pl]) {
+    final ks = it.dupKeys.toSet();
+    for (final x in (pl ?? curPl).items) {
+      if (x.dupKeys.any(ks.contains)) return x;
+    }
+    return null;
+  }
+
   void addItems(List<Item> items) {
     final pl = curPl;
-    final add = [
-      for (final x in items) Item(u: _uid(), p: x.p, m: x.m, t: x.t, l: x.l)
-    ];
+    final seen = <String>{for (final x in pl.items) ...x.dupKeys};
+    final add = <Item>[];
+    var dup = 0;
+    for (final x in items) {
+      final ks = x.dupKeys;
+      if (ks.any(seen.contains)) {
+        dup++;
+        continue;
+      }
+      seen.addAll(ks);
+      add.add(Item(u: _uid(), p: x.p, m: x.m, t: x.t, l: x.l, f: x.f));
+    }
+    if (add.isEmpty) {
+      if (dup > 0) toast('同じ曲がもうリストにあります（$dup曲）');
+      return;
+    }
     pl.items.addAll(add);
     if (playPl == pl.id && order.isNotEmpty) {
       final us = add.map((x) => x.u).toList();
@@ -1431,7 +1482,9 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     }
     _save();
     _notify();
-    toast('${add.length}曲を追加しました');
+    toast(dup > 0
+        ? '${add.length}曲を追加しました（同じ曲$dup曲はスキップ）'
+        : '${add.length}曲を追加しました');
   }
 
   // スマホ内の音楽ファイルを選んで、いまのリストに追加する (アプリ内にコピーして保持)
@@ -1523,6 +1576,12 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           continue;
         }
         final stem = _hash('pmd|${f.name}|${f.size}');
+        final cand = Item(u: _uid(), p: 'local:$stem.wav', m: null, t: _stem(f.name),
+            f: '${f.name.toLowerCase()}|${f.size}');
+        if (findDup(cand) != null) {
+          items.add(cand); // 同じ曲は addItems でスキップされる
+          continue;
+        }
         try {
           await Pmd.addSource(pd, f.path!, stem);
         } catch (_) {
@@ -1530,7 +1589,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           lastErr = '保存できませんでした';
           continue;
         }
-        items.add(Item(u: _uid(), p: 'local:$stem.wav', m: null, t: _stem(f.name)));
+        items.add(cand);
       }
       if (items.isNotEmpty) addItems(items);
       if (fail > 0) {
@@ -2456,7 +2515,12 @@ class _BrowserPageState extends State<BrowserPage> {
     try {
       List<Item> items;
       if (kind == 'audio') {
-        items = [Item(u: _uid(), p: rel, t: _stem(rel))];
+        // サーバーに聞いて「同じ曲」の目印（ファイル名＋サイズ）も付けてもらう
+        try {
+          items = await widget.h.api.tracks(rel);
+        } catch (_) {
+          items = [Item(u: _uid(), p: rel, t: _stem(rel))];
+        }
       } else {
         toast('読み込み中…');
         items = await widget.h.api.tracks(rel);
