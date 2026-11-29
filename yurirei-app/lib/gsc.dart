@@ -102,6 +102,8 @@ class Gsc {
 /// 台詞の文字列を表示用に整える（<01> などの制御を消し、|漢字[よみ] をルビ風に）
 String cleanText(String s) {
   s = s.replaceAll(RegExp(r'<[0-9A-Fa-f]{2}>'), '');
+  // ^n = 改行、^cN = 文字色（色はまだ使わないので消す）
+  s = s.replaceAll(RegExp(r'\^c[0-9]'), '').replaceAll('^n', '\n');
   s = s.replaceAllMapped(RegExp(r'\|([^\[\|]+)\[([^\]]+)\]'), (m) => '${m[1]}（${m[2]}）');
   return s;
 }

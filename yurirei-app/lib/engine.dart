@@ -169,8 +169,10 @@ class Engine {
           sprites[i] = p[i];
         }
       case _Sub.clear:
+        // 引数 0 = 全部、1〜5 = その位置だけ消す
+        final k = p.isEmpty ? 0 : p[0];
         for (var i = 0; i < 5; i++) {
-          sprites[i] = 0;
+          if (k < 1 || k > 5 || k == i + 1) sprites[i] = 0;
         }
       case _Sub.unknown:
         break;
@@ -213,7 +215,13 @@ class Engine {
         case 0xC8:
           _sub(a);
         case 0x0F:
-          if (a[0] == 111) bg = a[2];
+          if (a[0] == 111) {
+            // 背景の切り替え（台本 0111）は立ち絵の層 11〜15 も消す
+            bg = a[2];
+            for (var i = 0; i < 5; i++) {
+              sprites[i] = 0;
+            }
+          }
         case 0x14:
           bg = a[0];
         case 0x3C:
