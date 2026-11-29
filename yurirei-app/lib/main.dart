@@ -39,8 +39,33 @@ Future<void> main() async {
 class Prefs {
   static double bgm = 0.6, se = 1.0, voice = 1.0;
   static double autoWait = 1.2; // オートで次へ進むまでの間（秒、ボイスが無いときは文字数ぶん足す）
+  // 原作の環境設定（grps.xfl confscrn.lwg）
+  static bool bgmOn = true, seOn = true, voiceOn = true;
+  static bool effects = true; // 画像効果
+  static bool voiceStop = true; // ボイス停止（次へ進むとボイスを止める）
+  static int msgSpeed = 1; // メッセージスピード 0 ゆっくり / 1 普通 / 2 ノーウェイト
+  static bool skipUnread = false; // メッセージスキップ: 未読文章もとばす
+  static bool silent = true; // サイレントモード（裏に回ったら音を止める）
+  static bool full = true; // スクリーンモード
+  static bool calSave = true; // スケジュール帳セーブ
+  static double get bgmV => bgmOn ? bgm : 0;
+  static double get seV => seOn ? se : 0;
+  static double get voiceV => voiceOn ? voice : 0;
+  static int get charMs => const [60, 25, 0][msgSpeed.clamp(0, 2)];
+  static void applyScreen() =>
+      SystemChrome.setEnabledSystemUIMode(full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
   static Future<void> load() async {
     final sp = await SharedPreferences.getInstance();
+    bgmOn = sp.getBool('on_bgm') ?? bgmOn;
+    seOn = sp.getBool('on_se') ?? seOn;
+    voiceOn = sp.getBool('on_voice') ?? voiceOn;
+    effects = sp.getBool('effects') ?? effects;
+    voiceStop = sp.getBool('voice_stop') ?? voiceStop;
+    msgSpeed = sp.getInt('msg_speed') ?? msgSpeed;
+    skipUnread = sp.getBool('skip_unread') ?? skipUnread;
+    silent = sp.getBool('silent') ?? silent;
+    full = sp.getBool('full') ?? full;
+    calSave = sp.getBool('cal_save') ?? calSave;
     bgm = sp.getDouble('vol_bgm') ?? bgm;
     se = sp.getDouble('vol_se') ?? se;
     voice = sp.getDouble('vol_voice') ?? voice;
@@ -53,6 +78,16 @@ class Prefs {
     await sp.setDouble('vol_se', se);
     await sp.setDouble('vol_voice', voice);
     await sp.setDouble('auto_wait', autoWait);
+    await sp.setBool('on_bgm', bgmOn);
+    await sp.setBool('on_se', seOn);
+    await sp.setBool('on_voice', voiceOn);
+    await sp.setBool('effects', effects);
+    await sp.setBool('voice_stop', voiceStop);
+    await sp.setInt('msg_speed', msgSpeed);
+    await sp.setBool('skip_unread', skipUnread);
+    await sp.setBool('silent', silent);
+    await sp.setBool('full', full);
+    await sp.setBool('cal_save', calSave);
   }
 }
 
@@ -349,7 +384,18 @@ class _HomePageState extends State<HomePage> {
                   ]),
                 ),
                 const Divider(),
-                const SettingsPanel(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(Icons.settings),
+                    label: const Text('環境設定'),
+                    onPressed: () async {
+                      await Navigator.push(context,
+                          MaterialPageRoute(builder: (_) => ConfigPage(game: g, inGame: false)));
+                      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+                    },
+                  ),
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                   child: Wrap(spacing: 12, children: [
@@ -460,7 +506,18 @@ class Sound {
   int _bgmTrack = -1;
   int _flip = 0;
 
-  Sound(this.game);
+  Sound(this.game) {
+    live.add(this);
+  }
+
+  static final Set<Sound> live = {};
+  static void applyAll() {
+    for (final s in live) {
+      s.bgm.setVolume(Prefs.bgmV);
+      s.se.setVolume(Prefs.seV);
+      s.voice.setVolume(Prefs.voiceV);
+    }
+  }
 
   /// 一時ファイルに書いて場所を返す。中身が Ogg Vorbis 入りの wav（形式 0x6771 など）のときは、
   /// Android では鳴らないので中の Ogg だけを取り出して .ogg として書く。
@@ -488,8 +545,8 @@ class Sound {
   }
 
   Future<void> playVoice(int id) async {
+    if (id <= 0) return; // ボイスの無い行では止めない（止めるかは「ボイス停止」の設定）
     await voice.stop();
-    if (id <= 0) return;
     try {
       final top = game.arc('voice');
       if (top == null) return;
@@ -499,7 +556,7 @@ class Sound {
       if (b == null) return;
       _flip ^= 1;
       await voice.setFilePath(await _file('voice$_flip.wav', b));
-      voice.setVolume(Prefs.voice);
+      voice.setVolume(Prefs.voiceV);
       voice.play();
     } catch (_) {}
   }
@@ -519,7 +576,7 @@ class Sound {
       if (b == null) return;
       await bgm.setFilePath(await _file('bgm.wav', b));
       await bgm.setLoopMode(LoopMode.one);
-      bgm.setVolume(Prefs.bgm);
+      bgm.setVolume(Prefs.bgmV);
       bgm.play();
     } catch (_) {}
   }
@@ -530,7 +587,7 @@ class Sound {
       if (b == null) return;
       _flip ^= 2;
       await se.setFilePath(await _file('se${_flip >> 1}.wav', b));
-      se.setVolume(Prefs.se);
+      se.setVolume(Prefs.seV);
       se.play();
     } catch (_) {}
   }
@@ -545,6 +602,7 @@ class Sound {
   }
 
   void dispose() {
+    live.remove(this);
     voice.dispose();
     bgm.dispose();
     se.dispose();
@@ -590,7 +648,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    Prefs.applyScreen();
     if (widget.save == null && widget.globals != null) eng.vars.addAll(widget.globals!);
     _loadRead();
     final ok = widget.save != null
@@ -606,6 +664,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
 
   @override
   void dispose() {
+    _typeT?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _wipe.dispose();
     if (_readDirty > 0) _saveRead();
@@ -616,6 +675,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!Prefs.silent) return;
     if (state == AppLifecycleState.paused) {
       sound.pauseAll();
     } else if (state == AppLifecycleState.resumed) {
@@ -636,7 +696,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       'text': _name.isEmpty ? _text : '【$_name】$_text',
     };
     await Navigator.push(context, MaterialPageRoute(builder: (_) => SaveLoadPage(game: widget.game, data: data)));
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    Prefs.applyScreen();
   }
 
   Future<void> _openLoad() async {
@@ -645,7 +705,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     if (r != null && mounted) {
       Navigator.pop(context, r);
     } else {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      Prefs.applyScreen();
     }
   }
 
@@ -702,7 +762,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }
 
   Future<void> _syncVisuals() async {
-    final fast = _skip;
+    final fast = _skip || !Prefs.effects;
     final fxMs = fast ? 0 : eng.fxFrames * frameMs;
     eng.fxFrames = 0;
     final bgChanged = eng.bg != _shownBg;
@@ -830,11 +890,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
           final key = '${eng.scene}:${r.pos}';
           final wasRead = !_read.add(key);
           if (!wasRead && ++_readDirty >= 30) _saveRead();
-          if (_skip && !wasRead) _skip = false; // 未読で止まる
+          if (_skip && !wasRead && !Prefs.skipUnread) _skip = false; // 未読で止まる
+          if (Prefs.voiceStop && r.voice <= 0) sound.stopVoice();
           setState(() {
             if (r.append) {
+              _shown = _text.length;
               _text = _text + r.text;
             } else {
+              _shown = 0;
               _name = r.name;
               _text = r.text;
               _lastPos = r.pos;
@@ -843,6 +906,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
             _log.add((r.name, r.text));
             if (_log.length > 200) _log.removeAt(0);
           });
+          _startType();
           final gen = ++_gen;
           if (_skip) {
             sound.stopVoice();
@@ -915,8 +979,53 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     SharedPreferences.getInstance().then((sp) => sp.setStringList('readlines', l));
   }
 
+  // ---- 文字送り（メッセージスピード） ----
+  int _shown = 1 << 30;
+  Timer? _typeT;
+  String get _vis => _shown >= _text.length ? _text : _text.substring(0, _shown);
+
+  void _startType() {
+    _typeT?.cancel();
+    final ms = Prefs.charMs;
+    if (_skip || ms <= 0) {
+      _shown = _text.length;
+      return;
+    }
+    _typeT = Timer.periodic(Duration(milliseconds: ms), (t) {
+      if (!mounted || _shown >= _text.length) {
+        t.cancel();
+        return;
+      }
+      setState(() => _shown++);
+    });
+  }
+
+  /// 文字送りの途中なら全部出して true
+  bool _finishType() {
+    if (_shown >= _text.length) return false;
+    _typeT?.cancel();
+    setState(() => _shown = _text.length);
+    return true;
+  }
+
+  Future<void> _openConfig() async {
+    final r = await Navigator.push<String>(
+        context, MaterialPageRoute(builder: (_) => ConfigPage(game: widget.game, sound: sound, inGame: true)));
+    if (!mounted) return;
+    Prefs.applyScreen();
+    setState(() {});
+    switch (r) {
+      case 'save':
+        _openSave();
+      case 'load':
+        _openLoad();
+      case 'title':
+        Navigator.pop(context);
+    }
+  }
+
   Future<void> _autoNext(int gen, int voice, int len) async {
-    await Future.delayed(const Duration(milliseconds: 400));
+    await Future.delayed(Duration(milliseconds: 400 + len * Prefs.charMs));
     if (voice > 0) {
       while (mounted && gen == _gen && sound.voice.playing) {
         await Future.delayed(const Duration(milliseconds: 150));
@@ -972,6 +1081,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         _showLog();
       case 'fow':
       case 'next':
+        if (_finishType()) return;
         if (_auto || _skip) {
           setState(() {
             _auto = false;
@@ -1136,7 +1246,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: const Color(0x887AA0E8), width: 1.5),
           ),
-          child: Text(_text,
+          child: Text(_vis,
               style: TextStyle(
                   fontSize: 24, height: 1.3, color: _color ? const Color(0xFF9FDBFF) : Colors.white)),
         ),
@@ -1223,6 +1333,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
               }
               if (_hideWindow) {
                 setState(() => _hideWindow = false);
+              } else if (_finishType()) {
               } else if (_ended && widget.calendar) {
                 Navigator.pop(context);
               } else {
@@ -1261,6 +1372,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
               icon: const Icon(Icons.folder_open, color: Colors.white54),
               tooltip: 'ロード',
               onPressed: _openLoad,
+            ),
+            IconButton(
+              icon: const Icon(Icons.settings, color: Colors.white54),
+              tooltip: '環境設定',
+              onPressed: _openConfig,
             ),
             IconButton(
               icon: const Icon(Icons.replay, color: Colors.white54),
@@ -1353,7 +1469,7 @@ class _CalendarPageState extends State<CalendarPage> {
 
   void _landscape() {
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    Prefs.applyScreen();
   }
 
   @override
@@ -1600,16 +1716,18 @@ class _CalendarPageState extends State<CalendarPage> {
                     icon: const Icon(Icons.arrow_back, color: Colors.white70),
                     onPressed: () => Navigator.pop(context),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.save_alt, color: Colors.white70),
-                    tooltip: 'セーブ',
-                    onPressed: _calSave,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.folder_open, color: Colors.white70),
-                    tooltip: 'ロード',
-                    onPressed: _calLoad,
-                  ),
+                  if (Prefs.calSave)
+                    IconButton(
+                      icon: const Icon(Icons.save_alt, color: Colors.white70),
+                      tooltip: 'セーブ',
+                      onPressed: _calSave,
+                    ),
+                  if (Prefs.calSave)
+                    IconButton(
+                      icon: const Icon(Icons.folder_open, color: Colors.white70),
+                      tooltip: 'ロード',
+                      onPressed: _calLoad,
+                    ),
                 ]),
               ),
             ]),
@@ -1635,7 +1753,7 @@ class _MoviePageState extends State<MoviePage> {
   @override
   void initState() {
     super.initState();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    Prefs.applyScreen();
     _done = player.stream.completed.listen((c) {
       if (c) _close();
     });
@@ -1715,7 +1833,7 @@ class _TitleScreenState extends State<TitleScreen> {
   @override
   void initState() {
     super.initState();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    Prefs.applyScreen();
     _enter(first: true);
   }
 
@@ -1984,7 +2102,7 @@ class _SaveLoadPageState extends State<SaveLoadPage> {
   @override
   void initState() {
     super.initState();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    Prefs.applyScreen();
     _reload();
   }
 
@@ -2273,7 +2391,7 @@ class _MusicRoomPageState extends State<MusicRoomPage> {
   void initState() {
     super.initState();
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    Prefs.applyScreen();
     loadGlobals().then((g) {
       if (mounted) setState(() => _g = g);
     });
@@ -2498,6 +2616,251 @@ class _SettingsPanelState extends State<SettingsPanel> {
         _row('ボイス', Prefs.voice, 0, 1, pct, (x) => Prefs.voice = x),
         _row('オートの待ち', Prefs.autoWait, 0.3, 4, (v) => '${v.toStringAsFixed(1)}秒', (x) => Prefs.autoWait = x),
       ]),
+    );
+  }
+}
+
+// ---------------- 環境設定（原作の grps.xfl confscrn.lwg の絵と配置） ----------------
+// 行: スクリーンモード(77) / 音楽(117) / 効果音(157) / ボイス(197) / 画像効果・ボイス停止(237) /
+// メッセージスピード(277) / メッセージスキップ(317) / オートスピード(352) / フォント(394) / スケジュール帳セーブ(437)
+// 下: ゲームに戻る・セーブ・タイトルに戻る・ロード・ゲーム終了。選ばれている方は _f の絵。
+class ConfigPage extends StatefulWidget {
+  final Game game;
+  final Sound? sound; // 遊んでいる最中の音（BGM テスト中は止める）
+  final bool inGame;
+  const ConfigPage({super.key, required this.game, this.sound, this.inGame = false});
+  @override
+  State<ConfigPage> createState() => _ConfigPageState();
+}
+
+class _ConfigPageState extends State<ConfigPage> {
+  static const lwg = 'confscrn.lwg';
+  late final ImageStore images = ImageStore(widget.game, keep: 90);
+  late final Sound _snd = Sound(widget.game);
+  final Map<String, Offset> _pos = {};
+  final Map<String, ui.Image> _im = {};
+  bool _ready = false;
+  String _press = '';
+  bool _bgmTest = false;
+  String? _drag;
+
+  // 択一の組: 層の名前の並びと、今どれが選ばれているか
+  List<(List<String>, int Function(), void Function(int))> get _groups => [
+        (['scm_wnd', 'scm_ful'], () => Prefs.full ? 1 : 0, (i) => Prefs.full = i == 1),
+        (['bgr_off', 'bgr_on'], () => Prefs.silent ? 1 : 0, (i) => Prefs.silent = i == 1),
+        (['bgm_on', 'bgm_off'], () => Prefs.bgmOn ? 0 : 1, (i) => Prefs.bgmOn = i == 0),
+        (['sef_on', 'sef_off'], () => Prefs.seOn ? 0 : 1, (i) => Prefs.seOn = i == 0),
+        (['voc_on', 'voc_off'], () => Prefs.voiceOn ? 0 : 1, (i) => Prefs.voiceOn = i == 0),
+        (['gef_on', 'gef_off'], () => Prefs.effects ? 0 : 1, (i) => Prefs.effects = i == 0),
+        (['vocst_off', 'vocst_on'], () => Prefs.voiceStop ? 1 : 0, (i) => Prefs.voiceStop = i == 1),
+        (['msp_slw', 'msp_nom', 'msp_now'], () => Prefs.msgSpeed, (i) => Prefs.msgSpeed = i),
+        (['msk_on', 'msk_off'], () => Prefs.skipUnread ? 0 : 1, (i) => Prefs.skipUnread = i == 0),
+        (['ex00_1', 'ex00_0'], () => Prefs.calSave ? 0 : 1, (i) => Prefs.calSave = i == 0),
+      ];
+
+  // つまみ: (溝の層, つまみの層, 値 0..1 の読み書き)
+  List<(String, String, double Function(), void Function(double))> get _sliders => [
+        ('bgm_lev', 'bgm_vol', () => Prefs.bgm, (v) => Prefs.bgm = v),
+        ('sef_lev', 'sef_vol', () => Prefs.se, (v) => Prefs.se = v),
+        ('voc_lev', 'voc_vol', () => Prefs.voice, (v) => Prefs.voice = v),
+        // オートスピード: 左が Quick
+        ('auto_lev', 'auto_vol', () => ((Prefs.autoWait - 0.3) / 3.7).clamp(0.0, 1.0),
+            (v) => Prefs.autoWait = 0.3 + v * 3.7),
+      ];
+
+  static const _buttons = ['bgm_test', 'sef_test', 'voc_test', 'font', 'close', 'save', 'title', 'load', 'exit'];
+  static const _gameOnly = {'save', 'title', 'load'};
+
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    Prefs.applyScreen();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final all = widget.game.arc('grps')?.read(lwg);
+    if (all == null) {
+      setState(() => _ready = true);
+      return;
+    }
+    final ls = lwgLayers(all).where((l) => l.name != 'fontwnd').toList();
+    for (final l in ls) {
+      _pos[l.name] = Offset(l.x.toDouble(), l.y.toDouble());
+    }
+    await Future.wait(ls.map((l) async {
+      final im = await images.get('grps', '$lwg#${l.name}');
+      if (im != null) _im[l.name] = im;
+    }));
+    if (mounted) setState(() => _ready = true);
+  }
+
+  @override
+  void dispose() {
+    Prefs.save();
+    _snd.dispose();
+    if (_bgmTest) widget.sound?.resumeBgm();
+    super.dispose();
+  }
+
+  Rect? _rect(String n) {
+    final im = _im[n], p = _pos[n];
+    if (im == null || p == null) return null;
+    return Rect.fromLTWH(p.dx, p.dy, im.width.toDouble(), im.height.toDouble());
+  }
+
+  void _changed() {
+    Sound.applyAll();
+    Prefs.save();
+    setState(() {});
+  }
+
+  void _setSlider(String lev, Offset p) {
+    for (final s in _sliders) {
+      if (s.$1 != lev) continue;
+      final r = _rect(s.$1), k = _im[s.$2];
+      if (r == null) return;
+      final kw = k?.width.toDouble() ?? 0;
+      final v = ((p.dx - r.left - kw / 2) / (r.width - kw)).clamp(0.0, 1.0);
+      s.$4(v);
+      _changed();
+    }
+  }
+
+  String? _sliderAt(Offset p) {
+    for (final s in _sliders) {
+      final r = _rect(s.$1);
+      if (r != null && r.inflate(8).contains(p)) return s.$1;
+    }
+    return null;
+  }
+
+  void _tap(Offset p) {
+    final sl = _sliderAt(p);
+    if (sl != null) return _setSlider(sl, p);
+    for (final g in _groups) {
+      for (var i = 0; i < g.$1.length; i++) {
+        final r = _rect(g.$1[i]);
+        if (r != null && r.inflate(4).contains(p)) {
+          g.$3(i);
+          if (g.$1[i].startsWith('scm')) Prefs.applyScreen();
+          _snd.playSe(3435);
+          _changed();
+          return;
+        }
+      }
+    }
+    for (final b in _buttons) {
+      final r = _rect(b);
+      if (r == null || !r.inflate(4).contains(p)) continue;
+      if (_gameOnly.contains(b) && !widget.inGame) return;
+      setState(() => _press = b);
+      Future.delayed(const Duration(milliseconds: 160), () {
+        if (mounted) setState(() => _press = '');
+      });
+      _button(b);
+      return;
+    }
+  }
+
+  Future<void> _button(String b) async {
+    switch (b) {
+      case 'bgm_test':
+        _bgmTest = !_bgmTest;
+        if (_bgmTest) {
+          widget.sound?.bgm.pause();
+          _snd.resetBgm();
+          _snd.playBgm(3);
+        } else {
+          _snd.playBgm(0);
+          widget.sound?.resumeBgm();
+        }
+      case 'sef_test':
+        _snd.playSe(3434);
+      case 'voc_test':
+        _snd.playVoice(99901);
+      case 'font':
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('フォントは変えられません')));
+      case 'close':
+        Navigator.pop(context);
+      case 'save':
+      case 'load':
+      case 'title':
+        await Future.delayed(const Duration(milliseconds: 120));
+        if (mounted) Navigator.pop(context, b);
+      case 'exit':
+        SystemNavigator.pop();
+    }
+  }
+
+  Widget _layer(String n, {double opacity = 1}) {
+    final im = _im[n], p = _pos[n];
+    if (im == null || p == null) return const SizedBox.shrink();
+    return Positioned(
+      left: p.dx,
+      top: p.dy,
+      child: Opacity(
+        opacity: opacity,
+        child: RawImage(image: im, width: im.width.toDouble(), height: im.height.toDouble()),
+      ),
+    );
+  }
+
+  Widget _stage() {
+    final ch = <Widget>[_layer('bg')];
+    for (final g in _groups) {
+      final sel = g.$2();
+      for (var i = 0; i < g.$1.length; i++) {
+        ch.add(_layer(i == sel ? '${g.$1[i]}_f' : g.$1[i]));
+      }
+    }
+    for (final s in _sliders) {
+      ch.add(_layer(s.$1));
+      final r = _rect(s.$1), k = _im[s.$2], p = _pos[s.$2];
+      if (r != null && k != null && p != null) {
+        final x = r.left + (r.width - k.width) * s.$3().clamp(0.0, 1.0);
+        ch.add(Positioned(
+            left: x,
+            top: p.dy,
+            child: RawImage(image: k, width: k.width.toDouble(), height: k.height.toDouble())));
+      }
+    }
+    ch.add(_layer('font_txt'));
+    for (final b in _buttons) {
+      final on = b == _press || (b == 'bgm_test' && _bgmTest);
+      ch.add(_layer(on ? '${b}_f' : b, opacity: _gameOnly.contains(b) && !widget.inGame ? 0.4 : 1));
+    }
+    return SizedBox(
+      width: 800,
+      height: 600,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (e) => _tap(e.localPosition),
+        onHorizontalDragStart: (e) => _drag = _sliderAt(e.localPosition),
+        onHorizontalDragUpdate: (e) {
+          if (_drag != null) _setSlider(_drag!, e.localPosition);
+        },
+        onHorizontalDragEnd: (_) => _drag = null,
+        child: Stack(clipBehavior: Clip.hardEdge, children: ch),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: !_ready
+          ? const Center(child: CircularProgressIndicator())
+          : _im.isEmpty
+              ? Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text('設定画面の絵（grps.xfl confscrn.lwg）が読めませんでした'),
+                    TextButton(onPressed: () => Navigator.pop(context), child: const Text('戻る')),
+                  ]),
+                )
+              : Center(child: AspectRatio(aspectRatio: 4 / 3, child: FittedBox(child: _stage()))),
     );
   }
 }
