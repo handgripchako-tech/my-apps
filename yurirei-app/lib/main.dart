@@ -1027,7 +1027,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   Future<void> _autoNext(int gen, int voice, int len) async {
     await Future.delayed(Duration(milliseconds: 400 + len * Prefs.charMs));
     if (voice > 0) {
-      while (mounted && gen == _gen && sound.voice.playing) {
+      // just_audio は鳴り終わっても playing が true のまま（processingState が completed になる）
+      final t0 = DateTime.now();
+      bool busy() =>
+          sound.voice.playing &&
+          sound.voice.processingState != ProcessingState.completed &&
+          sound.voice.processingState != ProcessingState.idle;
+      while (mounted && gen == _gen && busy() && DateTime.now().difference(t0).inSeconds < 60) {
         await Future.delayed(const Duration(milliseconds: 150));
       }
     }
