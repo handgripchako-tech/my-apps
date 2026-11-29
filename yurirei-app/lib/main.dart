@@ -1060,6 +1060,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   String _panelPress = '';
 
   void _panelTap(Offset p) {
+    // 左の縦の溝（slide）は履歴を戻るつまみ → ログを開く
+    if (p.dx < 17 && p.dy < 70) {
+      _showLog();
+      return;
+    }
     String? best;
     var bd = 1e9;
     for (final b in _panelBtns) {
@@ -1128,7 +1133,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         behavior: HitTestBehavior.opaque,
         onTapUp: (e) => _panelTap(e.localPosition - const Offset(4, 4)),
         child: Stack(clipBehavior: Clip.none, children: [
-          _panelImg('slide_lev', 5, 5),
+          // slide_lev は赤一色の当たり判定用（表示しない）。見えるのは slide（履歴のつまみの溝）
+          _panelImg('bg', 11, 7),
+          _panelImg('slide', 5, 5),
           for (final b in _panelBtns) _panelImg(on(b.$1) ? '${b.$1}_f' : b.$1, b.$2 + 4, b.$3 + 4),
         ]),
       ),
