@@ -16,7 +16,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.charset.Charset
+import java.util.zip.ZipInputStream
+import kotlin.concurrent.thread
 
 /** ゲーム一覧。Download などから Game.ini のあるフォルダを探して並べる */
 class MainActivity : Activity() {
@@ -86,6 +90,16 @@ class MainActivity : Activity() {
             return
         }
         Paths.ensure()
+        val vx = File(Paths.system, "mkxp-z/RTP/RPGVX")
+        if (!File(vx, "Graphics").isDirectory) {
+            list.addView(text("ツクールVX の RTP（共通素材）が入っていません。", 14f, Color.YELLOW))
+            list.addView(Button(this).apply {
+                text = "RTP を入れる（自宅サーバーから・約36MB）"
+                setOnClickListener { installRtp(this) }
+            })
+        } else {
+            list.addView(text("RTP（VX）: 入っています", 12f))
+        }
         val games = findGames()
         if (games.isEmpty()) {
             list.addView(text("ゲームが見つかりません。Game.ini のあるフォルダを Download か ${Paths.games.path} に置いてください。"))
@@ -110,6 +124,60 @@ class MainActivity : Activity() {
                 "動かないときの記録: ${Paths.log.path}",
             12f
         ).apply { gravity = Gravity.START })
+    }
+
+    // 自宅サーバーの置き場から RTP の zip を落として、RPGPlayer/system/mkxp-z/RTP/ に展開する
+    private fun installRtp(b: Button) {
+        b.isEnabled = false
+        b.text = "準備中…"
+        thread {
+            val msg = try {
+                val base = "https://test-server.tail71fb16.ts.net/apk"
+                val list = URL("$base/").readText()  // 一覧ページから今の版のファイル名を拾う
+                val name = Regex("(rtp-vx-v\\d+\\.zip)").find(list)?.groupValues?.get(1)
+                    ?: throw Exception("サーバーに RTP がありません")
+                val c = URL("$base/dl/rgss-rtp/$name").openConnection() as HttpURLConnection
+                c.connectTimeout = 15000
+                c.readTimeout = 60000
+                val total = c.contentLengthLong
+                val dest = File(Paths.system, "mkxp-z/RTP")
+                var got = 0L
+                var files = 0
+                var last = 0L
+                ZipInputStream(c.inputStream.buffered()).use { z ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        val out = File(dest, e.name).canonicalFile
+                        if (!out.path.startsWith(dest.canonicalPath + File.separator)) continue
+                        if (e.isDirectory) { out.mkdirs(); continue }
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { o ->
+                            while (true) {
+                                val n = z.read(buf)
+                                if (n < 0) break
+                                o.write(buf, 0, n)
+                                got += n
+                            }
+                        }
+                        files++
+                        val now = System.currentTimeMillis()
+                        if (now - last > 300) {
+                            last = now
+                            val pct = if (total > 0) " ${(got * 100 / (total * 103 / 100)).coerceAtMost(99)}%" else ""
+                            runOnUiThread { b.text = "展開中… $files ファイル$pct" }
+                        }
+                    }
+                }
+                "RTP を入れました（$files ファイル）"
+            } catch (e: Exception) {
+                "失敗しました: ${e.message}（Tailscale がオンか確認してください）"
+            }
+            runOnUiThread {
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+                refresh()
+            }
+        }
     }
 
     private fun findGames(): List<Game> {
