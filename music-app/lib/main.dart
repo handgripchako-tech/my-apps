@@ -484,7 +484,11 @@ class Offline {
       final src = await sz(Directory('${base.path}/music_local/pmdsrc'));
       final viz = await sz(Directory('${base.path}/music_viz'));
       final lib = await sz(Directory('${base.path}/pmdlib'));
-      return '内訳: サーバー曲 ${mb(srv)} / スマホ曲(WAV含む) ${mb(loc)} / PMD本体 ${mb(src)} / 解析 ${mb(viz)} / 音色 ${mb(lib)}';
+      var tmp = 0;
+      try {
+        tmp = await sz(await getTemporaryDirectory());
+      } catch (_) {}
+      return '内訳: サーバー曲 ${mb(srv)} / スマホ曲(WAV含む) ${mb(loc)} / PMD本体 ${mb(src)} / 解析 ${mb(viz)} / 音色 ${mb(lib)} / キャッシュ ${mb(tmp)}';
     } catch (_) {
       return '';
     }
@@ -953,6 +957,29 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     } catch (_) {}
     await reload();
     _initOpenWith();
+    unawaited(cleanCache());
+  }
+
+  /// キャッシュの掃除。ファイル選択（file_picker）や「開く」で受け取ったときのコピーは
+  /// アプリ内に取り込み済みなので、残しておく必要がない
+  Future<void> cleanCache() async {
+    try {
+      await FilePicker.platform.clearTemporaryFiles();
+    } catch (_) {}
+    try {
+      final t = await getTemporaryDirectory();
+      final old = DateTime.now().subtract(const Duration(minutes: 10));
+      for (final name in const ['file_picker', 'opened']) {
+        final d = Directory('${t.path}/$name');
+        if (!await d.exists()) continue;
+        await for (final e in d.list(recursive: true, followLinks: false)) {
+          if (e is! File) continue;
+          try {
+            if ((await e.lastModified()).isBefore(old)) await e.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
   }
 
   // ---- ほかのアプリ（ファイルマネージャなど）から「開く」で渡された曲 ----
@@ -975,6 +1002,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       if (path == null) return;
       final size = await File(path).length();
       final it = await addOneFile(path, name, size);
+      unawaited(cleanCache());
       if (it == null) {
         toast('この曲は開けませんでした');
         return;
@@ -1510,6 +1538,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           items.add(it);
         }
       }
+      unawaited(FilePicker.platform.clearTemporaryFiles().catchError((_) => null));
       if (skip > 0) toast('$skip個は曲として読めなかったので追加していません');
       if (items.isEmpty) return;
       addItems(items);
@@ -1553,6 +1582,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       final items = <Item>[];
       var fail = 0;
       String? lastErr;
+
       for (var i = 0; i < songs.length; i++) {
         final f = songs[i];
         if (f.name.toLowerCase().endsWith('.wm') && !await Pmd.hasWmDriver()) {
@@ -1591,6 +1621,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         }
         items.add(cand);
       }
+      unawaited(FilePicker.platform.clearTemporaryFiles().catchError((_) => null));
       if (items.isNotEmpty) addItems(items);
       if (fail > 0) {
         toast('$fail曲を変換できませんでした: $lastErr');
@@ -2127,6 +2158,7 @@ class _HomePageState extends State<HomePage> {
         await Pmd.addSoundFont(f.path!, f.name);
         await h.resetMidiRenders();
         toast('MIDIの音色を「${f.name}」にしました');
+        unawaited(h.cleanCache());
       } catch (_) {
         toast('音色を保存できませんでした');
       }
