@@ -519,7 +519,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _shownSp[i] = id;
       final f = spriteFile(id);
       if (f == null) {
-        _spImg[i] = null;
+        setState(() => _spImg[i] = null);
         continue;
       }
       images.get(f.$1, f.$2).then((im) {
@@ -620,20 +620,42 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     );
   }
 
+  // 切り替えはフェードで（背景 0.6秒、立ち絵 0.3秒）
+  static Widget _fadeLayout(Widget? cur, List<Widget> prev) =>
+      Stack(fit: StackFit.expand, children: [...prev, if (cur != null) cur]);
+
   Widget _stage() {
+    final bgIm = _bgImg;
     final children = <Widget>[
       Positioned.fill(child: Container(color: Colors.black)),
-      if (_bgImg != null) Positioned.fill(child: RawImage(image: _bgImg, fit: BoxFit.cover)),
+      Positioned.fill(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 600),
+          layoutBuilder: _fadeLayout,
+          child: bgIm == null
+              ? const SizedBox.expand(key: ValueKey('bg-none'))
+              : RawImage(key: ObjectKey(bgIm), image: bgIm, fit: BoxFit.cover),
+        ),
+      ),
     ];
     for (var i = 0; i < 5; i++) {
       final im = _spImg[i];
-      if (im == null) continue;
-      children.add(Positioned(
-        left: slotX[i] - im.width / 2,
-        top: stageH / 2 - im.height / 2,
-        width: im.width.toDouble(),
-        height: im.height.toDouble(),
-        child: RawImage(image: im),
+      children.add(Positioned.fill(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 300),
+          layoutBuilder: _fadeLayout,
+          child: im == null
+              ? SizedBox.expand(key: ValueKey('sp-none-$i'))
+              : Stack(key: ObjectKey(im), fit: StackFit.expand, children: [
+                  Positioned(
+                    left: slotX[i] - im.width / 2,
+                    top: stageH / 2 - im.height / 2,
+                    width: im.width.toDouble(),
+                    height: im.height.toDouble(),
+                    child: RawImage(image: im),
+                  ),
+                ]),
+        ),
       ));
     }
     if (!_hideWindow) {
