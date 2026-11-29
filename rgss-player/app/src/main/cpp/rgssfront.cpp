@@ -41,6 +41,11 @@ void logv(int pr, const char *fmt, va_list ap) {
   __android_log_vprint(pr, TAG, fmt, ap);
   std::lock_guard<std::mutex> lk(g_logMu);
   if (g_logf) {
+    static timespec t0{};
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (t0.tv_sec == 0) t0 = now;
+    fprintf(g_logf, "[%7.2f] ", (now.tv_sec - t0.tv_sec) + (now.tv_nsec - t0.tv_nsec) / 1e9);
     vfprintf(g_logf, fmt, ap2);
     size_t n = strlen(fmt);
     if (n == 0 || fmt[n - 1] != '\n') fputc('\n', g_logf);
@@ -667,7 +672,16 @@ void *mainLoop(void *) {
       continue;
     }
     if (g_winSurf == EGL_NO_SURFACE) eglMakeCurrent(g_dpy, g_pbuf, g_pbuf, g_ctx);
-    p_run();
+    {
+      // 起動の遅さを調べるため、最初のうちは重いフレームを記録する
+      static unsigned frame = 0;
+      double t = nowSec();
+      p_run();
+      double dt = nowSec() - t;
+      frame++;
+      if (frame <= 3600 && dt > 0.1) LOGI("frame %u: run %.2fs", frame, dt);
+      if (frame == 60 || frame == 600 || frame == 1800) LOGI("frame %u reached", frame);
+    }
     present();
     next += 1.0 / g_fps;
     double now = nowSec();
