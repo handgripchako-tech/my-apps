@@ -1604,6 +1604,43 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  /// いまのリストで重複している曲（2曲目以降）を返す。再生中の曲があればそれを残す
+  List<Item> findDupsInPl() {
+    final pl = curPl;
+    final drop = <Item>[];
+    // 再生中の曲を先に見て、それが残るようにする
+    final items = [...pl.items];
+    if (playPl == pl.id && playU != null) {
+      final i = items.indexWhere((x) => x.u == playU);
+      if (i > 0) items.insert(0, items.removeAt(i));
+    }
+    final seen = <String>{};
+    for (final x in items) {
+      final ks = x.dupKeys;
+      if (ks.any(seen.contains)) drop.add(x);
+      seen.addAll(ks);
+    }
+    return drop;
+  }
+
+  /// 重複している曲をまとめてリストから消す。消した数を返す
+  Future<int> removeDups(List<Item> drop) async {
+    final pl = curPl;
+    final us = drop.map((x) => x.u).toSet();
+    if (us.isEmpty) return 0;
+    final before = pl.items.length;
+    final playingGone = playPl == pl.id && us.contains(playU);
+    pl.items.removeWhere((x) => us.contains(x.u));
+    if (playPl == pl.id) order = order.where((x) => !us.contains(x)).toList();
+    _save();
+    if (playingGone) {
+      await stop();
+    } else {
+      _notify();
+    }
+    return before - pl.items.length;
+  }
+
   Future<void> delItem(String plId, String u) async {
     final pl = _pl(plId);
     if (pl == null) return;
@@ -2118,6 +2155,7 @@ class _HomePageState extends State<HomePage> {
           mi(c, 'PC-98の曲（PMD・WM・PAI・ファルコム・MIDI）を追加', 'pmd'),
           mi(c, 'スマホ内のファイルを追加', 'phone'),
           mi(c, 'MIDIの音色（SoundFont）', 'sf'),
+          mi(c, '重複チェック（同じ曲を消す）', 'dup'),
           mi(c, '名前を変更', 'ren'),
           mi(c, h.curPl.offline ? 'スマホに保存: ON（タップでOFF）' : 'スマホに保存: OFF（タップでON）', 'off'),
           if (h.curPl.offline) mi(c, '今すぐ保存（回線を問わない）', 'now'),
@@ -2137,6 +2175,19 @@ class _HomePageState extends State<HomePage> {
       h.addPmdFiles();
     } else if (a == 'sf') {
       await _menuSf();
+    } else if (a == 'dup') {
+      final drop = h.findDupsInPl();
+      if (drop.isEmpty) {
+        toast('重複している曲はありません');
+        return;
+      }
+      final names = drop.take(5).map((x) => '・${x.t}').join('\n');
+      final more = drop.length > 5 ? '\n…ほか${drop.length - 5}曲' : '';
+      if (await confirmBox(context,
+          '同じ曲が${drop.length}曲あります。1つだけ残して消しますか？\n$names$more')) {
+        final n = await h.removeDups(drop);
+        toast('重複していた$n曲を消しました');
+      }
     } else if (a == 'off') {
       h.toggleOffline();
     } else if (a == 'now') {
