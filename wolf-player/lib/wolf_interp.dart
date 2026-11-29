@@ -100,17 +100,6 @@ class WActor {
   bool arrived = false;
   WActor(this.id, this.x, this.y, this.dir);
   bool get moving => ox != 0 || oy != 0;
-  /// 画面の隅に出す状態（どこで止まっているか）
-  String get status {
-    if (main.idle) return '';
-    final w = main.waiting ?? (main.wait > 0 ? 'wait' : 'run');
-    final fr = main.frames.isEmpty ? null : main.frames.last;
-    if (fr == null) return '  [$w]';
-    final pc = fr.pc.clamp(0, fr.cmds.length - 1);
-    final code = fr.cmds.isEmpty ? 0 : fr.cmds[pc].code;
-    return '  [$w ${fr.ceid >= 0 ? 'CE${fr.ceid}' : 'EV${fr.evid}'}:$pc/$code]';
-  }
-
   bool get busy => moving || route != null;
 }
 
@@ -547,6 +536,17 @@ class WolfRuntime {
   /// メインの流れで、イベント（ページ）を始める
   void startEvent(MapEvent e, EvPage p) {
     main.frames.add(WFrame(p.cmds, evid: e.id));
+  }
+
+  /// 画面の隅に出す状態（どこで止まっているか）
+  String get status {
+    if (main.idle) return '';
+    final w = main.waiting ?? (main.wait > 0 ? 'wait' : 'run');
+    final fr = main.frames.isEmpty ? null : main.frames.last;
+    if (fr == null) return '  [$w]';
+    final pc = fr.pc.clamp(0, fr.cmds.length - 1);
+    final code = fr.cmds.isEmpty ? 0 : fr.cmds[pc].code;
+    return '  [$w ${fr.ceid >= 0 ? 'CE${fr.ceid}' : 'EV${fr.evid}'}:$pc/$code]';
   }
 
   /// 画面の隅に出す状態（どこで止まっているか）
