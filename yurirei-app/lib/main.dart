@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:media_kit/media_kit.dart';
+import 'lwg.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -91,6 +92,7 @@ class _HomePageState extends State<HomePage> {
   List<int> _scenes = [];
   bool _menu = false; // 環境設定（フォルダ・シーン選択など）を開いているか
   bool _moviePlayed = false;
+  bool _canLoad = false;
 
   @override
   void initState() {
@@ -135,6 +137,7 @@ class _HomePageState extends State<HomePage> {
         _scenes = scenes;
         _status = '';
       });
+      await _refreshLoad();
     } catch (e) {
       setState(() => _status = '読み込みに失敗しました: $e');
     }
@@ -159,12 +162,12 @@ class _HomePageState extends State<HomePage> {
     await _openGame();
   }
 
-  Future<void> _openCalendar({int? start, Map<String, dynamic>? save}) async {
+  Future<void> _openCalendar({int? start, Map<String, dynamic>? save, int? month}) async {
     final g = _game;
     if (g == null) return;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => CalendarPage(game: g, scenes: _scenes, start: start, save: save)),
+      MaterialPageRoute(builder: (_) => CalendarPage(game: g, scenes: _scenes, start: start, save: save, month: month)),
     );
     final s = (await SharedPreferences.getInstance()).getString('save');
     setState(() => _save = s == null ? null : jsonDecode(s) as Map<String, dynamic>);
@@ -202,15 +205,40 @@ class _HomePageState extends State<HomePage> {
       await _openCalendar(save: save);
       return;
     }
-    await Navigator.push(
+    final r = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(builder: (_) => PlayerPage(game: g, scene: scene, save: save, scenes: _scenes)),
     );
     final s = (await SharedPreferences.getInstance()).getString('save');
     setState(() => _save = s == null ? null : jsonDecode(s) as Map<String, dynamic>);
+    if (r != null) await _loadSlot(r);
+  }
+
+  /// セーブ枠（または自動保存）から再開
+  Future<void> _loadSlot(Map<String, dynamic> r) async {
+    if (r['view'] == true) {
+      await saveGlobals(slotVars(r));
+      await _openCalendar(month: (r['month'] as num?)?.toInt());
+      return;
+    }
+    if (r['cal'] == true) await saveGlobals(slotVars(r));
+    await _play(save: r);
+  }
+
+  Future<void> _titleLoad() async {
+    final g = _game;
+    if (g == null) return;
+    final r = await Navigator.push<Map<String, dynamic>>(
+        context, MaterialPageRoute(builder: (_) => SaveLoadPage(game: g, resume: _save)));
+    if (r != null) await _loadSlot(r);
   }
 
   @override
+  Future<void> _refreshLoad() async {
+    final any = await hasAnySlot();
+    if (mounted) setState(() => _canLoad = any || _save != null);
+  }
+
   Future<void> _titleStart() async {
     final g = await loadGlobals();
     if (g.isEmpty) {
@@ -225,9 +253,15 @@ class _HomePageState extends State<HomePage> {
     if (g != null && !_menu) {
       return TitleScreen(
         game: g,
-        canLoad: _save != null,
-        onStart: _titleStart,
-        onLoad: () => _play(save: _save),
+        canLoad: _canLoad,
+        onStart: () async {
+          await _titleStart();
+          await _refreshLoad();
+        },
+        onLoad: () async {
+          await _titleLoad();
+          await _refreshLoad();
+        },
         onSettings: () async => setState(() => _menu = true),
       );
     }
@@ -345,7 +379,15 @@ class ImageStore {
   Future<ui.Image?> _load(String arc, String name, String key) async {
     try {
       final x = game.arc(arc);
-      final bytes = x?.read(name);
+      Uint8List? bytes;
+      final h = name.indexOf('#');
+      if (h > 0) {
+        // 'savescrn.lwg#bg_save' のように lwg の中の層
+        final all = x?.read(name.substring(0, h));
+        bytes = all == null ? null : lwgLayerBytes(all, name.substring(h + 1));
+      } else {
+        bytes = x?.read(name);
+      }
       if (bytes == null) return null;
       final img = await compute(decodeWcg, bytes);
       final c = Completer<ui.Image>();
@@ -536,6 +578,27 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Future<void> _saveNow() async {
     final sp = await SharedPreferences.getInstance();
     sp.setString('save', jsonEncode({...eng.snapshot(_lastPos), 'cal': widget.calendar}));
+  }
+
+  Future<void> _openSave() async {
+    if (_ended || _choice != null && _lastPos == 0) return;
+    final data = {
+      ...eng.snapshot(_lastPos),
+      'cal': widget.calendar,
+      'text': _name.isEmpty ? _text : '【$_name】$_text',
+    };
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => SaveLoadPage(game: widget.game, data: data)));
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  Future<void> _openLoad() async {
+    final r = await Navigator.push<Map<String, dynamic>>(
+        context, MaterialPageRoute(builder: (_) => SaveLoadPage(game: widget.game)));
+    if (r != null && mounted) {
+      Navigator.pop(context, r);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    }
   }
 
   Future<void> _saveGlobals() async {
@@ -854,6 +917,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               onPressed: _showLog,
             ),
             IconButton(
+              icon: const Icon(Icons.save_alt, color: Colors.white54),
+              tooltip: 'セーブ',
+              onPressed: _openSave,
+            ),
+            IconButton(
+              icon: const Icon(Icons.folder_open, color: Colors.white54),
+              tooltip: 'ロード',
+              onPressed: _openLoad,
+            ),
+            IconButton(
               icon: const Icon(Icons.replay, color: Colors.white54),
               tooltip: 'ボイス再生',
               onPressed: () => sound.voice.seek(Duration.zero).then((_) => sound.voice.play()),
@@ -895,7 +968,8 @@ class CalendarPage extends StatefulWidget {
   final List<int> scenes;
   final int? start;
   final Map<String, dynamic>? save;
-  const CalendarPage({super.key, required this.game, required this.scenes, this.start, this.save});
+  final int? month;
+  const CalendarPage({super.key, required this.game, required this.scenes, this.start, this.save, this.month});
 
   @override
   State<CalendarPage> createState() => _CalendarPageState();
@@ -921,6 +995,9 @@ class _CalendarPageState extends State<CalendarPage> {
         await _playWith(save: widget.save);
       } else if (widget.start != null) {
         await _playWith(scene: widget.start);
+      } else if (widget.month != null) {
+        _month = widget.month!;
+        await _reload();
       } else {
         await _reload(pickMonth: true);
       }
@@ -966,7 +1043,7 @@ class _CalendarPageState extends State<CalendarPage> {
   Future<void> _playWith({int? scene, Map<String, dynamic>? save}) async {
     final g = await loadGlobals();
     if (!mounted) return;
-    await Navigator.push(
+    final r = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(
         builder: (_) => PlayerPage(
@@ -974,7 +1051,57 @@ class _CalendarPageState extends State<CalendarPage> {
       ),
     );
     _landscape();
+    if (r != null) {
+      await _useSlot(r);
+      return;
+    }
     await _reload();
+  }
+
+  /// ロードしたデータを使う（スケジュール帳で保存したものは月を開くだけ、それ以外は続きを遊ぶ）
+  Future<void> _useSlot(Map<String, dynamic> r) async {
+    await saveGlobals(slotVars(r));
+    if (r['view'] == true) {
+      _month = (r['month'] as num?)?.toInt() ?? _month;
+      _open = null;
+      await _reload();
+      return;
+    }
+    if (r['cal'] == true) {
+      await _playWith(save: r);
+    } else {
+      final g = await loadGlobals();
+      if (!mounted) return;
+      await Navigator.push(context,
+          MaterialPageRoute(builder: (_) => PlayerPage(game: widget.game, save: r, scenes: widget.scenes, globals: g)));
+      _landscape();
+      await _reload();
+    }
+  }
+
+  Future<void> _calSave() async {
+    final g = await loadGlobals();
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SaveLoadPage(game: widget.game, data: {
+          'view': true,
+          'cal': true,
+          'month': _month,
+          'vars': g.map((k, v) => MapEntry(k.toString(), v)),
+          'text': '$_month月のスケジュール帳',
+        }),
+      ),
+    );
+    _landscape();
+  }
+
+  Future<void> _calLoad() async {
+    final r = await Navigator.push<Map<String, dynamic>>(
+        context, MaterialPageRoute(builder: (_) => SaveLoadPage(game: widget.game)));
+    _landscape();
+    if (r != null) await _useSlot(r);
   }
 
   void _tapStage(Offset p) {
@@ -1097,10 +1224,22 @@ class _CalendarPageState extends State<CalendarPage> {
               Positioned(
                 right: 4,
                 top: 4,
-                child: IconButton(
-                  icon: const Icon(Icons.arrow_back, color: Colors.white70),
-                  onPressed: () => Navigator.pop(context),
-                ),
+                child: Column(children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back, color: Colors.white70),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.save_alt, color: Colors.white70),
+                    tooltip: 'セーブ',
+                    onPressed: _calSave,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.folder_open, color: Colors.white70),
+                    tooltip: 'ロード',
+                    onPressed: _calLoad,
+                  ),
+                ]),
               ),
             ]),
     );
@@ -1185,6 +1324,19 @@ class _TitleScreenState extends State<TitleScreen> {
   List<int>? _slides;
   int _slide = 0;
   bool _away = false;
+  bool _voices = false; // クリアボイスの画面
+  int _voiceOn = 0; // 鳴らしているボタン（101〜116）
+
+  // クリアボイス（原作 0001 の 4620〜）: ボタン 101〜117 = grpo 301〜317（押下 401〜）、
+  // 左列 x=478・右列 x=627、y=14+47k。117 は戻る。
+  static const voiceOf = {
+    101: 99901, 102: 99902, 103: 99903, 104: 99905, 105: 99904, 106: 99906, 107: 99907, 108: 99908,
+    109: 99910, 110: 99909, 111: 99911, 112: 99912, 113: 99913, 114: 99914, 115: 99915, 116: 99916,
+  };
+  (double, double) _voicePos(int id) {
+    final k = id - 101;
+    return k < 8 ? (478, 14.0 + 47 * k) : (627, 14.0 + 47 * (k - 8));
+  }
 
   // タイトルコール（原作 0001 の 0x42 のボイス番号）
   static const calls = [91830, 91831, 91832, 91833, 91834, 90309, 90310, 90706, 90707, 90708, 90915, 90916, 91279, 91280, 91502, 91503];
@@ -1267,13 +1419,39 @@ class _TitleScreenState extends State<TitleScreen> {
       case 0:
         SystemNavigator.pop();
       case 12:
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('クリアボイスはまだ作っていません')));
+        sound.stopVoice();
+        await sound.bgm.stop();
+        sound.resetBgm();
+        setState(() {
+          _voices = true;
+          _voiceOn = 0;
+        });
+    }
+  }
+
+  void _tapVoices(Offset p) {
+    for (var id = 101; id <= 117; id++) {
+      final (x, y) = _voicePos(id);
+      if (p.dx >= x && p.dx < x + 145 && p.dy >= y && p.dy < y + 45) {
+        if (id == 117) {
+          sound.playSe(1);
+          sound.stopVoice();
+          setState(() {
+            _voices = false;
+            _voiceOn = 0;
+          });
+          sound.playBgm(3);
+        } else {
+          setState(() => _voiceOn = id);
+          sound.playVoice(voiceOf[id]!);
         }
+        return;
+      }
     }
   }
 
   void _tap(Offset p) {
+    if (_voices) return _tapVoices(p);
     final sl = _slides;
     if (sl != null) {
       setState(() {
@@ -1324,9 +1502,15 @@ class _TitleScreenState extends State<TitleScreen> {
   Widget build(BuildContext context) {
     final sl = _slides;
     return PopScope(
-      canPop: sl == null,
+      canPop: sl == null && !_voices,
       onPopInvokedWithResult: (did, _) {
-        if (!did) setState(() => _slides = null);
+        if (did) return;
+        if (_voices) {
+          sound.stopVoice();
+          setState(() => _voices = false);
+          sound.playBgm(3);
+        }
+        setState(() => _slides = null);
       },
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -1343,9 +1527,13 @@ class _TitleScreenState extends State<TitleScreen> {
                   child: ClipRect(
                     child: Stack(children: [
                       _pic('grpe', _bg, 0, 0),
-                      for (final b in _buttons)
-                        _pic('grpo', _pressed == b.$1 ? b.$2 + 100 : b.$2, b.$3, b.$4,
-                            opacity: b.$5 == 2 && !widget.canLoad ? 0.45 : 1),
+                      if (_voices)
+                        for (var id = 101; id <= 117; id++)
+                          _pic('grpo', (_voiceOn == id ? 400 : 300) + id - 100, _voicePos(id).$1, _voicePos(id).$2)
+                      else
+                        for (final b in _buttons)
+                          _pic('grpo', _pressed == b.$1 ? b.$2 + 100 : b.$2, b.$3, b.$4,
+                              opacity: b.$5 == 2 && !widget.canLoad ? 0.45 : 1),
                       if (sl != null) Positioned.fill(child: _slideView('grpe', sl[_slide])),
                     ]),
                   ),
@@ -1363,3 +1551,325 @@ class _TitleScreenState extends State<TitleScreen> {
         _pic(arc, no, 0, 0),
       ]);
 }
+
+// ---------------- セーブ／ロード（原作の grps.xfl savescrn.lwg と同じ絵・配置） ----------------
+// 1ページ10枠（左右5段、274×86）、ページは 1〜10（dat_no.wcg の数字）、最後に保存した枠に New。
+const slotCount = 100;
+
+Future<Map<int, Map<String, dynamic>>> loadSlots() async {
+  final sp = await SharedPreferences.getInstance();
+  final out = <int, Map<String, dynamic>>{};
+  for (var i = 0; i < slotCount; i++) {
+    final s = sp.getString('slot_$i');
+    if (s == null) continue;
+    try {
+      out[i] = jsonDecode(s) as Map<String, dynamic>;
+    } catch (_) {}
+  }
+  return out;
+}
+
+Future<bool> hasAnySlot() async {
+  final sp = await SharedPreferences.getInstance();
+  for (var i = 0; i < slotCount; i++) {
+    if (sp.containsKey('slot_$i')) return true;
+  }
+  return false;
+}
+
+Future<void> writeSlot(int i, Map<String, dynamic> data) async {
+  final sp = await SharedPreferences.getInstance();
+  await sp.setString('slot_$i', jsonEncode({...data, 'time': DateTime.now().toIso8601String()}));
+  await sp.setInt('slot_last', i);
+}
+
+class SaveLoadPage extends StatefulWidget {
+  final Game game;
+  /// セーブするデータ（null ならロード画面）
+  final Map<String, dynamic>? data;
+  /// ロード画面で「前回の続きから」を出すときの自動保存
+  final Map<String, dynamic>? resume;
+  const SaveLoadPage({super.key, required this.game, this.data, this.resume});
+  @override
+  State<SaveLoadPage> createState() => _SaveLoadPageState();
+}
+
+class _SaveLoadPageState extends State<SaveLoadPage> {
+  late final ImageStore images = ImageStore(widget.game, keep: 40);
+  late final Sound sound = Sound(widget.game);
+  Map<int, Map<String, dynamic>> _slots = {};
+  int _last = -1;
+  int _page = 0;
+  int _flash = -1;
+  String _pressed = '';
+
+  bool get _save => widget.data != null;
+
+  static const lwg = 'savescrn.lwg';
+  static const slotW = 274.0, slotH = 86.0;
+
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    sound.dispose();
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final s = await loadSlots();
+    final last = (await SharedPreferences.getInstance()).getInt('slot_last') ?? -1;
+    if (!mounted) return;
+    setState(() {
+      _slots = s;
+      _last = last;
+    });
+  }
+
+  (double, double) _slotPos(int k) => k < 5 ? (100, 73.0 + 91 * k) : (430, 73.0 + 91 * (k - 5));
+
+  Future<bool> _ask(String msg, String ok) async {
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(msg),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('いいえ')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
+        ],
+      ),
+    );
+    return r == true;
+  }
+
+  Future<void> _tapSlot(int i) async {
+    final cur = _slots[i];
+    if (_save) {
+      if (cur != null && !await _ask('No.${i + 1} に上書きしますか？', '上書き')) return;
+      sound.playSe(1);
+      setState(() => _flash = i);
+      await writeSlot(i, widget.data!);
+      await _reload();
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (mounted) setState(() => _flash = -1);
+    } else {
+      if (cur == null) return;
+      sound.playSe(1);
+      setState(() => _flash = i);
+      await Future.delayed(const Duration(milliseconds: 200));
+      if (mounted) Navigator.pop(context, cur);
+    }
+  }
+
+  void _press(String b, VoidCallback f) {
+    setState(() => _pressed = b);
+    sound.playSe(1);
+    Future.delayed(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      setState(() => _pressed = '');
+      f();
+    });
+  }
+
+  void _tap(Offset p) {
+    for (var k = 0; k < 10; k++) {
+      final (x, y) = _slotPos(k);
+      if (p.dx >= x && p.dx < x + slotW && p.dy >= y && p.dy < y + slotH) {
+        _tapSlot(_page * 10 + k);
+        return;
+      }
+    }
+    if (p.dy >= 520 && p.dy < 585) {
+      if (p.dx >= 330 && p.dx < 375) return _press('prev', () => setState(() => _page = (_page + 9) % 10));
+      if (p.dx >= 418 && p.dx < 468) return _press('next', () => setState(() => _page = (_page + 1) % 10));
+      if (p.dx >= 680 && p.dx < 780) return _press('exit', () => Navigator.pop(context));
+    }
+  }
+
+  Widget _layer(String name, double x, double y) {
+    final key = '$lwg#$name';
+    return Positioned(
+      left: x,
+      top: y,
+      child: FutureBuilder<ui.Image?>(
+        future: images.get('grps', key),
+        initialData: images.peek('grps', key),
+        builder: (_, snap) {
+          final im = snap.data;
+          if (im == null) return const SizedBox.shrink();
+          return RawImage(image: im, width: im.width.toDouble(), height: im.height.toDouble());
+        },
+      ),
+    );
+  }
+
+  /// 絵の一部（src）を w×h で描く
+  Widget _crop(String arc, String name, Rect src, double w, double h) {
+    return FutureBuilder<ui.Image?>(
+      future: images.get(arc, name),
+      initialData: images.peek(arc, name),
+      builder: (_, snap) {
+        final im = snap.data;
+        if (im == null) return SizedBox(width: w, height: h);
+        return CustomPaint(size: Size(w, h), painter: _RectPainter(im, src));
+      },
+    );
+  }
+
+  String _when(String? iso) {
+    final t = iso == null ? null : DateTime.tryParse(iso);
+    if (t == null) return '';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.year}/${two(t.month)}/${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+  }
+
+  Widget _slot(int k) {
+    final i = _page * 10 + k;
+    final (x, y) = _slotPos(k);
+    final d = _slots[i];
+    final ink = _save ? const Color(0xFF6A3048) : const Color(0xFF243A5C);
+    Widget? thumb;
+    if (d != null) {
+      if (d['view'] == true) {
+        final m = (d['month'] as num?)?.toInt() ?? 4;
+        thumb = _crop('grpo_sys1', '${num4(2300 + m - 3)}.wcg', const Rect.fromLTWH(0, 0, 800, 600), 104, 78);
+      } else {
+        final bg = (d['bg'] as num?)?.toInt() ?? 0;
+        thumb = bg > 0
+            ? _crop('grpe', '${num4(bg)}.wcg', const Rect.fromLTWH(0, 0, 800, 600), 104, 78)
+            : const ColoredBox(color: Colors.black);
+      }
+    }
+    final text = d == null ? '' : (d['text'] ?? '').toString().replaceAll('\n', '');
+    return Positioned(
+      left: x,
+      top: y,
+      width: slotW,
+      height: slotH,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        decoration: BoxDecoration(
+          color: _flash == i ? Colors.white.withValues(alpha: 0.45) : Colors.transparent,
+          border: _flash == i ? Border.all(color: ink, width: 2) : null,
+        ),
+        child: Stack(children: [
+          Positioned(
+            left: 6,
+            top: 4,
+            child: Text('No.${(i + 1).toString().padLeft(3, '0')}',
+                style: TextStyle(fontSize: 12, color: ink, fontWeight: FontWeight.bold)),
+          ),
+          if (d == null)
+            Positioned.fill(
+              child: Center(
+                child: Text('― NO DATA ―', style: TextStyle(fontSize: 14, color: ink.withValues(alpha: 0.55))),
+              ),
+            )
+          else ...[
+            Positioned(left: 6, top: 21, width: 88, height: 61, child: ClipRect(child: FittedBox(fit: BoxFit.cover, child: thumb))),
+            Positioned(
+              left: 100,
+              top: 4,
+              child: Text(_when(d['time']?.toString()), style: TextStyle(fontSize: 11, color: ink)),
+            ),
+            Positioned(
+              left: 100,
+              top: 22,
+              right: 6,
+              bottom: 4,
+              child: Text(text,
+                  maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, height: 1.25, color: ink)),
+            ),
+            if (i == _last)
+              Positioned(
+                right: 4,
+                top: 2,
+                child: _crop('grps', 'dat_new.wcg', const Rect.fromLTWH(0, 0, 50, 24), 40, 19),
+              ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final res = widget.resume;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: AspectRatio(
+          aspectRatio: stageW / stageH,
+          child: FittedBox(
+            child: SizedBox(
+              width: stageW,
+              height: stageH,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (e) => _tap(e.localPosition),
+                child: ClipRect(
+                  child: Stack(children: [
+                    _layer(_save ? 'bg_save' : 'bg_load', 0, 0),
+                    for (var k = 0; k < 10; k++) _slot(k),
+                    _layer(_pressed == 'prev' ? 'prev_f' : 'prev', 339, 536),
+                    _layer('number', 373, 531),
+                    Positioned(
+                      left: 373,
+                      top: 531,
+                      width: 44,
+                      height: 44,
+                      child: Center(
+                        child: _crop('grps', 'dat_no.wcg', Rect.fromLTWH(0, 34.0 * _page, 38, 34), 26, 23),
+                      ),
+                    ),
+                    _layer(_pressed == 'next' ? 'next_f' : 'next', 425, 536),
+                    _layer(_pressed == 'exit' ? 'exit_f' : 'exit', 688, 535),
+                    if (!_save && res != null)
+                      Positioned(
+                        left: 100,
+                        top: 540,
+                        child: GestureDetector(
+                          onTap: () => Navigator.pop(context, res),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text('前回の続きから', style: TextStyle(fontSize: 15, color: Color(0xFF243A5C))),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RectPainter extends CustomPainter {
+  final ui.Image image;
+  final Rect src;
+  _RectPainter(this.image, this.src);
+  @override
+  void paint(Canvas c, Size s) {
+    final r = Rect.fromLTWH(src.left, src.top, src.width.clamp(0, image.width - src.left).toDouble(),
+        src.height.clamp(0, image.height - src.top).toDouble());
+    c.drawImageRect(image, r, Offset.zero & s, Paint()..filterQuality = FilterQuality.medium);
+  }
+
+  @override
+  bool shouldRepaint(_RectPainter o) => o.image != image || o.src != src;
+}
+
+Map<int, int> slotVars(Map<String, dynamic> r) => ((r['vars'] as Map?) ?? {})
+    .map((k, v) => MapEntry(int.parse(k.toString()), (v as num).toInt()));
