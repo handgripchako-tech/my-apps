@@ -111,6 +111,13 @@ class EvPage {
       this.route, this.cmds, this.features, this.shadow, this.colW, this.colH);
   /// 起動条件（0:決定キー 1:自動 2:並列 3:接触 4:イベント接触）
   int get trigger => cond.isEmpty ? 0 : cond[0];
+  /// 出現条件 k（0..3）: (有効か, 比べ方, 変数, 値)
+  (bool, int, int, int) condAt(int k) {
+    final bd = ByteData.sublistView(cond);
+    final ob = cond[1 + k];
+    return ((ob & 1) != 0, ob >> 4, bd.getInt32(5 + k * 4, Endian.little), bd.getInt32(21 + k * 4, Endian.little));
+  }
+
   /// グラフィックがタイル番号のとき（文字列が空でチップ指定）
   int get tileId => frame; // 簡易
 }
@@ -273,6 +280,32 @@ class DbType {
   }
 
   String dataName(int row) => row < dataNames.length ? dataNames[row] : '';
+
+  /// 項目 f の値（数値なら int、文字列なら String、範囲外なら null）
+  Object? getAt(int row, int f) {
+    if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return null;
+    final x = fieldIdx[f];
+    if (x >= 2000) {
+      final i = x - 2000;
+      return i < strs[row].length ? strs[row][i] : '';
+    }
+    final i = x - 1000;
+    return i >= 0 && i < ints[row].length ? ints[row][i] : 0;
+  }
+
+  bool isStrField(int f) => f >= 0 && f < fieldIdx.length && fieldIdx[f] >= 2000;
+
+  void setAt(int row, int f, Object v) {
+    if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return;
+    final x = fieldIdx[f];
+    if (x >= 2000) {
+      final i = x - 2000;
+      if (i < strs[row].length) strs[row][i] = v is String ? v : '$v';
+    } else {
+      final i = x - 1000;
+      if (i >= 0 && i < ints[row].length) ints[row][i] = v is int ? v : (int.tryParse('$v') ?? 0);
+    }
+  }
 }
 
 class WolfDb {
@@ -335,8 +368,12 @@ class CommonEvent {
   final int id;
   final String name;
   final List<Cmd> cmds;
-  final int trigger; // 起動条件（u2 から）
-  CommonEvent(this.id, this.name, this.cmds, this.trigger);
+  /// 起動条件: 0 呼び出しのみ / 1 自動 / 2 並列 / 3 並列（常時）
+  final int trigger;
+  final int condOp, condVar, condVal;
+  /// 返り値に使うセルフ変数の番号（-1 なし）
+  final int retIdx;
+  CommonEvent(this.id, this.name, this.cmds, this.trigger, this.condOp, this.condVar, this.condVal, this.retIdx);
 }
 
 List<CommonEvent> parseCommonEvents(Uint8List d) {
@@ -348,8 +385,8 @@ List<CommonEvent> parseCommonEvents(Uint8List d) {
   for (var k = 0; k < n; k++) {
     r.b(); // 8E
     r.i();
-    r.i();
-    final u2 = r.raw(7);
+    final h = Uint8List.fromList(r.raw(11));
+    final hb = ByteData.sublistView(h);
     final name = r.s();
     final cc = r.u();
     final cmds = [for (var j = 0; j < cc; j++) _command(r, v35)];
@@ -376,13 +413,14 @@ List<CommonEvent> parseCommonEvents(Uint8List d) {
     }
     r.b(); // 91
     r.s();
+    var ret = -1;
     final ind = r.b();
     if (ind == 0x92) {
       r.s();
-      r.i();
+      ret = r.i();
       r.b();
     }
-    out.add(CommonEvent(k, name, cmds, u2[0]));
+    out.add(CommonEvent(k, name, cmds, h[0] & 0x0f, h[0] >> 4, hb.getInt32(1, Endian.little), hb.getInt32(5, Endian.little), ret));
   }
   return out;
 }

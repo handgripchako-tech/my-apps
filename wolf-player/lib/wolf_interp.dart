@@ -1,0 +1,1274 @@
+// ウディタのイベント実行（イベントコマンドの解釈）。
+// 命令の形式は wolfrpg-map-parser（MIT）と実データの確認から。
+// 画面に関わること（マップ読み込み・ファイル読み込み・描画）は WolfHost を通して外に任せる。
+import 'dart:math' as math;
+
+import 'wolf_data.dart';
+
+/// 実行側が外（画面）に頼むこと
+abstract class WolfHost {
+  /// テキストファイルを読む（無ければ null）
+  Future<String?> readText(String path);
+  /// 主人公の情報（0 X / 1 Y / 5 向き など）。who: -1 主人公、0以上 マップイベント
+  int charInfo(int who, int field);
+  /// マップの幅・高さ
+  int get mapWidth;
+  int get mapHeight;
+}
+
+int _cmp(int a, int b, int op) {
+  switch (op) {
+    case 0:
+      return a > b ? 1 : 0;
+    case 1:
+      return a >= b ? 1 : 0;
+    case 2:
+      return a == b ? 1 : 0;
+    case 3:
+      return a <= b ? 1 : 0;
+    case 4:
+      return a < b ? 1 : 0;
+    case 5:
+      return a != b ? 1 : 0;
+    case 6:
+      return (a & b) != 0 ? 1 : 0;
+  }
+  return 0;
+}
+
+bool compare(int a, int b, int op) => _cmp(a, b, op) == 1;
+
+class WFrame {
+  final List<Cmd> cmds;
+  int pc = 0;
+  final int evid; // マップイベント番号（-1 なし）
+  final int ceid; // コモンイベント番号（-1 なし）
+  final Map<int, int> loops = {};
+  int retVar = -1, retIdx = -1;
+  WFrame(this.cmds, {this.evid = -1, this.ceid = -1});
+}
+
+/// 1本の実行の流れ（メイン、並列イベントごと）
+class WThread {
+  final List<WFrame> frames = [];
+  int wait = 0;
+  /// 待っているもの: null / 'msg' / 'choice' / 'key' / 'io' / 'map'
+  String? waiting;
+  // キー待ち
+  int keyVar = -1, keyWord = 0;
+  // 選択肢
+  int choiceAt = -1;
+  final int evid;
+  final int ceid;
+  WThread({this.evid = -1, this.ceid = -1});
+  bool get idle => frames.isEmpty && wait == 0 && waiting == null;
+}
+
+class WPic {
+  String file;
+  int type; // 0 画像 / 0x10 文字列変数のファイル / 0x20 文字列 / 0x30 ウィンドウ
+  String text = '';
+  double x, y, opacity, zoom;
+  int anchor, blend, divW, divH, pattern;
+  // 動き（移動中）
+  double fx = 0, fy = 0, fo = 0, fz = 0, tx = 0, ty = 0, to = 0, tz = 0;
+  int moveLeft = 0, moveTotal = 0;
+  bool erasing = false;
+  WPic(this.file, this.type, this.x, this.y, this.opacity, this.zoom, this.anchor, this.blend, this.divW, this.divH, this.pattern);
+}
+
+class WolfRuntime {
+  final WolfHost host;
+  final WolfDb udb, cdb, sdb;
+  final List<CommonEvent> commons;
+  final Map<String, int> commonByName = {};
+  WolfRuntime(this.host, this.udb, this.cdb, this.sdb, this.commons) {
+    for (final c in commons) {
+      commonByName.putIfAbsent(c.name, () => c.id);
+    }
+    vars.addAll({9000115: 330, 9000116: 640, 9000117: 480, 9000118: 16, 9000111: 1});
+  }
+
+  final rnd = math.Random();
+  final Map<int, int> vars = {};
+  final Map<int, String> strs = {};
+  final Map<String, int> mself = {}; // "map:ev:n"
+  final Map<int, Object> cself = {}; // ce*100+n
+  final Map<String, String> files = {}; // 書き出したファイル・読み込んだファイル
+  final Set<String> reading = {};
+  final Map<String, Map<int, Object>> saves = {}; // 変数の保存先（ファイル名ごと）
+  final Map<int, WPic> pics = {};
+  final List<String> log = [];
+
+  int mapId = -1;
+  WolfMap? map;
+  final Set<int> erased = {};
+
+  // メッセージ・選択肢（画面が表示する）
+  String? message;
+  List<String>? choices;
+  int choiceCancel = -1;
+
+  // 画面の色（%）と変化
+  double tone = 100, toneFrom = 100, toneTo = 100;
+  int toneLeft = 0, toneTotal = 0;
+
+  // 主人公のグラフィック（パーティの1人目）
+  String heroGraphic = '';
+  bool heroGraphicSet = false;
+
+  // マップ移動の依頼（画面が読み込み後に mapLoaded を呼ぶ）
+  (int, int, int)? pendingMap;
+  (int, int)? pendingPos;
+  bool ended = false;
+  bool toTitle = false;
+
+  final WThread main = WThread();
+  final List<WThread> mapThreads = [];
+  final Map<int, WThread> commonThreads = {};
+
+  // キー入力（画面から）
+  int heldDir = 0; // 2/4/6/8
+  bool heldOk = false, heldCancel = false, heldSub = false;
+  bool _okEdge = false, _cancelEdge = false, _subEdge = false;
+  int _dirEdge = 0;
+
+  void press({int dir = 0, bool ok = false, bool cancel = false, bool sub = false}) {
+    if (dir != 0) _dirEdge = dir;
+    if (ok) _okEdge = true;
+    if (cancel) _cancelEdge = true;
+    if (sub) _subEdge = true;
+  }
+
+  // ------------------------------------------------------------------
+  // DB
+  WolfDb _dbKind(int k) => k == 0 ? cdb : (k == 1 ? sdb : udb);
+
+  Object? dbGet(WolfDb db, int t, int d, int f) {
+    if (t < 0 || t >= db.types.length) return null;
+    return db.types[t].getAt(d, f);
+  }
+
+  void dbSet(WolfDb db, int t, int d, int f, Object v) {
+    if (t < 0 || t >= db.types.length) return;
+    db.types[t].setAt(d, f, v);
+  }
+
+  (WolfDb, int, int, int) dbRef(int v) {
+    v -= 1000000000;
+    final kind = v ~/ 100000000;
+    v %= 100000000;
+    final db = kind == 1 ? cdb : (kind == 3 ? sdb : udb);
+    return (db, v ~/ 1000000, (v ~/ 100) % 10000, v % 100);
+  }
+
+  // ------------------------------------------------------------------
+  // 変数
+  int _toInt(Object? x) => x is int ? x : (int.tryParse('${x ?? ''}'.trim()) ?? 0);
+
+  String _mk(int ev, int n) => '$mapId:$ev:$n';
+
+  bool isStr(int v) {
+    if (v >= 3000000 && v < 4000000) return true;
+    if (v >= 9900000 && v < 10000000) return true;
+    if (v >= 1600005 && v <= 1600009) return true;
+    if (v >= 15000000 && v < 16000000 && v % 100 >= 5 && v % 100 <= 9) return true;
+    if (v >= 1000000000) {
+      final (db, t, d, f) = dbRef(v);
+      return t >= 0 && t < db.types.length && db.types[t].isStrField(f);
+    }
+    return false;
+  }
+
+  int get(int v, WFrame? fr) {
+    if (v < 1000000) return v;
+    if (v >= 1000000000) {
+      final (db, t, d, f) = dbRef(v);
+      return _toInt(dbGet(db, t, d, f));
+    }
+    if (v >= 1000000 && v < 1100000) return mself[_mk((v - 1000000) ~/ 10, v % 10)] ?? 0;
+    if (v >= 1100000 && v < 1100010) return mself[_mk(fr?.evid ?? -1, v - 1100000)] ?? 0;
+    if (v >= 1600000 && v < 1600100) return _toInt(cself[(fr?.ceid ?? -1) * 100 + v - 1600000]);
+    if (v >= 15000000 && v < 16000000) return _toInt(cself[v - 15000000]);
+    if (v >= 8000000 && v < 9000000) return rnd.nextInt(v - 8000000 + 1);
+    if (isStr(v)) return _toInt(strs[v]);
+    if (v >= 9100000 && v < 9180000) return host.charInfo((v - 9100000) ~/ 10, v % 10);
+    if (v >= 9180000 && v < 9190000) return (v - 9180000) < 10 ? host.charInfo(-1, v - 9180000) : 0;
+    if (v >= 9190000 && v < 9200000) return host.charInfo(fr?.evid ?? -1, v - 9190000);
+    return vars[v] ?? 0;
+  }
+
+  void set(int v, int x, WFrame? fr) {
+    if (v >= 1000000000) {
+      final (db, t, d, f) = dbRef(v);
+      dbSet(db, t, d, f, x);
+      return;
+    }
+    if (v >= 1000000 && v < 1100000) {
+      mself[_mk((v - 1000000) ~/ 10, v % 10)] = x;
+      return;
+    }
+    if (v >= 1100000 && v < 1100010) {
+      mself[_mk(fr?.evid ?? -1, v - 1100000)] = x;
+      return;
+    }
+    if (v >= 1600000 && v < 1600100) {
+      cself[(fr?.ceid ?? -1) * 100 + v - 1600000] = x;
+      return;
+    }
+    if (v >= 15000000 && v < 16000000) {
+      cself[v - 15000000] = x;
+      return;
+    }
+    if (isStr(v)) {
+      strs[v] = '$x';
+      return;
+    }
+    vars[v] = x;
+  }
+
+  String gets(int v, WFrame? fr) {
+    if ((v >= 3000000 && v < 4000000) || (v >= 9900000 && v < 10000000)) return strs[v] ?? '';
+    if (v >= 1600000 && v < 1600100) return '${cself[(fr?.ceid ?? -1) * 100 + v - 1600000] ?? ''}';
+    if (v >= 15000000 && v < 16000000) return '${cself[v - 15000000] ?? ''}';
+    if (v >= 1000000000) {
+      final (db, t, d, f) = dbRef(v);
+      return '${dbGet(db, t, d, f) ?? ''}';
+    }
+    return '${get(v, fr)}';
+  }
+
+  void sets(int v, String x, WFrame? fr) {
+    if (v >= 1600000 && v < 1600100) {
+      cself[(fr?.ceid ?? -1) * 100 + v - 1600000] = x;
+      return;
+    }
+    if (v >= 15000000 && v < 16000000) {
+      cself[v - 15000000] = x;
+      return;
+    }
+    if (v >= 1000000000) {
+      final (db, t, d, f) = dbRef(v);
+      dbSet(db, t, d, f, x);
+      return;
+    }
+    strs[v] = x;
+  }
+
+  static final _esc = RegExp(r'\\(s|v|self|cself|sysS|sys|udb|cdb|sdb|v\d)\[([0-9:\-]+)\]');
+
+  /// 文字列中の \s[n] などを中身に置き換える
+  String expand(String t, WFrame? fr) {
+    for (var k = 0; k < 4; k++) {
+      final t2 = t.replaceAllMapped(_esc, (m) {
+        final key = m.group(1)!, n = m.group(2)!;
+        final i = int.tryParse(n) ?? 0;
+        switch (key) {
+          case 's':
+            return strs[3000000 + i] ?? '';
+          case 'v':
+            return '${vars[2000000 + i] ?? 0}';
+          case 'self':
+            return '${get(1100000 + i, fr)}';
+          case 'cself':
+            return '${cself[(fr?.ceid ?? -1) * 100 + i] ?? 0}';
+          case 'sys':
+            return '${vars[9000000 + i] ?? 0}';
+          case 'sysS':
+            return strs[9900000 + i] ?? '';
+          case 'udb':
+          case 'cdb':
+          case 'sdb':
+            final a = n.split(':').map((e) => int.tryParse(e) ?? 0).toList();
+            if (a.length < 3) return '';
+            final db = key == 'udb' ? udb : (key == 'cdb' ? cdb : sdb);
+            return '${dbGet(db, a[0], a[1], a[2]) ?? ''}';
+        }
+        if (key.length == 2 && key[0] == 'v') {
+          final k2 = int.parse(key[1]);
+          return '${vars[2000000 + k2 * 100000 + i] ?? 0}';
+        }
+        return m.group(0)!;
+      });
+      if (t2 == t) break;
+      t = t2;
+    }
+    return t;
+  }
+
+  // ------------------------------------------------------------------
+  // マップ
+  void setMap(int id, WolfMap m) {
+    mapId = id;
+    map = m;
+    erased.clear();
+    mapThreads
+      ..clear()
+      ..addAll([for (final e in m.events) WThread(evid: e.id)]);
+  }
+
+  EvPage? pageOf(MapEvent e) {
+    for (var i = e.pages.length - 1; i >= 0; i--) {
+      final p = e.pages[i];
+      var ok = true;
+      final fr = WFrame(const [], evid: e.id);
+      for (var k = 0; k < 4; k++) {
+        final (on, op, v, val) = p.condAt(k);
+        if (!on) continue;
+        if (!compare(get(v, fr), val, op)) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return p;
+    }
+    return null;
+  }
+
+  bool _commonCond(CommonEvent c) {
+    if (c.condVar < 1000000 && c.condVar > -1000000 && c.condVar == 0 && c.condVal == 0) return true;
+    return compare(get(c.condVar, null), c.condVal, c.condOp);
+  }
+
+  /// メインの流れで、イベント（ページ）を始める
+  void startEvent(MapEvent e, EvPage p) {
+    main.frames.add(WFrame(p.cmds, evid: e.id));
+  }
+
+  bool get busy => !main.idle || message != null || choices != null || pendingMap != null;
+
+  /// 自動実行（マップの自動ページ・コモンの自動）を探して始める
+  bool _autorun() {
+    final m = map;
+    if (m != null) {
+      for (final e in m.events) {
+        if (erased.contains(e.id)) continue;
+        final p = pageOf(e);
+        if (p != null && p.trigger == 1) {
+          startEvent(e, p);
+          return true;
+        }
+      }
+    }
+    for (final c in commons) {
+      if (c.trigger == 1 && c.cmds.length > 1 && _commonCond(c)) {
+        callCommon(main, c.id, const [], const [], -1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------------
+  // 1フレーム分
+  void update() {
+    _updatePics();
+    if (pendingMap != null) return;
+    _run(main);
+    if (main.idle && message == null && choices == null && pendingMap == null && !ended) {
+      if (_autorun()) _run(main);
+    }
+    if (pendingMap != null) return;
+    // 並列（マップ）
+    final m = map;
+    if (m != null) {
+      for (var i = 0; i < mapThreads.length && i < m.events.length; i++) {
+        final t = mapThreads[i];
+        final e = m.events[i];
+        if (erased.contains(e.id)) continue;
+        if (t.idle) {
+          final p = pageOf(e);
+          if (p == null || p.trigger != 2) continue;
+          t.frames.add(WFrame(p.cmds, evid: e.id));
+        }
+        _run(t);
+        if (pendingMap != null) return;
+      }
+    }
+    // 並列（コモン）
+    for (final c in commons) {
+      if (c.trigger != 2 && c.trigger != 3) continue;
+      if (c.cmds.length <= 1) continue;
+      var t = commonThreads[c.id];
+      if (t == null || t.idle) {
+        if (!_commonCond(c)) continue;
+        t ??= commonThreads[c.id] = WThread(ceid: c.id);
+        callCommon(t, c.id, const [], const [], -1);
+      }
+      _run(t!);
+      if (pendingMap != null) return;
+    }
+    _okEdge = _cancelEdge = _subEdge = false;
+    _dirEdge = 0;
+  }
+
+  /// メッセージを閉じる（画面から）
+  void closeMessage() {
+    if (message != null) {
+      message = null;
+      if (main.waiting == 'msg') main.waiting = null;
+    }
+  }
+
+  /// 選択肢を選んだ（idx: 0始まり、-1 はキャンセル）
+  void choose(int idx) {
+    if (choices == null) return;
+    choices = null;
+    final fr = main.frames.isEmpty ? null : main.frames.last;
+    if (main.waiting == 'choice' && fr != null) {
+      main.waiting = null;
+      if (idx < 0) {
+        _branch(fr, main.choiceAt, null, special: 421);
+      } else {
+        _branch(fr, main.choiceAt, idx);
+      }
+    }
+  }
+
+  void mapLoaded() {
+    pendingMap = null;
+    for (final t in [main, ...commonThreads.values]) {
+      if (t.waiting == 'map') t.waiting = null;
+    }
+  }
+
+  void _updatePics() {
+    if (toneLeft > 0) {
+      toneLeft--;
+      tone = toneTo + (toneFrom - toneTo) * toneLeft / math.max(1, toneTotal);
+    }
+    final gone = <int>[];
+    pics.forEach((k, p) {
+      if (p.moveLeft > 0) {
+        p.moveLeft--;
+        final r = p.moveLeft / math.max(1, p.moveTotal);
+        p.x = p.tx + (p.fx - p.tx) * r;
+        p.y = p.ty + (p.fy - p.ty) * r;
+        p.opacity = p.to + (p.fo - p.to) * r;
+        p.zoom = p.tz + (p.fz - p.tz) * r;
+        if (p.moveLeft == 0 && p.erasing) gone.add(k);
+      }
+    });
+    for (final k in gone) {
+      pics.remove(k);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  void callCommon(WThread t, int cid, List<int> nums, List<String> ss, int retVar) {
+    if (cid < 0 || cid >= commons.length) return;
+    final c = commons[cid];
+    for (var i = 0; i < nums.length; i++) {
+      cself[cid * 100 + i] = nums[i];
+    }
+    for (var i = 0; i < ss.length; i++) {
+      cself[cid * 100 + 5 + i] = ss[i];
+    }
+    final f = WFrame(c.cmds, ceid: cid);
+    if (retVar != -1 && c.retIdx >= 0) {
+      f.retVar = retVar;
+      f.retIdx = c.retIdx;
+    }
+    t.frames.add(f);
+  }
+
+  void _run(WThread t) {
+    if (t.wait > 0) {
+      t.wait--;
+      return;
+    }
+    if (t.waiting == 'key') {
+      _pollKey(t);
+      if (t.waiting != null) return;
+    }
+    if (t.waiting != null) return;
+    var budget = 30000;
+    while (t.frames.isNotEmpty && t.wait == 0 && t.waiting == null && budget-- > 0) {
+      final fr = t.frames.last;
+      if (fr.pc >= fr.cmds.length) {
+        t.frames.removeLast();
+        if (fr.retVar != -1 && t.frames.isNotEmpty) {
+          final x = cself[fr.ceid * 100 + fr.retIdx] ?? 0;
+          final caller = t.frames.last;
+          if (isStr(fr.retVar)) {
+            sets(fr.retVar, '$x', caller);
+          } else {
+            set(fr.retVar, _toInt(x), caller);
+          }
+        }
+        continue;
+      }
+      final c = fr.cmds[fr.pc];
+      try {
+        _exec(t, fr, c);
+      } catch (e) {
+        if (log.length < 200) log.add('エラー ${c.code}: $e');
+      }
+      if (pendingMap != null) break;
+    }
+  }
+
+  void _pollKey(WThread t) {
+    final fr = t.frames.isEmpty ? null : t.frames.last;
+    final word = t.keyWord;
+    final opt = word & 0xff;
+    var v = 0;
+    if ((opt & 0x10) != 0 && _okEdge) v = 10;
+    if (v == 0 && (opt & 0x20) != 0 && _cancelEdge) v = 11;
+    if (v == 0 && (opt & 0x40) != 0 && _subEdge) v = 12;
+    if (v == 0 && (opt & 0x0f) != 0 && _dirEdge != 0) v = _dirEdge;
+    if (v != 0) {
+      set(t.keyVar, v, fr);
+      t.waiting = null;
+    }
+  }
+
+  int _keyNow(int word) {
+    final opt = word & 0xff;
+    final type = (word >> 8) & 0x0f;
+    if (type != 0) return 0; // キーボード・パッドの直接指定は未対応
+    if ((opt & 0x10) != 0 && heldOk) return 10;
+    if ((opt & 0x20) != 0 && heldCancel) return 11;
+    if ((opt & 0x40) != 0 && heldSub) return 12;
+    if ((opt & 0x0f) != 0 && heldDir != 0) return heldDir;
+    return 0;
+  }
+
+  // ---- 分岐の位置探し
+  (List<(int, int)>, int) _cases(List<Cmd> cmds, int i, int ind) {
+    final out = <(int, int)>[];
+    var j = i + 1;
+    while (j < cmds.length) {
+      final c = cmds[j];
+      if (c.indent < ind || (c.indent == ind && c.code == 499)) break;
+      if (c.indent == ind && (c.code == 401 || c.code == 402 || c.code == 420 || c.code == 421)) out.add((c.code, j));
+      j++;
+    }
+    return (out, j);
+  }
+
+  void _branch(WFrame fr, int i, int? k, {int? special}) {
+    final ind = fr.cmds[i].indent;
+    final (cs, end) = _cases(fr.cmds, i, ind);
+    int? tgt;
+    if (k != null) {
+      final n401 = [for (final c in cs) if (c.$1 == 401) c.$2];
+      if (k >= 0 && k < n401.length) tgt = n401[k];
+    }
+    if (tgt == null && special != null) {
+      for (final c in cs) {
+        if (c.$1 == special) tgt = c.$2;
+      }
+    }
+    if (tgt == null) {
+      for (final c in cs) {
+        if (c.$1 == 420) tgt = c.$2;
+      }
+    }
+    fr.pc = (tgt ?? end) + 1;
+  }
+
+  int? _loopStart(WFrame fr, int i) {
+    final ind = fr.cmds[i].indent;
+    for (var j = i - 1; j >= 0; j--) {
+      final d = fr.cmds[j];
+      if (d.indent == ind && (d.code == 170 || d.code == 179)) return j;
+      if (d.indent < ind) return null;
+    }
+    return null;
+  }
+
+  int _loopEnd(WFrame fr, int j) {
+    final ind = fr.cmds[j].indent;
+    for (var k = j + 1; k < fr.cmds.length; k++) {
+      final d = fr.cmds[k];
+      if (d.indent == ind && d.code == 498) return k;
+      if (d.indent < ind) return k - 1;
+    }
+    return fr.cmds.length;
+  }
+
+  int? _enclosingLoop(WFrame fr, int i) {
+    var ind = fr.cmds[i].indent;
+    for (var j = i - 1; j >= 0; j--) {
+      final d = fr.cmds[j];
+      if (d.indent < ind) {
+        if (d.code == 170 || d.code == 179) return j;
+        ind = d.indent;
+      }
+    }
+    return null;
+  }
+
+  int _calc(int x, int y, int op) {
+    switch (op) {
+      case 0:
+        return x + y;
+      case 1:
+        return x - y;
+      case 2:
+        return x * y;
+      case 3:
+        return y == 0 ? 0 : x ~/ y;
+      case 4:
+        return y == 0 ? 0 : x.remainder(y);
+      case 5:
+        return x & y;
+      case 6:
+        final lo = math.min(x, y), hi = math.max(x, y);
+        return lo + rnd.nextInt(hi - lo + 1);
+    }
+    return x;
+  }
+
+  int _assign(int old, int v, int op) {
+    switch (op) {
+      case 0:
+        return v;
+      case 1:
+        return old + v;
+      case 2:
+        return old - v;
+      case 3:
+        return old * v;
+      case 4:
+        return v == 0 ? old : old ~/ v;
+      case 5:
+        return v == 0 ? old : old.remainder(v);
+      case 6:
+        return math.max(old, v);
+      case 7:
+        return math.min(old, v);
+      case 8:
+        return v.abs();
+    }
+    return v;
+  }
+
+  // ------------------------------------------------------------------
+  void _exec(WThread t, WFrame fr, Cmd c) {
+    final a = c.args, st = c.strs;
+    final i = fr.pc;
+    fr.pc++;
+    int g(int v) => get(v, fr);
+    int arg(int k) => k < a.length ? a[k] : 0;
+    switch (c.code) {
+      case 0:
+      case 99:
+      case 103:
+      case 105:
+      case 106:
+      case 107:
+      case 499:
+      case 212:
+        return;
+      case 401:
+      case 402:
+      case 420:
+      case 421:
+        // ケースの中を終えた → 分岐の終わりへ
+        final ind = c.indent;
+        var j = i + 1;
+        while (j < fr.cmds.length && !(fr.cmds[j].indent == ind && fr.cmds[j].code == 499)) {
+          if (fr.cmds[j].indent < ind) break;
+          j++;
+        }
+        fr.pc = j + 1;
+        return;
+      case 121:
+        _setVar(fr, a);
+        return;
+      case 111:
+        final n = arg(0) & 0x0f;
+        int? hit;
+        for (var k = 0; k < n; k++) {
+          final v = arg(1 + k * 3), val = arg(2 + k * 3), op = arg(3 + k * 3);
+          final rhs = (op & 0x10) != 0 ? val : g(val);
+          if (compare(g(v), rhs, op & 0x0f)) {
+            hit = k;
+            break;
+          }
+        }
+        _branch(fr, i, hit);
+        return;
+      case 112:
+        final n = arg(0) & 0x0f;
+        int? hit;
+        for (var k = 0; k < n; k++) {
+          final vw = arg(1 + k);
+          final op = (vw >> 24) & 0xff, v = vw & 0xffffff;
+          final lhs = gets(v, fr);
+          final rhs = (op & 1) != 0 ? gets(arg(1 + n + k), fr) : expand(k < st.length ? st[k] : '', fr);
+          final o = op >> 4;
+          final ok = switch (o) {
+            0 => lhs == rhs,
+            1 => lhs != rhs,
+            2 => lhs.contains(rhs),
+            3 => lhs.startsWith(rhs),
+            _ => false,
+          };
+          if (ok) {
+            hit = k;
+            break;
+          }
+        }
+        _branch(fr, i, hit);
+        return;
+      case 122:
+        if (!_setStr(t, fr, a, st)) fr.pc = i; // 読み込み待ち
+        return;
+      case 124:
+        _varPlus(fr, a);
+        return;
+      case 250:
+        _db(fr, a, st);
+        return;
+      case 170:
+        return;
+      case 179:
+        final cnt = g(arg(0));
+        fr.loops[i] = cnt;
+        if (cnt <= 0) fr.pc = _loopEnd(fr, i) + 1;
+        return;
+      case 498:
+        final s0 = _loopStart(fr, i);
+        if (s0 == null) return;
+        if (fr.cmds[s0].code == 179) {
+          fr.loops[s0] = (fr.loops[s0] ?? 0) - 1;
+          if ((fr.loops[s0] ?? 0) <= 0) return;
+        }
+        fr.pc = s0 + 1;
+        // 無限ループで止まらないように、1周ごとに少し休む
+        if (fr.cmds[s0].code == 170) t.wait = 0;
+        return;
+      case 171:
+        final j = _enclosingLoop(fr, i);
+        if (j != null) fr.pc = _loopEnd(fr, j) + 1;
+        return;
+      case 176:
+        final j = _enclosingLoop(fr, i);
+        if (j != null) fr.pc = j + 1;
+        return;
+      case 213:
+        final name = st.isEmpty ? '' : st[0];
+        for (var j = 0; j < fr.cmds.length; j++) {
+          final d = fr.cmds[j];
+          if (d.code == 212 && d.strs.isNotEmpty && d.strs[0] == name) {
+            fr.pc = j + 1;
+            return;
+          }
+        }
+        return;
+      case 172:
+        fr.pc = fr.cmds.length;
+        return;
+      case 173:
+        if (arg(0) == -2 || arg(0) == fr.evid) {
+          if (fr.evid >= 0) erased.add(fr.evid);
+          t.frames.clear();
+        } else if (arg(0) >= 0) {
+          erased.add(g(arg(0)));
+        }
+        return;
+      case 174:
+        toTitle = true;
+        ended = true;
+        t.frames.clear();
+        return;
+      case 175:
+        ended = true;
+        t.frames.clear();
+        return;
+      case 180:
+        t.wait = math.max(0, g(arg(0)));
+        return;
+      case 210:
+      case 300:
+        _call(t, fr, a, st, c.code);
+        return;
+      case 150:
+        _pic(fr, a, st);
+        return;
+      case 151:
+        final col = g(arg(0));
+        final r = col & 0xff, gg = (col >> 8) & 0xff, b = (col >> 16) & 0xff;
+        final to = ((r + gg + b) / 3).toDouble();
+        final time = g(arg(1));
+        if (time <= 0) {
+          tone = toneTo = to;
+          toneLeft = 0;
+        } else {
+          toneFrom = tone;
+          toneTo = to;
+          toneLeft = toneTotal = time;
+        }
+        return;
+      case 101:
+        message = expand(st.isEmpty ? '' : st[0], fr);
+        t.waiting = 'msg';
+        if (!identical(t, main)) {
+          // 並列から出た文章は、待たずに流す
+          t.waiting = null;
+        }
+        return;
+      case 102:
+        choices = [for (final s in st) expand(s, fr)];
+        final opt = arg(0);
+        choiceCancel = (opt >> 4) & 0x0f;
+        t.waiting = 'choice';
+        t.choiceAt = i;
+        return;
+      case 123:
+        final word = arg(1);
+        if ((word & 0x80) != 0 && ((word >> 8) & 0x0f) == 0) {
+          t.waiting = 'key';
+          t.keyVar = arg(0);
+          t.keyWord = word;
+          _pollKey(t);
+          return;
+        }
+        set(arg(0), _keyNow(word), fr);
+        return;
+      case 130:
+        _move(fr, a);
+        if (pendingMap != null) t.waiting = 'map';
+        return;
+      case 220:
+      case 221:
+        if (c.code == 221) {
+          final file = _saveName(arg(1), fr);
+          final sv = saves[file];
+          final src = arg(2);
+          Object? x;
+          if (src == 9000024) {
+            x = sv == null ? 0 : 1;
+          } else {
+            x = sv?[src];
+          }
+          final dst = arg(0);
+          if (isStr(dst)) {
+            sets(dst, '${x ?? ''}', fr);
+          } else {
+            set(dst, _toInt(x), fr);
+          }
+        }
+        return;
+      case 222:
+        final file = _saveName(arg(1), fr);
+        final m = saves.putIfAbsent(file, () => {});
+        final src = arg(0), dst = arg(2);
+        m[dst] = isStr(dst) ? gets(src, fr) : g(src);
+        return;
+      case 270:
+        // パーティのグラフィック（1人目を主人公として使う）
+        final opt = arg(0);
+        final op = opt & 0x0f;
+        if (op == 1 || op == 2) {
+          final member = g(arg(1));
+          if (member == 0) {
+            if (((opt >> 8) & 1) != 0) {
+              heroGraphic = gets(arg(2), fr);
+            } else {
+              heroGraphic = st.isEmpty ? '' : st[0];
+            }
+            heroGraphicSet = true;
+          }
+        } else if (op == 0 && g(arg(1)) == 0) {
+          heroGraphic = '';
+          heroGraphicSet = true;
+        }
+        return;
+      default:
+        if (log.length < 300) log.add('未対応 ${c.code}');
+    }
+  }
+
+  String _saveName(int v, WFrame fr) {
+    if (isStr(v)) return gets(v, fr);
+    return 'slot${get(v, fr)}';
+  }
+
+  void _setVar(WFrame fr, List<int> a) {
+    if (a.length < 4) return;
+    final tgt = a[0], l = a[1], r = a[2], word = a[3];
+    final opt = word & 0xff, ops = (word >> 8) & 0xff;
+    var aop = ops & 0x0f;
+    final cop = ops >> 4;
+    if (a.length >= 7) return; // DB の直接指定（未対応）
+    var L = (opt & 0x04) != 0 ? l : get(l, fr);
+    var R = (opt & 0x08) != 0 ? r : get(r, fr);
+    if ((opt & 0x20) != 0) L = get(L, fr);
+    if ((opt & 0x40) != 0) R = get(R, fr);
+    var val = cop == 0x0f ? L : _calc(L, R, cop);
+    if (aop >= 9 && aop <= 11) {
+      if (aop == 9) {
+        val = (math.atan2(R, L) * 180 / math.pi * 100).round();
+      } else if (aop == 10) {
+        val = (math.sin(L / 10 * math.pi / 180) * 1000).round();
+      } else {
+        val = (math.cos(L / 10 * math.pi / 180) * 1000).round();
+      }
+      aop = 0;
+    }
+    final tg = (opt & 0x10) != 0 ? get(tgt, fr) : tgt;
+    var end = tg;
+    if (a.length > 4 && a[4] > tg && a[4] - tg < 10000) end = a[4];
+    for (var x = tg; x <= end; x++) {
+      if (isStr(x)) {
+        sets(x, '$val', fr);
+      } else {
+        set(x, _assign(get(x, fr), val, aop), fr);
+      }
+    }
+  }
+
+  /// 文字列操作。ファイル読み込みでまだ読めていないときは false（もう一度実行する）
+  bool _setStr(WThread t, WFrame fr, List<int> a, List<String> st) {
+    if (a.length < 2) return true;
+    var tgt = a[0];
+    final word = a[1];
+    final ctype = word & 0x0f, vtype = (word >> 4) & 0x0f, op = (word >> 8) & 0x0f;
+    if (vtype == 1) tgt = get(tgt, fr);
+    String src;
+    if (ctype == 0) {
+      src = st.isEmpty ? '' : expand(st[0], fr);
+    } else if (ctype == 1 || ctype == 2) {
+      src = a.length > 2 ? gets(a[2], fr) : '';
+    } else {
+      src = '';
+    }
+    final old = gets(tgt, fr);
+    switch (op) {
+      case 0:
+        sets(tgt, src, fr);
+      case 1:
+        sets(tgt, old + src, fr);
+      case 2:
+        sets(tgt, src.split('\n').first, fr);
+      case 3:
+        final p = src.indexOf('\n');
+        sets(tgt, p < 0 ? src : src.substring(0, p), fr);
+        if (ctype == 1 && a.length > 2) sets(a[2], p < 0 ? '' : src.substring(p + 1), fr);
+      case 4:
+        sets(tgt, src.isEmpty ? '' : src.substring(0, 1), fr);
+        if (ctype == 1 && a.length > 2) sets(a[2], src.isEmpty ? '' : src.substring(1), fr);
+      case 5:
+        final path = src.replaceAll('\\', '/');
+        final got = files[path];
+        if (got != null) {
+          sets(tgt, got, fr);
+          return true;
+        }
+        if (!reading.contains(path)) {
+          reading.add(path);
+          host.readText(path).then((v) {
+            var s = v ?? '<NoFile>';
+            if (s.startsWith('\ufeff')) s = s.substring(1);
+            files[path] = s;
+            reading.remove(path);
+          });
+        }
+        t.wait = 1;
+        return false;
+      case 6:
+        final path = (st.isEmpty ? src : expand(st[0], fr)).replaceAll('\\', '/');
+        files[path] = old;
+      case 8:
+        sets(tgt, old.replaceAll(src, ''), fr);
+      case 9:
+        if (st.length > 1) sets(tgt, old.replaceAll(expand(st[0], fr), expand(st[1], fr)), fr);
+      case 10:
+        final p = old.indexOf(src);
+        if (p >= 0) sets(tgt, old.substring(p + src.length), fr);
+      case 11:
+        final p = old.indexOf(src);
+        if (p >= 0) sets(tgt, old.substring(0, p), fr);
+      default:
+        break;
+    }
+    return true;
+  }
+
+  void _varPlus(WFrame fr, List<int> a) {
+    if (a.length < 2) return;
+    final tgt = a[0], word = a[1];
+    final typ = (word >> 12) & 0x0f, aop = (word >> 8) & 0x0f;
+    var v = 0;
+    if (typ == 1 && a.length > 3) {
+      var who = a[2];
+      if (who == -2) who = fr.evid;
+      if (who >= 1000000) who = get(who, fr);
+      v = host.charInfo(who, a[3]);
+    } else if (typ == 3 && a.length > 2) {
+      switch (a[2]) {
+        case 0:
+          v = mapId;
+        case 15:
+          v = host.mapWidth;
+        case 16:
+          v = host.mapHeight;
+        case 17:
+          v = fr.ceid;
+        default:
+          v = 0;
+      }
+    } else if (typ == 4 && a.length > 3) {
+      final p = pics[get(a[2], fr)];
+      if (p != null) {
+        switch (a[3]) {
+          case 0:
+            v = p.x.round();
+          case 1:
+            v = p.y.round();
+          case 4:
+            v = p.pattern;
+          case 5:
+            v = p.opacity.round();
+          case 9:
+            v = 1;
+          default:
+            v = 0;
+        }
+      }
+    }
+    set(tgt, _assign(get(tgt, fr), v, aop), fr);
+  }
+
+  void _db(WFrame fr, List<int> a, List<String> st) {
+    if (a.length < 4) return;
+    var t = get(a[0], fr), d = get(a[1], fr), f = get(a[2], fr);
+    final word = a[3];
+    final aop = (word >> 4) & 0x0f;
+    final opt = (word >> 8) & 0xff;
+    final db = _dbKind(opt & 0x0f);
+    final rd = (opt >> 4) & 0x0f;
+    // 名前での指定
+    if (st.length > 1 && st[1].isNotEmpty) {
+      final k = db.types.indexWhere((x) => x.name == st[1]);
+      if (k >= 0) t = k;
+    }
+    if (t >= 0 && t < db.types.length) {
+      final ty = db.types[t];
+      if (st.length > 2 && st[2].isNotEmpty) {
+        final k = ty.dataNames.indexOf(st[2]);
+        if (k >= 0) d = k;
+      }
+      if (st.length > 3 && st[3].isNotEmpty) {
+        final k = ty.fields.indexOf(st[3]);
+        if (k >= 0) f = k;
+      }
+    }
+    final val = a.length > 4 ? a[4] : 0;
+    if (rd == 1) {
+      final x = dbGet(db, t, d, f);
+      if (x is String) {
+        sets(val, x, fr);
+      } else {
+        set(val, _assign(get(val, fr), _toInt(x), aop), fr);
+      }
+    } else if (rd == 0) {
+      final cur = dbGet(db, t, d, f);
+      if (cur is String) {
+        dbSet(db, t, d, f, a.length > 4 ? gets(val, fr) : (st.isNotEmpty ? expand(st[0], fr) : ''));
+      } else if (a.length > 4) {
+        dbSet(db, t, d, f, _assign(_toInt(cur), get(val, fr), aop & 7));
+      }
+    }
+  }
+
+  void _call(WThread t, WFrame fr, List<int> a, List<String> st, int code) {
+    if (a.isEmpty) return;
+    var tgt = a[0];
+    final cfg = a.length > 1 ? a[1] : 0;
+    final nn = cfg & 0x0f, ns = (cfg >> 4) & 0x0f;
+    final sflag = (cfg >> 12) & 0x0f;
+    final hasRet = ((cfg >> 24) & 1) != 0;
+    final nums = <int>[];
+    for (var k = 0; k < nn && 2 + k < a.length; k++) {
+      nums.add(get(a[2 + k], fr));
+    }
+    final svars = [for (var k = 0; k < ns && 2 + nn + k < a.length; k++) a[2 + nn + k]];
+    final sts = [...st];
+    int? cid;
+    if (code == 300 || sts.length > ns) {
+      final name = sts.isEmpty ? '' : expand(sts.removeAt(0), fr);
+      cid = commonByName[name];
+    } else {
+      if (tgt >= 1000000 && !(tgt >= 500000 && tgt < 600000)) tgt = get(tgt, fr);
+      if (tgt >= 500000 && tgt < 600000) cid = tgt - 500000;
+    }
+    final ss = <String>[];
+    var si = 0;
+    for (var k = 0; k < ns; k++) {
+      if ((sflag & (1 << k)) != 0) {
+        ss.add(si < sts.length ? expand(sts[si++], fr) : '');
+      } else {
+        ss.add(k < svars.length ? gets(svars[k], fr) : '');
+      }
+    }
+    final ret = hasRet && 2 + nn + ns < a.length ? a[2 + nn + ns] : -1;
+    if (cid != null) {
+      callCommon(t, cid, nums, ss, ret);
+      return;
+    }
+    // マップイベントの呼び出し
+    final m = map;
+    if (m != null && tgt >= 0 && tgt < 500000) {
+      final id = tgt == -1 ? fr.evid : tgt;
+      for (final e in m.events) {
+        if (e.id == id) {
+          final p = pageOf(e);
+          if (p != null) t.frames.add(WFrame(p.cmds, evid: e.id));
+          return;
+        }
+      }
+    }
+  }
+
+  void _pic(WFrame fr, List<int> a, List<String> st) {
+    if (a.length < 2) return;
+    final opt = a[0];
+    final op = opt & 0x0f, typ = opt & 0xf0;
+    final n = get(a[1], fr);
+    int at(int k, int def) {
+      if (k >= a.length) return def;
+      final v = get(a[k], fr);
+      return v;
+    }
+
+    final time = at(2, 0);
+    if (op == 2) {
+      final end = (((opt >> 24) & 1) != 0 && a.length > 3) ? get(a[3], fr) : n;
+      for (var k = n; k <= math.max(n, end); k++) {
+        final p = pics[k];
+        if (p == null) continue;
+        if (time > 0) {
+          p.fx = p.tx = p.x;
+          p.fy = p.ty = p.y;
+          p.fz = p.tz = p.zoom;
+          p.fo = p.opacity;
+          p.to = 0;
+          p.moveLeft = p.moveTotal = time;
+          p.erasing = true;
+        } else {
+          pics.remove(k);
+        }
+      }
+      return;
+    }
+    final anchor = (opt >> 12) & 0x0f;
+    final blend = (opt >> 8) & 0x0f;
+    if (op == 0) {
+      var name = st.isEmpty ? '' : st[0];
+      if (typ == 0x10) name = a.length > 11 ? gets(a[11], fr) : '';
+      final p = WPic(
+        typ == 0x20 || typ == 0x30 ? '' : expand(name, fr).replaceAll('\\', '/'),
+        typ,
+        at(7, 0).toDouble(),
+        at(8, 0).toDouble(),
+        at(6, 255).toDouble(),
+        at(9, 100).toDouble(),
+        anchor,
+        blend == 0x0f ? 0 : blend,
+        math.max(1, at(3, 1)),
+        math.max(1, at(4, 1)),
+        at(5, 1),
+      );
+      if (typ == 0x20 || typ == 0x30) p.text = expand(name, fr);
+      if (time > 0) {
+        final o = p.opacity;
+        p.fx = p.tx = p.x;
+        p.fy = p.ty = p.y;
+        p.fz = p.tz = p.zoom;
+        p.fo = 0;
+        p.to = o;
+        p.opacity = 0;
+        p.moveLeft = p.moveTotal = time;
+      }
+      pics[n] = p;
+      return;
+    }
+    if (op == 1) {
+      final end = (((opt >> 24) & 1) != 0 && a.length > 13) ? get(a[13], fr) : n;
+      for (var k = n; k <= math.max(n, end); k++) {
+        final p = pics[k];
+        if (p == null) continue;
+        final rel = ((opt >> 16) & 1) != 0;
+        double nx = p.moveLeft > 0 ? p.tx : p.x, ny = p.moveLeft > 0 ? p.ty : p.y;
+        double no = p.moveLeft > 0 ? p.to : p.opacity, nz = p.moveLeft > 0 ? p.tz : p.zoom;
+        final vx = at(7, -1000000), vy = at(8, -1000000);
+        if (vx != -1000000) nx = rel ? nx + vx : vx.toDouble();
+        if (vy != -1000000) ny = rel ? ny + vy : vy.toDouble();
+        final vo = at(6, -1000000);
+        if (vo != -1000000) no = vo.toDouble();
+        final vz = at(9, -1000000);
+        if (vz != -1000000) nz = vz.toDouble();
+        final vp = at(5, -1000000);
+        if (vp != -1000000) p.pattern = vp;
+        if (blend != 0x0f) p.blend = blend;
+        if (time > 0) {
+          p.fx = p.x;
+          p.fy = p.y;
+          p.fo = p.opacity;
+          p.fz = p.zoom;
+          p.tx = nx;
+          p.ty = ny;
+          p.to = no;
+          p.tz = nz;
+          p.moveLeft = p.moveTotal = time;
+          p.erasing = false;
+        } else {
+          p.x = nx;
+          p.y = ny;
+          p.opacity = no;
+          p.zoom = nz;
+          p.moveLeft = 0;
+        }
+      }
+    }
+  }
+
+  void _move(WFrame fr, List<int> a) {
+    if (a.isEmpty) return;
+    final who = a[0];
+    if (who == -270925825) {
+      if (a.length < 2) return;
+      final row = get(a[1], fr);
+      if (sdb.types.length > 7) {
+        final t = sdb.types[7];
+        if (row >= 0 && row < t.count) {
+          pendingMap = (t.intAt(row, 0), t.intAt(row, 1), t.intAt(row, 2));
+        }
+      }
+      return;
+    }
+    if (a.length < 5) return;
+    var x = get(a[1], fr), y = get(a[2], fr);
+    final mp = get(a[3], fr);
+    if ((a[4] & 1) != 0) {
+      x ~/= 2;
+      y ~/= 2;
+    }
+    if (who == -1) {
+      if (mp < 0 || mp == mapId) {
+        pendingPos = (x, y);
+      } else {
+        pendingMap = (mp, x, y);
+      }
+    }
+  }
+}
+
+/// 文章の制御文字を取り除いて表示用にする
+String plainText(String s) {
+  var t = s;
+  if (t.startsWith('@')) {
+    final p = t.indexOf('\n');
+    t = p < 0 ? '' : t.substring(p + 1);
+  }
+  t = t.replaceAll(RegExp(r'\\(c|f|font|i|E|ax|ay|m|space|-|r|A[+-]?)\[[^\]]*\]'), '');
+  t = t.replaceAll(RegExp(r'<[CLR]>'), '');
+  t = t.replaceAll(RegExp(r'\\[.^!|<>]'), '');
+  t = t.replaceAll('\\\\', '\\');
+  return t;
+}

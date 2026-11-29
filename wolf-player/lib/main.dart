@@ -1,6 +1,7 @@
-// ウディタプレーヤー（試作1: マップ表示と歩行）
-// ゲームの .wolf を展開せずに直接読み、マップを描いて歩けるようにする。
-// イベント（コモンイベント）の実行はまだ。
+// ウディタプレーヤー（試作3: イベント実行）
+// ゲームの .wolf を展開せずに直接読み、マップ・イベント・ピクチャ・文章を動かす。
+// 音・セーブ・キャラの移動命令はまだ。
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -13,7 +14,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'wolf_archive.dart';
+import 'sjis.dart';
 import 'wolf_data.dart';
+import 'wolf_interp.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -247,6 +250,21 @@ class WolfGame {
     return im;
   }
 
+  /// 描画用: 読み込み済みなら画像を返す。まだなら読み込みを始めて null
+  ui.Image? imageNow(String path, void Function() onLoaded) {
+    if (path.isEmpty) return null;
+    if (_images.containsKey(path)) return _images[path];
+    if (_loading.add(path)) {
+      image(path).then((im) {
+        _loading.remove(path);
+        if (im != null) onLoaded();
+      });
+    }
+    return null;
+  }
+
+  final Set<String> _loading = {};
+
   Future<WolfMap?> loadMap(String file) async {
     final b = await read(file);
     if (b == null) return null;
@@ -294,8 +312,9 @@ class GamePage extends StatefulWidget {
   State<GamePage> createState() => _GamePageState();
 }
 
-class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin {
+class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin implements WolfHost {
   late final WolfGame game = WolfGame(widget.entry);
+  WolfRuntime? rt;
   String log = '';
   bool ready = false;
   String? error;
@@ -308,17 +327,22 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   int chip = 32;
   final Map<int, ui.Image> chunks = {};
   String mapName = '';
-  List<(MapEvent, CharSheet?)> evSprites = [];
+  bool loadingMap = false;
+  final Map<String, CharSheet?> sheets = {};
 
   // プレイヤー
-  CharSheet? player;
   int px = 0, py = 0, dir = 2;
   double offX = 0, offY = 0; // 移動中のずれ（ピクセル）
   int walkFrame = 0, walkCount = 0;
   int? holdDir;
   bool noclip = false;
   bool dash = false;
+  bool holdOk = false, holdCancel = false;
   late final Ticker ticker;
+  Duration _last = Duration.zero;
+  double _acc = 0;
+  bool showLog = false;
+  int _dirHold = 0;
 
   @override
   void initState() {
@@ -335,27 +359,100 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     super.dispose();
   }
 
+  // ---- WolfHost
+  @override
+  Future<String?> readText(String path) async {
+    final b = await game.read(path);
+    if (b == null) return null;
+    try {
+      return utf8.decode(b, allowMalformed: true);
+    } catch (_) {
+      return sjisDecode(b);
+    }
+  }
+
+  @override
+  int charInfo(int who, int field) {
+    final cs = chip;
+    if (who == -1) {
+      switch (field) {
+        case 0:
+          return px;
+        case 1:
+          return py;
+        case 2:
+          return px * 2;
+        case 3:
+          return py * 2;
+        case 5:
+          return dir;
+        case 6:
+          return (px * cs + cs ~/ 2 - _camX).round();
+        case 7:
+          return (py * cs + cs - _camY).round();
+      }
+      return 0;
+    }
+    final m = map;
+    if (m == null) return 0;
+    for (final e in m.events) {
+      if (e.id != who) continue;
+      switch (field) {
+        case 0:
+          return e.x;
+        case 1:
+          return e.y;
+        case 2:
+          return e.x * 2;
+        case 3:
+          return e.y * 2;
+        case 5:
+          return rt?.pageOf(e)?.dir ?? 2;
+        case 6:
+          return (e.x * cs + cs ~/ 2 - _camX).round();
+        case 7:
+          return (e.y * cs + cs - _camY).round();
+        case 10:
+          return e.id;
+      }
+    }
+    return 0;
+  }
+
+  @override
+  int get mapWidth => map?.width ?? 0;
+  @override
+  int get mapHeight => map?.height ?? 0;
+
+  double _camX = 0, _camY = 0;
+
   Future<void> _load() async {
     try {
       await game.load((s) => setState(() => log = s));
-      final pg = await game.image(game.playerGraphic);
-      if (pg != null) player = CharSheet(pg);
-      final sp = game.startPos;
-      final list = game.mapList;
-      if (sp != null && list.any((m) => m.$1 == sp.$1)) {
-        await _openMap(list.firstWhere((m) => m.$1 == sp.$1), sp.$2, sp.$3);
-      } else if (list.isNotEmpty) {
-        await _openMap(list.first, null, null);
-      }
+      final u = game.db, c = game.cdb, s = game.sysDb;
+      if (u == null || c == null || s == null) throw 'データベースが読めません';
+      final r = WolfRuntime(this, u, c, s, game.commons);
+      rt = r;
+      final sp = game.startPos ?? (0, 0, 0);
+      r.pendingMap = sp;
       setState(() => ready = true);
     } catch (e, st) {
       setState(() => error = '$e\n$st');
     }
   }
 
+  Future<void> _openMapId(int id, int x, int y) async {
+    final list = game.mapList;
+    final m = list.where((e) => e.$1 == id).firstOrNull;
+    if (m == null) {
+      _toast('マップ $id がありません');
+      return;
+    }
+    await _openMap(m, x < 0 ? null : x, y < 0 ? null : y);
+  }
+
   Future<void> _openMap((int, String, String) m, int? x, int? y) async {
-    setState(() => log = 'マップを読んでいます: ${m.$2}');
-    final mp = await game.loadMap(m.$3);
+    final mp = await game.loadMap(m.$3.replaceAll('\\', '/'));
     if (mp == null) {
       _toast('マップが読めません: ${m.$3}');
       return;
@@ -368,12 +465,11 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         autos.add(a.isEmpty ? null : await game.image(a));
       }
     }
-    final sprites = <(MapEvent, CharSheet?)>[];
+    // イベントのグラフィックを先に読んでおく
     for (final e in mp.events) {
-      if (e.pages.isEmpty) continue;
-      final g = e.pages.first.graphic;
-      final im = g.isEmpty ? null : await game.image(g);
-      sprites.add((e, im == null ? null : CharSheet(im)));
+      for (final p in e.pages) {
+        await _sheet(p.graphic);
+      }
     }
     chunks.clear();
     setState(() {
@@ -382,43 +478,36 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       baseImg = b;
       autoImgs = autos;
       chip = b != null ? b.width ~/ 8 : 32;
-      evSprites = sprites;
       mapName = m.$2.isEmpty ? m.$3 : m.$2;
-      px = (x ?? mp.width ~/ 2).clamp(0, mp.width - 1);
-      py = (y ?? mp.height ~/ 2).clamp(0, mp.height - 1);
+      px = (x ?? mp.width ~/ 2).clamp(0, math.max(0, mp.width - 1));
+      py = (y ?? mp.height ~/ 2).clamp(0, math.max(0, mp.height - 1));
       offX = offY = 0;
     });
-    _placeOnFloor(keep: x != null);
+    rt?.setMap(m.$1, mp);
   }
 
-  /// 立っている所から上下左右どこにも行けないなら、いちばん近い歩ける場所へ移す
-  bool _canStand(int x, int y) => !_blocked(x, y);
-  bool _canMoveFrom(int x, int y) =>
-      _canStand(x + 1, y) || _canStand(x - 1, y) || _canStand(x, y + 1) || _canStand(x, y - 1);
+  Future<CharSheet?> _sheet(String g) async {
+    if (g.isEmpty) return null;
+    final k = g.replaceAll('\\', '/');
+    if (sheets.containsKey(k)) return sheets[k];
+    final im = await game.image(k);
+    final s = im == null ? null : CharSheet(im);
+    sheets[k] = s;
+    return s;
+  }
 
-  void _placeOnFloor({bool keep = false}) {
-    final m = map;
-    if (m == null || noclip) return;
-    if (_canStand(px, py) && _canMoveFrom(px, py)) return;
-    final seen = <int>{py * m.width + px};
-    final q = <(int, int)>[(px, py)];
-    for (var i = 0; i < q.length && i < 50000; i++) {
-      final (x, y) = q[i];
-      if (_canStand(x, y) && _canMoveFrom(x, y)) {
-        setState(() {
-          px = x;
-          py = y;
-        });
-        if (keep) _toast('初期位置が壁の中だったので、近くの床に移しました（イベントはまだ動きません）');
-        return;
-      }
-      for (final (dx, dy) in const [(1, 0), (-1, 0), (0, 1), (0, -1)]) {
-        final nx = x + dx, ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) continue;
-        if (seen.add(ny * m.width + nx)) q.add((nx, ny));
-      }
-    }
-    _toast('このマップには歩ける場所がありません。「すり抜け」を使うか、別のマップを選んでください');
+  CharSheet? sheetNow(String g) {
+    if (g.isEmpty) return null;
+    final k = g.replaceAll('\\', '/');
+    if (sheets.containsKey(k)) return sheets[k];
+    sheets[k] = null;
+    _sheet2(k);
+    return null;
+  }
+
+  Future<void> _sheet2(String k) async {
+    final im = await game.image(k);
+    if (im != null && mounted) setState(() => sheets[k] = CharSheet(im));
   }
 
   void _toast(String s) {
@@ -442,38 +531,168 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         if ((f & 0x10) != 0) break; // 下のレイヤーを見ない設定（推定）
       }
     }
-    for (final s in evSprites) {
-      if (s.$2 != null && s.$1.x == x && s.$1.y == y) return true;
+    final r = rt;
+    if (r != null) {
+      for (final e in m.events) {
+        if (e.x != x || e.y != y || r.erased.contains(e.id)) continue;
+        final p = r.pageOf(e);
+        if (p != null && p.graphic.isNotEmpty && p.trigger != 3) return true;
+      }
     }
     return false;
   }
 
-  void _tick(Duration _) {
-    if (!ready || map == null) return;
-    final speed = (dash ? 8.0 : 4.0) * chip / 32;
-    var changed = false;
-    if (offX != 0 || offY != 0) {
-      offX = (offX > 0 ? math.max(0.0, offX - speed) : math.min(0.0, offX + speed)).toDouble();
-      offY = (offY > 0 ? math.max(0.0, offY - speed) : math.min(0.0, offY + speed)).toDouble();
-      if (++walkCount % 8 == 0) walkFrame = (walkFrame + 1) % 4;
-      changed = true;
-    } else if (holdDir != null) {
-      final d = holdDir!;
-      dir = d;
-      final nx = px + (d == 4 ? -1 : d == 6 ? 1 : 0);
-      final ny = py + (d == 8 ? -1 : d == 2 ? 1 : 0);
-      if (!_blocked(nx, ny)) {
-        px = nx;
-        py = ny;
-        offX = (d == 4 ? 1 : d == 6 ? -1 : 0) * chip.toDouble();
-        offY = (d == 8 ? 1 : d == 2 ? -1 : 0) * chip.toDouble();
+  /// 決定キー: 目の前（または足元）のイベントを調べる
+  void _action() {
+    final r = rt, m = map;
+    if (r == null || m == null || r.busy) return;
+    final fx = px + (dir == 4 ? -1 : dir == 6 ? 1 : 0);
+    final fy = py + (dir == 8 ? -1 : dir == 2 ? 1 : 0);
+    for (final (x, y) in [(px, py), (fx, fy)]) {
+      for (final e in m.events) {
+        if (e.x != x || e.y != y || r.erased.contains(e.id)) continue;
+        final p = r.pageOf(e);
+        if (p != null && p.trigger == 0 && p.cmds.length > 1) {
+          r.startEvent(e, p);
+          return;
+        }
       }
-      changed = true;
-    } else if (walkFrame != 0) {
-      walkFrame = 0;
-      changed = true;
     }
-    if (changed) setState(() {});
+  }
+
+  /// 触れたときに始まるイベント
+  bool _touch(int x, int y) {
+    final r = rt, m = map;
+    if (r == null || m == null) return false;
+    for (final e in m.events) {
+      if (e.x != x || e.y != y || r.erased.contains(e.id)) continue;
+      final p = r.pageOf(e);
+      if (p != null && (p.trigger == 3 || p.trigger == 4) && p.cmds.length > 1) {
+        r.startEvent(e, p);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _tick(Duration el) {
+    final dt = (el - _last).inMicroseconds / 1e6;
+    _last = el;
+    if (!ready) return;
+    _acc += dt.clamp(0, 0.1);
+    var n = 0;
+    while (_acc >= 1 / 60 && n < 4) {
+      _acc -= 1 / 60;
+      n++;
+      _logic();
+    }
+    if (n > 0) setState(() {});
+  }
+
+  void _logic() {
+    final r = rt;
+    if (r == null) return;
+    if (loadingMap) return;
+    r.heldDir = holdDir ?? 0;
+    // 方向キーの押しっぱなし（メニューのカーソル用）
+    if (holdDir != null) {
+      _dirHold++;
+      if (_dirHold > 18 && _dirHold % 6 == 0) r.press(dir: holdDir!);
+    } else {
+      _dirHold = 0;
+    }
+    r.heldOk = holdOk;
+    r.heldCancel = holdCancel;
+    // 主人公の移動（イベント中は止める）
+    if (map != null) {
+      final speed = (dash ? 8.0 : 4.0) * chip / 32;
+      if (offX != 0 || offY != 0) {
+        offX = (offX > 0 ? math.max(0.0, offX - speed) : math.min(0.0, offX + speed)).toDouble();
+        offY = (offY > 0 ? math.max(0.0, offY - speed) : math.min(0.0, offY + speed)).toDouble();
+        if (++walkCount % 8 == 0) walkFrame = (walkFrame + 1) % 4;
+        if (offX == 0 && offY == 0 && !r.busy) _touch(px, py);
+      } else if (holdDir != null && !r.busy) {
+        final d = holdDir!;
+        dir = d;
+        final nx = px + (d == 4 ? -1 : d == 6 ? 1 : 0);
+        final ny = py + (d == 8 ? -1 : d == 2 ? 1 : 0);
+        if (!_blocked(nx, ny)) {
+          px = nx;
+          py = ny;
+          offX = (d == 4 ? 1 : d == 6 ? -1 : 0) * chip.toDouble();
+          offY = (d == 8 ? 1 : d == 2 ? -1 : 0) * chip.toDouble();
+        } else {
+          _touch(nx, ny);
+        }
+      } else if (walkFrame != 0) {
+        walkFrame = 0;
+      }
+    }
+    r.update();
+    final pp = r.pendingPos;
+    if (pp != null) {
+      r.pendingPos = null;
+      px = pp.$1;
+      py = pp.$2;
+      offX = offY = 0;
+    }
+    final pm = r.pendingMap;
+    if (pm != null && !loadingMap) {
+      loadingMap = true;
+      _openMapId(pm.$1, pm.$2, pm.$3).whenComplete(() {
+        loadingMap = false;
+        r.mapLoaded();
+      });
+    }
+    if (r.ended) {
+      r.ended = false;
+      if (r.toTitle) {
+        r.toTitle = false;
+        _toast('タイトルへ戻ります');
+        _restart();
+      } else {
+        _toast('ゲームが終了しました');
+        Navigator.pop(context);
+      }
+    }
+  }
+
+  void _restart() {
+    final u = game.db, c = game.cdb, s = game.sysDb;
+    if (u == null || c == null || s == null) return;
+    // DB は書き換わっているので読み直す
+    setState(() => ready = false);
+    game.load((x) => setState(() => log = x)).then((_) {
+      final r = WolfRuntime(this, game.db!, game.cdb!, game.sysDb!, game.commons);
+      r.pendingMap = game.startPos ?? (0, 0, 0);
+      setState(() {
+        rt = r;
+        ready = true;
+      });
+    });
+  }
+
+  void _ok(bool down) {
+    final r = rt;
+    holdOk = down;
+    if (!down || r == null) return;
+    if (r.message != null) {
+      r.closeMessage();
+      return;
+    }
+    r.press(ok: true);
+    if (!r.busy) _action();
+  }
+
+  void _cancel(bool down) {
+    final r = rt;
+    holdCancel = down;
+    if (!down || r == null) return;
+    if (r.choices != null && r.choiceCancel != 1) {
+      r.choose(-1);
+      return;
+    }
+    r.press(cancel: true);
   }
 
   // --- 描画用: 16x16 タイルのかたまりを画像にしてためておく
@@ -555,25 +774,27 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         ]),
       ),
     );
-    if (sel != null) await _openMap(sel, null, null);
+    if (sel != null) rt?.pendingMap = (sel.$1, -1, -1);
   }
 
   void _info() {
+    final r = rt;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(game.info.title.isEmpty ? widget.entry.name : game.info.title),
         content: SingleChildScrollView(
-          child: Text([
+          child: SelectableText([
             if (game.info.version.isNotEmpty) game.info.version,
             'アーカイブ: ${game.fs.archives.length}個（暗号 ${game.fs.archives.map((a) => '0x${a.cryptVersion.toRadixString(16)}').toSet().join(',')}）',
-            'マップ: ${game.mapList.length}',
-            'タイルセット: ${game.tilesets.length}',
-            'コモンイベント: ${game.commons.length}',
-            'DB: ${game.db?.types.length ?? 0} / 可変DB: ${game.cdb?.types.length ?? 0} / システムDB: ${game.sysDb?.types.length ?? 0}',
-            '現在: $mapName ($px,$py)',
+            'マップ: ${game.mapList.length} / コモンイベント: ${game.commons.length}',
+            '現在: $mapName (${r?.mapId}) ($px,$py)',
+            'ピクチャ: ${r?.pics.length ?? 0}',
             '',
-            '※ いまはマップの表示と歩行だけです。イベント（会話・戦闘など）はまだ動きません。',
+            '※ 音・セーブ・キャラの移動命令はまだです。',
+            '',
+            '--- 記録（最後の30件）',
+            ...?r?.log.reversed.take(30),
           ].join('\n')),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('閉じる'))],
@@ -589,17 +810,63 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (!ready) {
       return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [const CircularProgressIndicator(), const SizedBox(height: 16), Text(log)])));
     }
+    final r = rt!;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(children: [
         Positioned.fill(child: CustomPaint(painter: _MapPainter(this))),
+        if (r.message != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 8,
+            child: Center(
+              child: GestureDetector(
+                onTap: () => r.closeMessage(),
+                child: Container(
+                  width: 560,
+                  constraints: const BoxConstraints(minHeight: 110),
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xDD10143A),
+                    border: Border.all(color: Colors.white70, width: 2),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(plainText(r.message!), style: const TextStyle(fontSize: 18, height: 1.4, color: Colors.white)),
+                ),
+              ),
+            ),
+          ),
+        if (r.choices != null)
+          Positioned.fill(
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xEE10143A),
+                  border: Border.all(color: Colors.white70, width: 2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  for (var i = 0; i < r.choices!.length; i++)
+                    InkWell(
+                      onTap: () => r.choose(i),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 10),
+                        child: Text(plainText(r.choices![i]), style: const TextStyle(fontSize: 18)),
+                      ),
+                    ),
+                ]),
+              ),
+            ),
+          ),
         Positioned(
           top: 8,
           left: 8,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            color: Colors.black54,
-            child: Text('$mapName  ($px,$py)', style: const TextStyle(fontSize: 12)),
+            color: Colors.black38,
+            child: Text('$mapName  ($px,$py)', style: const TextStyle(fontSize: 11, color: Colors.white70)),
           ),
         ),
         Positioned(
@@ -612,31 +879,38 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
             _btn(Icons.close, '終了', () => Navigator.pop(context)),
           ]),
         ),
-        Positioned(left: 24, bottom: 24, child: _DPad(onDir: (d) => holdDir = d)),
-        Positioned(
-          right: 32,
-          bottom: 40,
-          child: GestureDetector(
-            onTapDown: (_) => setState(() => dash = true),
-            onTapUp: (_) => setState(() => dash = false),
-            onTapCancel: () => setState(() => dash = false),
-            child: CircleAvatar(radius: 34, backgroundColor: dash ? Colors.white38 : Colors.white24, child: const Text('ダッシュ')),
-          ),
-        ),
+        Positioned(left: 24, bottom: 24, child: _DPad(onDir: (d) {
+          holdDir = d;
+          if (d != null) rt?.press(dir: d);
+        })),
+        Positioned(right: 24, bottom: 110, child: _key('決定', 40, holdOk, _ok)),
+        Positioned(right: 110, bottom: 40, child: _key('キャンセル', 34, holdCancel, _cancel)),
+        Positioned(right: 24, bottom: 24, child: _key('ダッシュ', 26, dash, (d) => setState(() => dash = d))),
       ]),
     );
   }
 
+  Widget _key(String t, double r, bool on, void Function(bool) f) => GestureDetector(
+        onTapDown: (_) => f(true),
+        onTapUp: (_) => f(false),
+        onTapCancel: () => f(false),
+        child: CircleAvatar(
+          radius: r,
+          backgroundColor: on ? Colors.white38 : Colors.white24,
+          child: Text(t, style: TextStyle(fontSize: r < 30 ? 10 : 13, color: Colors.white)),
+        ),
+      );
+
   Widget _btn(IconData i, String t, VoidCallback f) => Padding(
         padding: const EdgeInsets.only(left: 4),
         child: Material(
-          color: Colors.black54,
+          color: Colors.black38,
           borderRadius: BorderRadius.circular(8),
           child: InkWell(
             onTap: f,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(children: [Icon(i, size: 18), const SizedBox(width: 4), Text(t, style: const TextStyle(fontSize: 12))]),
+              child: Row(children: [Icon(i, size: 16), const SizedBox(width: 4), Text(t, style: const TextStyle(fontSize: 11))]),
             ),
           ),
         ),
@@ -650,9 +924,7 @@ class _MapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final m = s.map;
-    if (m == null) return;
-    final cs = s.chip.toDouble();
-    // ウディタの標準画面 640x480 を画面いっぱいに（比率は保つ）
+    final r = s.rt;
     const vw = 640.0, vh = 480.0;
     final scale = math.min(size.width / vw, size.height / vh);
     final ox = (size.width - vw * scale) / 2, oy = (size.height - vh * scale) / 2;
@@ -660,52 +932,130 @@ class _MapPainter extends CustomPainter {
     canvas.translate(ox, oy);
     canvas.scale(scale);
     canvas.clipRect(const Rect.fromLTWH(0, 0, vw, vh));
-    // カメラ（プレイヤー中心、端で止める）
-    final pxp = s.px * cs + s.offX + cs / 2, pyp = s.py * cs + s.offY + cs / 2;
-    final mw = m.width * cs, mh = m.height * cs;
-    var camX = pxp - vw / 2, camY = pyp - vh / 2;
-    camX = mw <= vw ? (mw - vw) / 2 : camX.clamp(0.0, mw - vw).toDouble();
-    camY = mh <= vh ? (mh - vh) / 2 : camY.clamp(0.0, mh - vh).toDouble();
-    canvas.translate(-camX, -camY);
     final p = Paint()..filterQuality = FilterQuality.none;
-    final chunkPx = _GamePageState.chunkTiles * cs;
-    final c0x = (camX / chunkPx).floor(), c1x = ((camX + vw) / chunkPx).floor();
-    final c0y = (camY / chunkPx).floor(), c1y = ((camY + vh) / chunkPx).floor();
-    for (var cx = math.max(0, c0x); cx <= c1x; cx++) {
-      for (var cy = math.max(0, c0y); cy <= c1y; cy++) {
-        final img = s.chunk(cx, cy);
-        if (img != null) canvas.drawImage(img, Offset(cx * chunkPx, cy * chunkPx), p);
+    if (m != null && !s.loadingMap) {
+      final cs = s.chip.toDouble();
+      // カメラ（プレイヤー中心、端で止める）
+      final pxp = s.px * cs + s.offX + cs / 2, pyp = s.py * cs + s.offY + cs / 2;
+      final mw = m.width * cs, mh = m.height * cs;
+      var camX = pxp - vw / 2, camY = pyp - vh / 2;
+      camX = mw <= vw ? (mw - vw) / 2 : camX.clamp(0.0, mw - vw).toDouble();
+      camY = mh <= vh ? (mh - vh) / 2 : camY.clamp(0.0, mh - vh).toDouble();
+      s._camX = camX;
+      s._camY = camY;
+      canvas.save();
+      canvas.translate(-camX, -camY);
+      final chunkPx = _GamePageState.chunkTiles * cs;
+      final c0x = (camX / chunkPx).floor(), c1x = ((camX + vw) / chunkPx).floor();
+      final c0y = (camY / chunkPx).floor(), c1y = ((camY + vh) / chunkPx).floor();
+      for (var cx = math.max(0, c0x); cx <= c1x; cx++) {
+        for (var cy = math.max(0, c0y); cy <= c1y; cy++) {
+          final img = s.chunk(cx, cy);
+          if (img != null) canvas.drawImage(img, Offset(cx * chunkPx, cy * chunkPx), p);
+        }
+      }
+      // キャラ（y順）
+      final items = <(double, void Function())>[];
+      if (r != null) {
+        for (final e in m.events) {
+          if (r.erased.contains(e.id)) continue;
+          final pg = r.pageOf(e);
+          if (pg == null || pg.graphic.isEmpty) continue;
+          final sh = s.sheetNow(pg.graphic);
+          if (sh == null) continue;
+          final d = pg.dir;
+          items.add((e.y.toDouble(), () {
+            final src = sh.src(d, 1);
+            final dst = Rect.fromLTWH(e.x * cs + cs / 2 - sh.cw / 2, e.y * cs + cs - sh.ch, sh.cw, sh.ch);
+            canvas.drawImageRect(sh.img, src, dst, p..color = Color.fromRGBO(255, 255, 255, pg.opacity / 255));
+          }));
+        }
+        final pl = s.sheetNow(r.heroGraphic);
+        if (pl != null) {
+          final f = const [1, 0, 1, 2][s.walkFrame];
+          items.add((s.py + s.offY / cs, () {
+            final src = pl.src(s.dir, f);
+            final dst = Rect.fromLTWH(pxp - pl.cw / 2, pyp + cs / 2 - pl.ch, pl.cw, pl.ch);
+            canvas.drawImageRect(pl.img, src, dst, p..color = Colors.white);
+          }));
+        }
+      }
+      items.sort((a, b) => a.$1.compareTo(b.$1));
+      for (final it in items) {
+        it.$2();
+      }
+      canvas.restore();
+    }
+    // ピクチャ
+    if (r != null) {
+      final keys = r.pics.keys.toList()..sort();
+      for (final k in keys) {
+        _drawPic(canvas, r.pics[k]!);
+      }
+      // 画面の色（暗くする方向だけ）
+      if (r.tone < 100) {
+        final a = (1 - r.tone / 100).clamp(0.0, 1.0);
+        canvas.drawRect(const Rect.fromLTWH(0, 0, vw, vh), Paint()..color = Color.fromRGBO(0, 0, 0, a));
       }
     }
-    // キャラ（y順）
-    final items = <(double, void Function())>[];
-    for (final e in s.evSprites) {
-      final sh = e.$2;
-      if (sh == null) continue;
-      final pg = e.$1.pages.first;
-      final d = pg.dir;
-      items.add((e.$1.y.toDouble(), () {
-        final src = sh.src(d, 1);
-        final dst = Rect.fromLTWH(e.$1.x * cs + cs / 2 - sh.cw / 2, e.$1.y * cs + cs - sh.ch, sh.cw, sh.ch);
-        canvas.drawImageRect(sh.img, src, dst, p);
-      }));
-    }
-    final pl = s.player;
-    if (pl != null) {
-      final f = const [1, 0, 1, 2][s.walkFrame];
-      items.add((s.py + s.offY / cs, () {
-        final src = pl.src(s.dir, f);
-        final dst = Rect.fromLTWH(pxp - pl.cw / 2, pyp + cs / 2 - pl.ch, pl.cw, pl.ch);
-        canvas.drawImageRect(pl.img, src, dst, p);
-      }));
-    } else {
-      items.add((s.py.toDouble(), () => canvas.drawCircle(Offset(pxp, pyp), cs / 3, Paint()..color = Colors.redAccent)));
-    }
-    items.sort((a, b) => a.$1.compareTo(b.$1));
-    for (final it in items) {
-      it.$2();
-    }
     canvas.restore();
+  }
+
+  void _drawPic(Canvas canvas, WPic pc) {
+    final op = (pc.opacity / 255).clamp(0.0, 1.0);
+    if (op <= 0) return;
+    final z = pc.zoom / 100;
+    final paint = Paint()
+      ..filterQuality = FilterQuality.medium
+      ..color = Color.fromRGBO(255, 255, 255, op);
+    if (pc.blend == 1) paint.blendMode = BlendMode.plus;
+    if (pc.blend == 2) paint.blendMode = BlendMode.difference;
+    if (pc.blend == 3) paint.blendMode = BlendMode.multiply;
+    if (pc.type == 0x20) {
+      _drawText(canvas, pc, op, z);
+      return;
+    }
+    if (pc.type == 0x30) return;
+    final img = s.game.imageNow(pc.file, () => s.setState(() {}));
+    if (img == null) return;
+    final cw = img.width / pc.divW, ch = img.height / pc.divH;
+    final pat = math.max(0, pc.pattern - 1) % (pc.divW * pc.divH);
+    final src = Rect.fromLTWH((pat % pc.divW) * cw, (pat ~/ pc.divW) * ch, cw, ch);
+    final w = cw * z, h = ch * z;
+    final (dx, dy) = _anchor(pc, w, h);
+    canvas.drawImageRect(img, src, Rect.fromLTWH(dx, dy, w, h), paint);
+  }
+
+  (double, double) _anchor(WPic pc, double w, double h) {
+    switch (pc.anchor) {
+      case 1:
+        return (pc.x - w / 2, pc.y - h / 2);
+      case 2:
+        return (pc.x, pc.y - h);
+      case 3:
+        return (pc.x - w, pc.y);
+      case 4:
+        return (pc.x - w, pc.y - h);
+    }
+    return (pc.x, pc.y);
+  }
+
+  void _drawText(Canvas canvas, WPic pc, double op, double z) {
+    final raw = pc.text;
+    var size = 18.0;
+    final fm = RegExp(r'\\f\[(\d+)\]').firstMatch(raw);
+    if (fm != null) size = double.tryParse(fm.group(1)!) ?? size;
+    final center = raw.contains('<C>');
+    final tp = TextPainter(
+      text: TextSpan(
+        text: plainText(raw),
+        style: TextStyle(fontSize: size * z, color: Color.fromRGBO(255, 255, 255, op), height: 1.25, shadows: const [Shadow(blurRadius: 2, color: Colors.black)]),
+      ),
+      textAlign: center ? TextAlign.center : TextAlign.left,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 640);
+    final (dx, dy) = _anchor(pc, tp.width, tp.height);
+    tp.paint(canvas, Offset(dx, dy));
   }
 
   @override
