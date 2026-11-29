@@ -127,6 +127,19 @@ def g_rgss(d):  # 剣と盾（ツクールのRPG）
     d.ellipse([340, 640, 390, 690], fill=WHITE)
 
 
+def g_wolf(d):  # 狼の横顔と、マップのタイル（ウディタ）
+    for i in range(3):
+        for j in range(2):
+            rrect(d, (190 + i * 165, 600 + j * 0, 340 + i * 165, 700), 14, fill=SOFT)
+    d.polygon([(250, 560), (300, 250), (380, 360), (470, 360), (560, 250), (600, 560), (520, 520),
+               (480, 470), (425, 520), (370, 470), (330, 520)], fill=WHITE)
+    d.polygon([(300, 250), (340, 300), (330, 350)], fill=(0, 0, 0, 70))
+    d.polygon([(560, 250), (520, 300), (530, 350)], fill=(0, 0, 0, 70))
+    for ex in (365, 485):
+        d.polygon([(ex - 30, 420), (ex + 30, 410), (ex, 440)], fill=(40, 30, 90, 255))
+    d.ellipse([400, 495, 450, 535], fill=(40, 30, 90, 255))
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -151,6 +164,7 @@ SPECS = {
     "pc98disk": (g_pc98disk, "#5B6770", "#2C343A"),
     "yurirei":  (g_yurirei,  "#F3A6C8", "#6A8FD8"),
     "rgss":     (g_rgss,     "#C0392B", "#5B1A12"),
+    "wolf":     (g_wolf,     "#4B3B8F", "#1B1440"),
 }
 
 

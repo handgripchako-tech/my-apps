@@ -1,0 +1,410 @@
+// ウディタのデータファイル（Game.dat / DataBase / マップ / タイルセット / コモンイベント）の読み込み。
+// 形式は WolfTL（MIT）と実データの確認から。UTF-8 版（ウディタ3系）とSJIS版（2系）の両方を読む。
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'sjis.dart';
+
+class Rd {
+  final Uint8List d;
+  final ByteData _b;
+  int o;
+  bool utf8Mode;
+  Rd(this.d, [this.o = 0, this.utf8Mode = true]) : _b = ByteData.sublistView(d);
+  int b() => d[o++];
+  int i() {
+    final v = _b.getInt32(o, Endian.little);
+    o += 4;
+    return v;
+  }
+
+  int u() {
+    final v = _b.getUint32(o, Endian.little);
+    o += 4;
+    return v;
+  }
+
+  int peekI() => _b.getInt32(o, Endian.little);
+  Uint8List raw(int n) {
+    final v = Uint8List.sublistView(d, o, o + n);
+    o += n;
+    return v;
+  }
+
+  String s() {
+    final n = u();
+    var e = o + n;
+    final st = o;
+    o += n;
+    if (n > 0 && d[e - 1] == 0) e--;
+    final bytes = Uint8List.sublistView(d, st, e);
+    return utf8Mode ? utf8.decode(bytes, allowMalformed: true) : sjisDecode(bytes);
+  }
+
+  bool get eof => o >= d.length;
+}
+
+/// ファイル先頭の "WOLF" マークから UTF-8 版か判定する（"WOLFU"/"OLUF" などに U が入る）
+bool detectUtf8(Uint8List d) {
+  final n = d.length < 24 ? d.length : 24;
+  for (var i = 0; i < n; i++) {
+    if (d[i] == 0x55) return true; // 'U'
+  }
+  return false;
+}
+
+class RouteCmd {
+  final int id;
+  final List<int> args;
+  RouteCmd(this.id, this.args);
+}
+
+RouteCmd _route(Rd r) {
+  final id = r.b();
+  final n = r.b();
+  final a = [for (var k = 0; k < n; k++) r.i()];
+  r.o += 2; // 01 00
+  return RouteCmd(id, a);
+}
+
+class Cmd {
+  final int code;
+  final List<int> args;
+  final int indent;
+  final List<String> strs;
+  final int moveFlags;
+  final List<RouteCmd>? route;
+  Cmd(this.code, this.args, this.indent, this.strs, this.moveFlags, this.route);
+}
+
+Cmd _command(Rd r, bool v35) {
+  final n = r.b() - 1;
+  final code = r.i();
+  final args = [for (var k = 0; k < n; k++) r.i()];
+  final ind = r.b();
+  final sn = r.b();
+  final ss = [for (var k = 0; k < sn; k++) r.s()];
+  final t = r.b();
+  var fl = 0;
+  List<RouteCmd>? rt;
+  if (t == 1) {
+    r.o += 5;
+    fl = r.b();
+    final rc = r.u();
+    rt = [for (var k = 0; k < rc; k++) _route(r)];
+  }
+  if (v35) {
+    final k = r.b();
+    r.o += k;
+  }
+  return Cmd(code, args, ind, ss, fl, rt);
+}
+
+class EvPage {
+  String graphic;
+  int dir, frame, opacity, renderMode;
+  Uint8List cond, move;
+  int flags, routeFlags, features, shadow, colW, colH;
+  List<RouteCmd> route;
+  List<Cmd> cmds;
+  EvPage(this.graphic, this.dir, this.frame, this.opacity, this.renderMode, this.cond, this.move, this.flags, this.routeFlags,
+      this.route, this.cmds, this.features, this.shadow, this.colW, this.colH);
+  /// 起動条件（0:決定キー 1:自動 2:並列 3:接触 4:イベント接触）
+  int get trigger => cond.isEmpty ? 0 : cond[0];
+  /// グラフィックがタイル番号のとき（文字列が空でチップ指定）
+  int get tileId => frame; // 簡易
+}
+
+EvPage _page(Rd r, bool v35) {
+  r.i();
+  final g = r.s();
+  final dir = r.b(), fr = r.b(), op = r.b(), rm = r.b();
+  final cond = Uint8List.fromList(r.raw(1 + 4 + 16 + 16));
+  final mov = Uint8List.fromList(r.raw(4));
+  final flags = r.b(), rfl = r.b();
+  final rc = r.u();
+  final rt = [for (var k = 0; k < rc; k++) _route(r)];
+  final cc = r.u();
+  final cmds = [for (var k = 0; k < cc; k++) _command(r, v35)];
+  final feat = r.i();
+  final sh = r.b(), cw = r.b(), ch = r.b();
+  if (feat > 3) r.b();
+  r.b(); // 0x7A
+  return EvPage(g, dir, fr, op, rm, cond, mov, flags, rfl, rt, cmds, feat, sh, cw, ch);
+}
+
+class MapEvent {
+  final int id;
+  final String name;
+  final int x, y;
+  final List<EvPage> pages;
+  MapEvent(this.id, this.name, this.x, this.y, this.pages);
+}
+
+class WolfMap {
+  final int tileset, width, height, layers;
+  final Int32List? tiles; // [layer][x][y]
+  final List<MapEvent> events;
+  WolfMap(this.tileset, this.width, this.height, this.layers, this.tiles, this.events);
+
+  int tile(int layer, int x, int y) {
+    final t = tiles;
+    if (t == null || x < 0 || y < 0 || x >= width || y >= height) return 0;
+    return t[layer * width * height + x * height + y];
+  }
+
+  static WolfMap parse(Uint8List d) {
+    final r = Rd(d, 20, detectUtf8(d));
+    final ver = r.i();
+    r.b();
+    r.s();
+    final ts = r.i(), w = r.i(), h = r.i();
+    r.i(); // イベント数
+    var layers = 3;
+    final v35 = ver >= 0x67;
+    if (v35) {
+      r.i();
+      layers = r.i();
+    }
+    Int32List? tiles;
+    if (r.peekI() == -1) {
+      r.o += 4;
+    } else {
+      final n = w * h * layers;
+      tiles = Int32List(n);
+      final bd = ByteData.sublistView(d);
+      for (var k = 0; k < n; k++) {
+        tiles[k] = bd.getInt32(r.o + k * 4, Endian.little);
+      }
+      r.o += n * 4;
+    }
+    final evs = <MapEvent>[];
+    while (!r.eof) {
+      final ind = r.b();
+      if (ind != 0x6F) break;
+      r.o += 4;
+      final id = r.i();
+      final nm = r.s();
+      final x = r.i(), y = r.i();
+      r.i();
+      r.o += 4;
+      final pages = <EvPage>[];
+      while (true) {
+        final k = r.b();
+        if (k != 0x79) break;
+        pages.add(_page(r, v35));
+      }
+      evs.add(MapEvent(id, nm, x, y, pages));
+    }
+    return WolfMap(ts, w, h, layers, tiles, evs);
+  }
+}
+
+class TileSet {
+  final String name, base;
+  final List<String> autos;
+  final Uint8List tags;
+  final List<int> flags;
+  TileSet(this.name, this.base, this.autos, this.tags, this.flags);
+
+  /// タイルの通行設定（無いときは0）
+  int flagOf(int v) {
+    int i;
+    if (v >= 100000) {
+      i = v ~/ 100000;
+    } else {
+      i = autoSlots + v;
+    }
+    return i >= 0 && i < flags.length ? flags[i] : 0;
+  }
+
+  int get autoSlots => autos.length + 1;
+
+  static List<TileSet> parseAll(Uint8List d) {
+    final r = Rd(d, 10, detectUtf8(d));
+    r.b();
+    final n = r.u();
+    final out = <TileSet>[];
+    for (var k = 0; k < n; k++) {
+      final name = r.s();
+      final base = r.s();
+      // オートタイル画像の数は版で違う（15 or 31）。文字列が続く間だけ読む
+      final autos = <String>[];
+      while (r.d[r.o] != 0xFF && autos.length < 64) {
+        autos.add(r.s());
+      }
+      r.b();
+      final tags = Uint8List.fromList(r.raw(r.u()));
+      r.b();
+      final fc = r.u();
+      final fl = [for (var j = 0; j < fc; j++) r.u()];
+      out.add(TileSet(name, base, autos, tags, fl));
+    }
+    return out;
+  }
+}
+
+class DbType {
+  final String name;
+  final List<String> fields;
+  final List<String> dataNames;
+  final List<int> fieldIdx = [];
+  final List<List<int>> ints = [];
+  final List<List<String>> strs = [];
+  DbType(this.name, this.fields, this.dataNames);
+
+  int get count => ints.length;
+
+  /// フィールド番号 f の値（数値）。文字列フィールドなら 0
+  int intAt(int row, int f) {
+    if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return 0;
+    final x = fieldIdx[f];
+    if (x >= 2000) return 0;
+    final i = x - 1000;
+    return i < ints[row].length ? ints[row][i] : 0;
+  }
+
+  String strAt(int row, int f) {
+    if (row < 0 || row >= strs.length || f < 0 || f >= fieldIdx.length) return '';
+    final x = fieldIdx[f];
+    if (x < 2000) return '';
+    final i = x - 2000;
+    return i < strs[row].length ? strs[row][i] : '';
+  }
+
+  String dataName(int row) => row < dataNames.length ? dataNames[row] : '';
+}
+
+class WolfDb {
+  final List<DbType> types;
+  WolfDb(this.types);
+
+  static WolfDb parse(Uint8List dat, Uint8List proj) {
+    final u8 = detectUtf8(dat);
+    final p = Rd(proj, 0, u8);
+    final types = <DbType>[];
+    final tn = p.u();
+    for (var k = 0; k < tn; k++) {
+      final name = p.s();
+      final fields = [for (var j = 0, n = p.u(); j < n; j++) p.s()];
+      final datas = [for (var j = 0, n = p.u(); j < n; j++) p.s()];
+      p.s();
+      p.raw(p.u());
+      for (var j = 0, n = p.u(); j < n; j++) {
+        p.s();
+      }
+      for (var j = 0, n = p.u(); j < n; j++) {
+        for (var q = 0, m = p.u(); q < m; q++) {
+          p.s();
+        }
+      }
+      for (var j = 0, n = p.u(); j < n; j++) {
+        for (var q = 0, m = p.u(); q < m; q++) {
+          p.i();
+        }
+      }
+      for (var j = 0, n = p.u(); j < n; j++) {
+        p.i();
+      }
+      types.add(DbType(name, fields, datas));
+    }
+    final r = Rd(dat, 10, u8);
+    r.b();
+    r.u();
+    for (final t in types) {
+      r.o += 4; // FE FF FF FF
+      final u1 = r.u();
+      final fs = r.u();
+      if (u1 == 0x1D4C0) r.s();
+      for (var j = 0; j < fs; j++) {
+        t.fieldIdx.add(r.u());
+      }
+      final dn = r.u();
+      final ni = t.fieldIdx.where((x) => x < 2000).length;
+      final ns = fs - ni;
+      for (var j = 0; j < dn; j++) {
+        t.ints.add([for (var q = 0; q < ni; q++) r.i()]);
+        t.strs.add([for (var q = 0; q < ns; q++) r.s()]);
+      }
+    }
+    return WolfDb(types);
+  }
+}
+
+class CommonEvent {
+  final int id;
+  final String name;
+  final List<Cmd> cmds;
+  final int trigger; // 起動条件（u2 から）
+  CommonEvent(this.id, this.name, this.cmds, this.trigger);
+}
+
+List<CommonEvent> parseCommonEvents(Uint8List d) {
+  final r = Rd(d, 10, detectUtf8(d));
+  final ver = r.b();
+  final v35 = ver == 0x93 || ver == 0xCC;
+  final n = r.u();
+  final out = <CommonEvent>[];
+  for (var k = 0; k < n; k++) {
+    r.b(); // 8E
+    r.i();
+    r.i();
+    final u2 = r.raw(7);
+    final name = r.s();
+    final cc = r.u();
+    final cmds = [for (var j = 0; j < cc; j++) _command(r, v35)];
+    r.s();
+    r.s();
+    r.b(); // 8F
+    for (var j = 0, m = r.u(); j < m; j++) {
+      r.s();
+    }
+    r.raw(r.u());
+    for (var j = 0, m = r.u(); j < m; j++) {
+      for (var q = 0, mm = r.u(); q < mm; q++) {
+        r.s();
+      }
+    }
+    for (var j = 0, m = r.u(); j < m; j++) {
+      for (var q = 0, mm = r.u(); q < mm; q++) {
+        r.i();
+      }
+    }
+    r.raw(0x1D);
+    for (var j = 0; j < 100; j++) {
+      r.s();
+    }
+    r.b(); // 91
+    r.s();
+    final ind = r.b();
+    if (ind == 0x92) {
+      r.s();
+      r.i();
+      r.b();
+    }
+    out.add(CommonEvent(k, name, cmds, u2[0]));
+  }
+  return out;
+}
+
+class GameInfo {
+  String title = '';
+  String version = '';
+}
+
+GameInfo parseGameDat(Uint8List d) {
+  final g = GameInfo();
+  try {
+    final r = Rd(d, 10, detectUtf8(d));
+    r.raw(r.u());
+    final sc = r.u();
+    g.title = r.s();
+    r.s(); // 0000-0000
+    r.raw(r.u());
+    for (var k = 0; k < 5; k++) {
+      r.s();
+    }
+    if (sc >= 9) g.version = r.s().trim();
+  } catch (_) {}
+  return g;
+}

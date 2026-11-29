@@ -1,0 +1,120 @@
+name: wolf-player
+
+on:
+  push:
+    paths:
+      - "wolf-player/**"
+      - ".github/workflows/build-wolf-player.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_DEBUG }}
+          path: wolf-player/debug.keystore
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # 毎回同じ署名にして、上書きインストールできるようにする
+      - name: 署名キーを配置
+        run: |
+          mkdir -p ~/.android
+          cp wolf-player/debug.keystore ~/.android/debug.keystore
+
+      - name: Androidプロジェクトを生成
+        working-directory: wolf-player
+        run: |
+          rm -rf /tmp/keep && mkdir -p /tmp/keep && cp -r pubspec.yaml lib /tmp/keep/
+          flutter create --platforms=android --org com.chako --project-name wolf_player .
+          cp /tmp/keep/pubspec.yaml . && rm -rf lib test && cp -r /tmp/keep/lib lib
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          perms = ('    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
+                   '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n')
+          s = s.replace("<application", perms + "    <application", 1)
+          s = s.replace('android:label="wolf_player"', 'android:label="ウディタプレーヤー" android:requestLegacyExternalStorage="true"')
+          s = s.replace('android:name=".MainActivity"', 'android:name=".MainActivity" android:screenOrientation="sensorLandscape"', 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          cat android/app/src/main/AndroidManifest.xml | head -20
+
+      # 部品側の compileSdk が古いとビルドが落ちるので全部品を36へ揃える
+      - name: compileSdk を揃える
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/compilesdk.gradle <<'GRADLE'
+          allprojects {
+            afterEvaluate { p ->
+              try {
+                if (p.plugins.hasPlugin('com.android.library') || p.plugins.hasPlugin('com.android.application')) {
+                  p.android.compileSdkVersion 36
+                }
+              } catch (Throwable t) {
+                println "compileSdk skip: ${p.name}"
+              }
+            }
+          }
+          GRADLE
+
+      - name: アプリ別アイコンを生成
+        continue-on-error: true
+        run: |
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+          python3 tools/make_icon.py wolf wolf-player/android/app/src/main/res
+
+      - name: ビルド
+        working-directory: wolf-player
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib || true
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk ../wolf-v${{ github.run_number }}.apk
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: wolf-player
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: wolf-latest
+          apk: wolf-v${{ github.run_number }}.apk
+          title: 最新のウディタプレーヤーAPK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ウディタプレーヤー
+          tag: wolf-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ウディタプレーヤー
+          tag: wolf-latest
+          status: failure
