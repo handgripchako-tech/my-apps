@@ -26,12 +26,34 @@ const stageW = 800.0;
 const stageH = 600.0;
 const slotX = [100.0, 220.0, 400.0, 580.0, 700.0];
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  await Prefs.load();
   // 横向き固定（画面の行き来で縦にならないように）
   SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
   runApp(const App());
+}
+
+/// 環境設定（音量・オートの速さ）
+class Prefs {
+  static double bgm = 0.6, se = 1.0, voice = 1.0;
+  static double autoWait = 1.2; // オートで次へ進むまでの間（秒、ボイスが無いときは文字数ぶん足す）
+  static Future<void> load() async {
+    final sp = await SharedPreferences.getInstance();
+    bgm = sp.getDouble('vol_bgm') ?? bgm;
+    se = sp.getDouble('vol_se') ?? se;
+    voice = sp.getDouble('vol_voice') ?? voice;
+    autoWait = sp.getDouble('auto_wait') ?? autoWait;
+  }
+
+  static Future<void> save() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setDouble('vol_bgm', bgm);
+    await sp.setDouble('vol_se', se);
+    await sp.setDouble('vol_voice', voice);
+    await sp.setDouble('auto_wait', autoWait);
+  }
 }
 
 class App extends StatelessWidget {
@@ -327,6 +349,21 @@ class _HomePageState extends State<HomePage> {
                   ]),
                 ),
                 const Divider(),
+                const SettingsPanel(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  child: Wrap(spacing: 12, children: [
+                    for (final m in ['0002', '0003'])
+                      if (File('${g.dir}/mov/$m.mpg').existsSync())
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.movie),
+                          label: Text(m == '0002' ? 'ムービー1（オープニング）' : 'ムービー2'),
+                          onPressed: () => Navigator.push(
+                              context, MaterialPageRoute(builder: (_) => MoviePage(path: '${g.dir}/mov/$m.mpg'))),
+                        ),
+                  ]),
+                ),
+                const Divider(),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
                   child: Text('シーン選択（進み具合には残りません）', style: TextStyle(color: Colors.white70)),
@@ -462,6 +499,7 @@ class Sound {
       if (b == null) return;
       _flip ^= 1;
       await voice.setFilePath(await _file('voice$_flip.wav', b));
+      voice.setVolume(Prefs.voice);
       voice.play();
     } catch (_) {}
   }
@@ -481,7 +519,7 @@ class Sound {
       if (b == null) return;
       await bgm.setFilePath(await _file('bgm.wav', b));
       await bgm.setLoopMode(LoopMode.one);
-      bgm.setVolume(0.6);
+      bgm.setVolume(Prefs.bgm);
       bgm.play();
     } catch (_) {}
   }
@@ -492,6 +530,7 @@ class Sound {
       if (b == null) return;
       _flip ^= 2;
       await se.setFilePath(await _file('se${_flip >> 1}.wav', b));
+      se.setVolume(Prefs.se);
       se.play();
     } catch (_) {}
   }
@@ -553,6 +592,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     if (widget.save == null && widget.globals != null) eng.vars.addAll(widget.globals!);
+    _loadRead();
     final ok = widget.save != null
         ? eng.restore(widget.save!)
         : eng.load(widget.scene ?? widget.scenes.first);
@@ -568,6 +608,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _wipe.dispose();
+    if (_readDirty > 0) _saveRead();
     sound.dispose();
     if (!widget.calendar) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -661,16 +702,17 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }
 
   Future<void> _syncVisuals() async {
-    final fxMs = eng.fxFrames * frameMs;
+    final fast = _skip;
+    final fxMs = fast ? 0 : eng.fxFrames * frameMs;
     eng.fxFrames = 0;
     final bgChanged = eng.bg != _shownBg;
     final bgFx = eng.bgFx;
-    final bgMs = eng.bgFrames > 0 ? eng.bgFrames * frameMs : (fxMs > 0 ? fxMs : 24 * frameMs);
+    final bgMs = fast ? 0 : (eng.bgFrames > 0 ? eng.bgFrames * frameMs : (fxMs > 0 ? fxMs : 24 * frameMs));
     eng.bgFx = 0;
     final maskNo = eng.bgMask > 0 ? eng.bgMask : eng.fxMask;
     eng.bgMask = 0;
     eng.fxMask = 0;
-    final mask = bgChanged && maskNo > 0 && _bgImg != null ? await _mask(maskNo) : null;
+    final mask = !fast && bgChanged && maskNo > 0 && _bgImg != null ? await _mask(maskNo) : null;
 
     // 新しい絵を先に読み込んでおく
     final bgId = eng.bg;
@@ -753,7 +795,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       }
     });
     if (throughVeil) {
-      await Future.delayed(const Duration(milliseconds: 15 * frameMs));
+      if (!fast) await Future.delayed(const Duration(milliseconds: 15 * frameMs));
       if (mask != null && mounted) {
         // 黒（白）をマスクの形で外す
         setState(() {
@@ -785,6 +827,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         await _syncVisuals();
         if (!mounted) return;
         if (r is Line) {
+          final key = '${eng.scene}:${r.pos}';
+          final wasRead = !_read.add(key);
+          if (!wasRead && ++_readDirty >= 30) _saveRead();
+          if (_skip && !wasRead) _skip = false; // 未読で止まる
           setState(() {
             if (r.append) {
               _text = _text + r.text;
@@ -792,17 +838,30 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
               _name = r.name;
               _text = r.text;
               _lastPos = r.pos;
+              _color = r.color;
             }
             _log.add((r.name, r.text));
             if (_log.length > 200) _log.removeAt(0);
           });
-          sound.playVoice(r.voice);
+          final gen = ++_gen;
+          if (_skip) {
+            sound.stopVoice();
+            Future.delayed(const Duration(milliseconds: 45), () {
+              if (mounted && gen == _gen && _skip) _advance();
+            });
+          } else {
+            sound.playVoice(r.voice);
+            if (_auto) _autoNext(gen, r.voice, r.text.length);
+          }
           _saveNow();
           return;
         }
         if (r is ChoiceReq) {
           sound.stopVoice();
-          setState(() => _choice = r);
+          setState(() {
+            _choice = r;
+            _skip = false;
+          });
           return;
         }
         if (r is SceneEnd) {
@@ -835,6 +894,135 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     final i = widget.scenes.indexOf(eng.scene);
     if (i >= 0 && i + 1 < widget.scenes.length) return widget.scenes[i + 1];
     return null;
+  }
+
+  // ---- オート・スキップ・既読 ----
+  bool _auto = false;
+  bool _skip = false;
+  bool _color = false;
+  int _gen = 0;
+  final Set<String> _read = {};
+  int _readDirty = 0;
+
+  Future<void> _loadRead() async {
+    final l = (await SharedPreferences.getInstance()).getStringList('readlines');
+    if (l != null) _read.addAll(l);
+  }
+
+  void _saveRead() {
+    _readDirty = 0;
+    final l = _read.toList();
+    SharedPreferences.getInstance().then((sp) => sp.setStringList('readlines', l));
+  }
+
+  Future<void> _autoNext(int gen, int voice, int len) async {
+    await Future.delayed(const Duration(milliseconds: 400));
+    if (voice > 0) {
+      while (mounted && gen == _gen && sound.voice.playing) {
+        await Future.delayed(const Duration(milliseconds: 150));
+      }
+    }
+    final ms = (Prefs.autoWait * 1000 + (voice > 0 ? 0 : len * 60)).round();
+    await Future.delayed(Duration(milliseconds: ms));
+    if (mounted && gen == _gen && _auto && _choice == null) _advance();
+  }
+
+  void _toggleAuto() {
+    setState(() {
+      _auto = !_auto;
+      _skip = false;
+    });
+    if (_auto && !_busy && _choice == null) _autoNext(++_gen, 0, 0);
+  }
+
+  void _toggleSkip() {
+    setState(() {
+      _skip = !_skip;
+      _auto = false;
+    });
+    if (_skip && !_busy && _choice == null) _advance();
+  }
+
+  // 操作パネルのボタン: (名前, x, y)
+  static const _panelBtns = [
+    ('rev', 19.0, 0.0), ('bak', 19.0, 18.0), ('fow', 19.0, 36.0), ('next', 19.0, 54.0),
+    ('auto', 19.0, 72.0), ('skip', 0.0, 72.0), ('hide', 0.0, 90.0), ('voc', 19.0, 90.0),
+  ];
+  String _panelPress = '';
+
+  void _panelTap(Offset p) {
+    String? best;
+    var bd = 1e9;
+    for (final b in _panelBtns) {
+      final dx = p.dx - (b.$2 + 8), dy = p.dy - (b.$3 + 8);
+      final d = dx * dx + dy * dy;
+      if (d < bd) {
+        bd = d;
+        best = b.$1;
+      }
+    }
+    if (best == null) return;
+    setState(() => _panelPress = best!);
+    Future.delayed(const Duration(milliseconds: 150), () {
+      if (mounted) setState(() => _panelPress = '');
+    });
+    switch (best) {
+      case 'rev':
+      case 'bak':
+        _showLog();
+      case 'fow':
+      case 'next':
+        if (_auto || _skip) {
+          setState(() {
+            _auto = false;
+            _skip = false;
+          });
+        }
+        _advance();
+      case 'auto':
+        _toggleAuto();
+      case 'skip':
+        _toggleSkip();
+      case 'hide':
+        setState(() => _hideWindow = true);
+      case 'voc':
+        sound.voice.seek(Duration.zero).then((_) => sound.voice.play());
+    }
+  }
+
+  Widget _panelImg(String layer, double x, double y) {
+    final key = 'compane.lwg#$layer';
+    return Positioned(
+      left: x,
+      top: y,
+      child: FutureBuilder<ui.Image?>(
+        future: images.get('grps', key),
+        initialData: images.peek('grps', key),
+        builder: (_, snap) {
+          final im = snap.data;
+          if (im == null) return const SizedBox.shrink();
+          return RawImage(image: im, width: im.width.toDouble(), height: im.height.toDouble());
+        },
+      ),
+    );
+  }
+
+  Widget _panel() {
+    bool on(String n) => n == _panelPress || (n == 'auto' && _auto) || (n == 'skip' && _skip);
+    return Positioned(
+      left: 668,
+      top: 462,
+      width: 44,
+      height: 115,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (e) => _panelTap(e.localPosition - const Offset(4, 4)),
+        child: Stack(clipBehavior: Clip.none, children: [
+          _panelImg('slide_lev', 5, 5),
+          for (final b in _panelBtns) _panelImg(on(b.$1) ? '${b.$1}_f' : b.$1, b.$2 + 4, b.$3 + 4),
+        ]),
+      ),
+    );
   }
 
   void _pick(int i) {
@@ -934,29 +1122,31 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         ),
       ));
     }
+    // 文字の窓（原作 0x5a/0x5b/0x60/0x64: 窓 616×158 を (104,426)、文字は +30,+30 の 480×120、24px、白）
     if (!_hideWindow && _veil < 0.5) {
       children.add(Positioned(
-        left: 20,
-        right: 20,
-        bottom: 12,
-        height: 150,
+        left: 104,
+        top: 426,
+        width: 616,
+        height: 158,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+          padding: const EdgeInsets.fromLTRB(30, 24, 22, 8),
           decoration: BoxDecoration(
-            color: const Color(0xCC101828),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: const Color(0x667AA0E8)),
+            color: const Color(0xC8101828),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0x887AA0E8), width: 1.5),
           ),
           child: Text(_text,
-              style: const TextStyle(fontSize: 22, height: 1.45, color: Colors.white)),
+              style: TextStyle(
+                  fontSize: 24, height: 1.3, color: _color ? const Color(0xFF9FDBFF) : Colors.white)),
         ),
       ));
       if (_name.isNotEmpty) {
         children.add(Positioned(
-          left: 36,
-          bottom: 150,
+          left: 118,
+          top: 392,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
             decoration: BoxDecoration(
               color: const Color(0xE03A5BA8),
               borderRadius: BorderRadius.circular(6),
@@ -965,34 +1155,51 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
           ),
         ));
       }
+      // 操作パネル（grps.xfl compane.lwg、原作 0x5d で (672,466)）
+      if (_choice == null) children.add(_panel());
     }
     final c = _choice;
     if (c != null) {
-      children.add(Positioned.fill(
-        child: Container(
-          color: const Color(0x88000000),
-          alignment: Alignment.center,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (c.prompt.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Text(c.prompt, style: const TextStyle(fontSize: 22, color: Colors.white70)),
+      // 選択肢（grps.xfl selmap01.lwg: 見出し (54,128) 569×58、選択肢 (110,187+59k) 580×58、文字は +50,+21）
+      children.add(const Positioned.fill(child: ColoredBox(color: Color(0x66000000))));
+      if (c.prompt.isNotEmpty) {
+        children.add(Positioned(
+          left: 54,
+          top: 128,
+          width: 569,
+          height: 58,
+          child: Container(
+            padding: const EdgeInsets.only(left: 30),
+            alignment: Alignment.centerLeft,
+            decoration: BoxDecoration(color: const Color(0xD0302040), borderRadius: BorderRadius.circular(8)),
+            child: Text(c.prompt, style: const TextStyle(fontSize: 22, color: Colors.white)),
+          ),
+        ));
+      }
+      final n = c.options.length;
+      for (var i = 0; i < n; i++) {
+        final y = n <= 5 ? 187.0 + 59 * i : 130.0 + 470 / n * i;
+        children.add(Positioned(
+          left: 110,
+          top: y,
+          width: 580,
+          height: n <= 5 ? 56 : 470 / n - 4,
+          child: GestureDetector(
+            onTap: () => _pick(i),
+            child: Container(
+              padding: const EdgeInsets.only(left: 50, right: 20),
+              alignment: Alignment.centerLeft,
+              decoration: BoxDecoration(
+                color: const Color(0xE0182238),
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(color: const Color(0xAAF0A0C8), width: 2),
               ),
-            for (var i = 0; i < c.options.length; i++)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: SizedBox(
-                  width: 560,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-                    onPressed: () => _pick(i),
-                    child: Text(c.options[i], style: const TextStyle(fontSize: 20)),
-                  ),
-                ),
-              ),
-          ]),
-        ),
-      ));
+              child: Text(c.options[i],
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, color: Colors.white)),
+            ),
+          ),
+        ));
+      }
     }
     return SizedBox(width: stageW, height: stageH, child: Stack(clipBehavior: Clip.hardEdge, children: children));
   }
@@ -1006,6 +1213,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
+              if (_auto || _skip) {
+                setState(() {
+                  _auto = false;
+                  _skip = false;
+                });
+                _gen++;
+                return;
+              }
               if (_hideWindow) {
                 setState(() => _hideWindow = false);
               } else if (_ended && widget.calendar) {
@@ -1098,6 +1313,17 @@ class CalendarPage extends StatefulWidget {
 
 class _CalendarPageState extends State<CalendarPage> {
   late final ImageStore images = ImageStore(widget.game, keep: 160);
+  late final Sound sound = Sound(widget.game);
+  List<int>? _help; // 初めて開いたときの説明（grpe 8004・8005、var7982）
+
+  /// 原作 0520: BGM は BGM鑑賞の鍵の曲（無ければ Track04）、押したら SE 3435、日を開いたら 3434
+  Future<void> _music() async {
+    final g = await loadGlobals();
+    await sound.playBgm(calendarTrack(g));
+    if ((g[7982] ?? 0) == 0 && mounted && _help == null) {
+      setState(() => _help = [8004, 8005]);
+    }
+  }
   Map<int, CalMonth> _months = {};
   int _month = 4;
   CalDay? _open;
@@ -1132,6 +1358,7 @@ class _CalendarPageState extends State<CalendarPage> {
 
   @override
   void dispose() {
+    sound.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -1159,11 +1386,14 @@ class _CalendarPageState extends State<CalendarPage> {
       _open = null;
       _busy = false;
     });
+    _music();
   }
 
   Future<void> _playWith({int? scene, Map<String, dynamic>? save}) async {
     final g = await loadGlobals();
     if (!mounted) return;
+    await sound.bgm.stop();
+    sound.resetBgm();
     final r = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(
@@ -1226,6 +1456,20 @@ class _CalendarPageState extends State<CalendarPage> {
   }
 
   void _tapStage(Offset p) {
+    final h = _help;
+    if (h != null) {
+      sound.playSe(1);
+      if (h.length > 1) {
+        setState(() => _help = h.sublist(1));
+      } else {
+        setState(() => _help = null);
+        loadGlobals().then((g) {
+          g[7982] = 1;
+          saveGlobals(g);
+        });
+      }
+      return;
+    }
     final open = _open;
     if (open != null) {
       // 題名を押した？（重なっているので、押した高さに一番近いもの）
@@ -1240,6 +1484,7 @@ class _CalendarPageState extends State<CalendarPage> {
           best = i;
         }
       }
+      sound.playSe(3435);
       if (best != null) {
         _playWith(scene: open.scenes[best].scene);
       } else {
@@ -1253,7 +1498,10 @@ class _CalendarPageState extends State<CalendarPage> {
         final x = 22.0 + 64 * i;
         if (p.dx >= x && p.dx < x + 64) {
           final mo = months[i];
-          if ((_months[mo]?.days.isNotEmpty ?? false) && mo != _month) setState(() => _month = mo);
+          if ((_months[mo]?.days.isNotEmpty ?? false) && mo != _month) {
+            sound.playSe(3435);
+            setState(() => _month = mo);
+          }
           return;
         }
       }
@@ -1270,6 +1518,7 @@ class _CalendarPageState extends State<CalendarPage> {
       if (x.cell == cell) d = x;
     }
     if (d == null) return;
+    sound.playSe(3434);
     setState(() {
       _open = d;
       _openDate = dateImage(widget.game, _month, cell);
@@ -1335,6 +1584,7 @@ class _CalendarPageState extends State<CalendarPage> {
                                 _pic('grpo_sys3', open.scenes[i].scene + (open.scenes[i].isNew ? 0 : 5000),
                                     titlePos[i].$1, titlePos[i].$2),
                             ],
+                            if (_help != null) _pic('grpe', _help!.first, 0, 0),
                           ]),
                         ),
                       ),
@@ -1493,11 +1743,7 @@ class _TitleScreenState extends State<TitleScreen> {
 
   bool get _cleared => (_g[7991] ?? 0) != 0;
 
-  /// タイトルの曲（BGM鑑賞で鍵のボタンを押した曲。無ければ Track03）
-  int get _titleTrack {
-    final k = _g[7987] ?? 0;
-    return k >= 1 && k <= musicTracks.length ? musicTracks[k - 1] : 3;
-  }
+  int get _titleTrack => 3;
 
   int get _bg {
     if (_cleared) return 9103;
@@ -2205,4 +2451,53 @@ class WipePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(WipePainter o) => o.t != t || o.mask != mask || o.image != image || o.color != color || o.out != out;
+}
+
+int calendarTrack(Map<int, int> g) {
+  final k = g[7987] ?? 0;
+  if (k >= 3 && k <= 13) return k;
+  if (k == 1) return 21;
+  if (k == 2) return 22;
+  if (k == 14 || k == 15) return 23;
+  return 4;
+}
+
+/// 音量とオートの速さ
+class SettingsPanel extends StatefulWidget {
+  const SettingsPanel({super.key});
+  @override
+  State<SettingsPanel> createState() => _SettingsPanelState();
+}
+
+class _SettingsPanelState extends State<SettingsPanel> {
+  Widget _row(String label, double v, double min, double max, String Function(double) show, ValueChanged<double> f) {
+    return Row(children: [
+      SizedBox(width: 110, child: Text(label)),
+      Expanded(
+        child: Slider(
+          value: v.clamp(min, max),
+          min: min,
+          max: max,
+          onChanged: (x) => setState(() => f(x)),
+          onChangeEnd: (_) => Prefs.save(),
+        ),
+      ),
+      SizedBox(width: 56, child: Text(show(v), textAlign: TextAlign.right)),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String pct(double v) => '${(v * 100).round()}%';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('音量・オート', style: TextStyle(color: Colors.white70)),
+        _row('BGM', Prefs.bgm, 0, 1, pct, (x) => Prefs.bgm = x),
+        _row('効果音', Prefs.se, 0, 1, pct, (x) => Prefs.se = x),
+        _row('ボイス', Prefs.voice, 0, 1, pct, (x) => Prefs.voice = x),
+        _row('オートの待ち', Prefs.autoWait, 0.3, 4, (v) => '${v.toStringAsFixed(1)}秒', (x) => Prefs.autoWait = x),
+      ]),
+    );
+  }
 }

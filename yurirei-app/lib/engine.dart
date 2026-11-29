@@ -56,7 +56,9 @@ class Line {
   final int voice;
   final int pos;
   final bool append;
-  const Line(this.name, this.text, this.voice, this.pos, {this.append = false});
+  /// 色付きの文（台本の ^c8、ケータイのメール文）
+  final bool color;
+  const Line(this.name, this.text, this.voice, this.pos, {this.append = false, this.color = false});
 }
 
 class ChoiceReq {
@@ -205,7 +207,8 @@ class Engine {
       }
       switch (op) {
         case 0x51:
-          return Line(cleanText(gsc.str(a[4])), cleanText(gsc.str(a[5])), a[1], ins.pos);
+          final raw = gsc.str(a[5]);
+          return Line(cleanText(gsc.str(a[4])), cleanText(raw), a[1], ins.pos, color: raw.contains('^c'));
         case 0x52:
           return Line('', cleanText(gsc.str(a[4])), 0, ins.pos, append: true);
         case 0x0E:
