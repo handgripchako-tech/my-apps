@@ -755,6 +755,10 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       r.closeMessage();
       return;
     }
+    if (r.choices != null) {
+      r.choose(r.choiceIdx);
+      return;
+    }
     r.press(ok: true);
     if (!r.busy) _action();
   }
@@ -934,9 +938,12 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
                   for (var i = 0; i < r.choices!.length; i++)
                     InkWell(
                       onTap: () => r.choose(i),
-                      child: Padding(
+                      child: Container(
+                        color: i == r.choiceIdx ? Colors.white24 : null,
+                        child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 10),
                         child: Text(plainText(r.choices![i]), style: const TextStyle(fontSize: 18)),
+                      ),
                       ),
                     ),
                 ]),
@@ -964,7 +971,13 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         ),
         Positioned(left: 24, bottom: 24, child: _DPad(onDir: (d) {
           holdDir = d;
-          if (d != null) rt?.press(dir: d);
+          final r = rt;
+          if (d != null && r != null && r.choices != null && (d == 8 || d == 2)) {
+            final n = r.choices!.length;
+            setState(() => r.choiceIdx = (r.choiceIdx + (d == 2 ? 1 : -1) + n) % n);
+            return;
+          }
+          if (d != null) r?.press(dir: d);
         })),
         Positioned(right: 24, bottom: 110, child: _key('決定', 40, holdOk, _ok)),
         Positioned(right: 110, bottom: 40, child: _key('キャンセル', 34, holdCancel, _cancel)),

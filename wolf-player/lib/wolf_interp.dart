@@ -166,6 +166,7 @@ class WolfRuntime {
   String? message;
   List<String>? choices;
   int choiceCancel = -1;
+  int choiceIdx = 0;
 
   // 画面のシェイク・スクロール（画面側が描くときに足す）
   double shakeX = 0, shakeY = 0;
@@ -1180,6 +1181,7 @@ class WolfRuntime {
         choices = [for (final s in st) expand(s, fr)];
         final opt = arg(0);
         choiceCancel = (opt >> 4) & 0x0f;
+        choiceIdx = 0;
         t.waiting = 'choice';
         t.choiceAt = i;
         return;
