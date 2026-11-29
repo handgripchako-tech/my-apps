@@ -93,6 +93,8 @@ class Engine {
 
   int bg = 0;
   final List<int> sprites = List<int>.filled(5, 0);
+  /// 層 10 の重ね絵（grpo、視点切り替えの印 9001〜9016 など。0 = なし）
+  int overlay = 0;
   int bgm = 0;
   int seRequest = 0;
   /// 台詞なしで鳴らすボイス（0x42、演出の途中）
@@ -276,6 +278,32 @@ class Engine {
           bgm = a[0];
         case 0x3E:
           seRequest = a[0];
+        case 0x1E:
+          // 絵を層に直接置く [層, 絵, x, y, ...]。変数で渡す形はサブルーチン側（_sub）で扱う
+          if (a.length >= 2 && a[1] < 65536 && a[0] < 65536) {
+            if (a[0] == 10) {
+              overlay = a[1];
+            } else if (a[0] >= 11 && a[0] <= 15) {
+              sprites[a[0] - 11] = a[1];
+            }
+          }
+        case 0x24:
+          // 層を消す [層, ?]（0 = 立ち絵と重ね絵を全部）
+          if (a.isNotEmpty && a[0] < 65536) {
+            if (a[0] == 0) {
+              overlay = 0;
+              for (var i = 0; i < 5; i++) {
+                sprites[i] = 0;
+              }
+            } else if (a[0] == 10) {
+              overlay = 0;
+            } else if (a[0] >= 11 && a[0] <= 15) {
+              sprites[a[0] - 11] = 0;
+            }
+          }
+        case 0x44:
+          // 演出を見せる間（視点切り替えの印など）
+          return const BgHold(70);
         case 0x0D:
           // n コマ待つ
           if (a.isNotEmpty && a[0] > 0 && a[0] < 600) return BgHold(a[0]);

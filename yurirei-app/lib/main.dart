@@ -640,6 +640,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
 
   ui.Image? _bgImg;
   final List<ui.Image?> _spImg = List.filled(5, null);
+  int _shownOv = 0;
+  ui.Image? _ovImg;
+  Duration _ovDur = Duration.zero;
   int _shownBg = -1;
   final List<int> _shownSp = List.filled(5, -1);
 
@@ -774,6 +777,17 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     eng.fxMask = 0;
     final mask = !fast && bgChanged && maskNo > 0 && _bgImg != null ? await _mask(maskNo) : null;
 
+    // 層 10 の重ね絵（視点切り替えの印など、grpo）
+    if (eng.overlay != _shownOv) {
+      final id = eng.overlay;
+      final im = id > 0 ? await images.get('grpo', '${num4(id)}.wcg') : null;
+      if (!mounted) return;
+      setState(() {
+        _shownOv = id;
+        _ovImg = im;
+        _ovDur = Duration(milliseconds: fast ? 0 : (fxMs > 0 ? fxMs : 16 * frameMs));
+      });
+    }
     // 新しい絵を先に読み込んでおく
     final bgId = eng.bg;
     final sp = [for (var i = 0; i < 5; i++) eng.sprites[i]];
@@ -1247,6 +1261,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         ),
       ));
     }
+    children.add(Positioned.fill(
+      child: AnimatedSwitcher(
+        duration: _ovDur,
+        layoutBuilder: _fadeLayout,
+        child: _ovImg == null
+            ? const SizedBox.expand(key: ValueKey('ov-none'))
+            : RawImage(key: ObjectKey(_ovImg), image: _ovImg, fit: BoxFit.fill),
+      ),
+    ));
     children.add(Positioned.fill(
       child: IgnorePointer(
         child: AnimatedOpacity(
