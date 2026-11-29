@@ -330,10 +330,18 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   bool loadingMap = false;
   final Map<String, CharSheet?> sheets = {};
 
-  // プレイヤー
-  int px = 0, py = 0, dir = 2;
-  double offX = 0, offY = 0; // 移動中のずれ（ピクセル）
-  int walkFrame = 0, walkCount = 0;
+  // プレイヤー（位置は実行側の hero が持つ）
+  WActor get hero => rt!.hero;
+  int get px => hero.x;
+  set px(int v) => hero.x = v;
+  int get py => hero.y;
+  set py(int v) => hero.y = v;
+  int get dir => hero.dir;
+  set dir(int v) => hero.dir = v;
+  double get offX => hero.ox * chip;
+  set offX(double v) => hero.ox = v / chip;
+  double get offY => hero.oy * chip;
+  set offY(double v) => hero.oy = v / chip;
   int? holdDir;
   bool noclip = false;
   bool dash = false;
@@ -393,30 +401,39 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       }
       return 0;
     }
-    final m = map;
-    if (m == null) return 0;
-    for (final e in m.events) {
-      if (e.id != who) continue;
-      switch (field) {
-        case 0:
-          return e.x;
-        case 1:
-          return e.y;
-        case 2:
-          return e.x * 2;
-        case 3:
-          return e.y * 2;
-        case 5:
-          return rt?.pageOf(e)?.dir ?? 2;
-        case 6:
-          return (e.x * cs + cs ~/ 2 - _camX).round();
-        case 7:
-          return (e.y * cs + cs - _camY).round();
-        case 10:
-          return e.id;
-      }
+    final a = rt?.actors[who];
+    if (a == null) return 0;
+    switch (field) {
+      case 0:
+        return a.x;
+      case 1:
+        return a.y;
+      case 2:
+        return a.x * 2;
+      case 3:
+        return a.y * 2;
+      case 5:
+        return a.dir;
+      case 6:
+        return ((a.x + a.ox) * cs + cs ~/ 2 - _camX).round();
+      case 7:
+        return ((a.y + a.oy) * cs + cs - _camY).round();
+      case 10:
+        return a.id;
+      case 17:
+        return a.moving ? 1 : 0;
     }
     return 0;
+  }
+
+  @override
+  bool tilePassable(int x, int y) => !_tileBlocked(x, y);
+
+  @override
+  String charGraphic(int n) {
+    final t = game.sysDb?.types;
+    if (t == null || t.length < 9) return '';
+    return t[8].strAt(n, 0);
   }
 
   @override
@@ -479,11 +496,11 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       autoImgs = autos;
       chip = b != null ? b.width ~/ 8 : 32;
       mapName = m.$2.isEmpty ? m.$3 : m.$2;
-      px = (x ?? mp.width ~/ 2).clamp(0, math.max(0, mp.width - 1));
-      py = (y ?? mp.height ~/ 2).clamp(0, math.max(0, mp.height - 1));
-      offX = offY = 0;
     });
     rt?.setMap(m.$1, mp);
+    px = (x ?? mp.width ~/ 2).clamp(0, math.max(0, mp.width - 1));
+    py = (y ?? mp.height ~/ 2).clamp(0, math.max(0, mp.height - 1));
+    offX = offY = 0;
   }
 
   Future<CharSheet?> _sheet(String g) async {
@@ -516,27 +533,37 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   }
 
   // --- 通行判定（簡易）
+  /// タイルだけの通行判定: いちばん上の（空でない）チップの設定で決める。
+  /// 「主人公より上に表示」(0x10) と「下のレイヤーに依存」(0x200) のチップは下を見る。
+  bool _tileBlocked(int x, int y) {
+    final m = map;
+    if (m == null) return true;
+    if (x < 0 || y < 0 || x >= m.width || y >= m.height) return true;
+    final t = ts;
+    if (t == null || m.tiles == null) return false;
+    for (var l = m.layers - 1; l >= 0; l--) {
+      final v = m.tile(l, x, y);
+      if (v == 0 || v == 100000) continue;
+      final f = t.flagOf(v);
+      if ((f & 0x210) != 0) continue;
+      return (f & 0x0F) == 0x0F;
+    }
+    return false;
+  }
+
   bool _blocked(int x, int y) {
     final m = map;
     if (m == null) return true;
     if (x < 0 || y < 0 || x >= m.width || y >= m.height) return true;
     if (noclip) return false;
-    final t = ts;
-    if (t != null && m.tiles != null) {
-      for (var l = m.layers - 1; l >= 0; l--) {
-        final v = m.tile(l, x, y);
-        if (v == 0 || v == 100000) continue;
-        final f = t.flagOf(v);
-        if ((f & 0x0F) == 0x0F) return true;
-        if ((f & 0x10) != 0) break; // 下のレイヤーを見ない設定（推定）
-      }
-    }
+    if (_tileBlocked(x, y)) return true;
     final r = rt;
     if (r != null) {
       for (final e in m.events) {
-        if (e.x != x || e.y != y || r.erased.contains(e.id)) continue;
+        final a = r.actors[e.id];
+        if (a == null || a.x != x || a.y != y || a.through || r.erased.contains(e.id)) continue;
         final p = r.pageOf(e);
-        if (p != null && p.graphic.isNotEmpty && p.trigger != 3) return true;
+        if (p != null && (a.graphic ?? p.graphic).isNotEmpty && p.trigger != 3) return true;
       }
     }
     return false;
@@ -550,7 +577,8 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     final fy = py + (dir == 8 ? -1 : dir == 2 ? 1 : 0);
     for (final (x, y) in [(px, py), (fx, fy)]) {
       for (final e in m.events) {
-        if (e.x != x || e.y != y || r.erased.contains(e.id)) continue;
+        final a = r.actors[e.id];
+        if (a == null || a.x != x || a.y != y || r.erased.contains(e.id)) continue;
         final p = r.pageOf(e);
         if (p != null && p.trigger == 0 && p.cmds.length > 1) {
           r.startEvent(e, p);
@@ -565,7 +593,8 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     final r = rt, m = map;
     if (r == null || m == null) return false;
     for (final e in m.events) {
-      if (e.x != x || e.y != y || r.erased.contains(e.id)) continue;
+      final a = r.actors[e.id];
+      if (a == null || a.x != x || a.y != y || r.erased.contains(e.id)) continue;
       final p = r.pageOf(e);
       if (p != null && (p.trigger == 3 || p.trigger == 4) && p.cmds.length > 1) {
         r.startEvent(e, p);
@@ -603,38 +632,30 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     }
     r.heldOk = holdOk;
     r.heldCancel = holdCancel;
-    // 主人公の移動（イベント中は止める）
-    if (map != null) {
-      final speed = (dash ? 8.0 : 4.0) * chip / 32;
-      if (offX != 0 || offY != 0) {
-        offX = (offX > 0 ? math.max(0.0, offX - speed) : math.min(0.0, offX + speed)).toDouble();
-        offY = (offY > 0 ? math.max(0.0, offY - speed) : math.min(0.0, offY + speed)).toDouble();
-        if (++walkCount % 8 == 0) walkFrame = (walkFrame + 1) % 4;
-        if (offX == 0 && offY == 0 && !r.busy) _touch(px, py);
-      } else if (holdDir != null && !r.busy) {
-        final d = holdDir!;
-        dir = d;
-        final nx = px + (d == 4 ? -1 : d == 6 ? 1 : 0);
-        final ny = py + (d == 8 ? -1 : d == 2 ? 1 : 0);
-        if (!_blocked(nx, ny)) {
-          px = nx;
-          py = ny;
-          offX = (d == 4 ? 1 : d == 6 ? -1 : 0) * chip.toDouble();
-          offY = (d == 8 ? 1 : d == 2 ? -1 : 0) * chip.toDouble();
-        } else {
-          _touch(nx, ny);
-        }
-      } else if (walkFrame != 0) {
-        walkFrame = 0;
+    // 主人公の移動（イベント中は止める。移動は実行側が進める）
+    final h = r.hero;
+    if (map != null && !h.moving && h.route == null && holdDir != null && !r.busy) {
+      final d = holdDir!;
+      h.dir = d;
+      h.step = dash ? 0.25 : 0.125;
+      final nx = h.x + (d == 4 ? -1 : d == 6 ? 1 : 0);
+      final ny = h.y + (d == 8 ? -1 : d == 2 ? 1 : 0);
+      if (!_blocked(nx, ny)) {
+        h.x = nx;
+        h.y = ny;
+        h.ox = -(nx - (nx - (d == 4 ? -1 : d == 6 ? 1 : 0))).toDouble();
+        h.oy = -(ny - (ny - (d == 8 ? -1 : d == 2 ? 1 : 0))).toDouble();
+      } else {
+        _touch(nx, ny);
       }
+    } else if (!h.moving && h.route == null && h.anim != 0) {
+      h.anim = 0;
     }
     r.update();
-    final pp = r.pendingPos;
-    if (pp != null) {
-      r.pendingPos = null;
-      px = pp.$1;
-      py = pp.$2;
-      offX = offY = 0;
+    if (r.hero.arrived && !r.busy && r.hero.route == null) _touch(r.hero.x, r.hero.y);
+    if (r.tilesChanged) {
+      r.tilesChanged = false;
+      chunks.clear();
     }
     final pm = r.pendingMap;
     if (pm != null && !loadingMap) {
@@ -697,8 +718,9 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
 
   // --- 描画用: 16x16 タイルのかたまりを画像にしてためておく
   static const chunkTiles = 16;
-  ui.Image? chunk(int cx, int cy) {
-    final key = cx * 100000 + cy;
+  /// upper: 「主人公より上に表示」のチップだけを描いたもの
+  ui.Image? chunk(int cx, int cy, {bool upper = false}) {
+    final key = cx * 100000 + cy + (upper ? 50000 : 0);
     final c = chunks[key];
     if (c != null) return c;
     final m = map, b = baseImg;
@@ -713,6 +735,10 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           final x = cx * chunkTiles + tx, y = cy * chunkTiles + ty;
           if (x >= m.width || y >= m.height) continue;
           final v = m.tile(l, x, y);
+          if (v == 0 || v == 100000) continue;
+          final tsx = ts;
+          final up = tsx != null && (tsx.flagOf(v) & 0x10) != 0;
+          if (up != upper) continue;
           final dx = tx * cs, dy = ty * cs;
           if (v >= 100000) {
             if (v == 100000) continue;
@@ -960,29 +986,42 @@ class _MapPainter extends CustomPainter {
         for (final e in m.events) {
           if (r.erased.contains(e.id)) continue;
           final pg = r.pageOf(e);
-          if (pg == null || pg.graphic.isEmpty) continue;
-          final sh = s.sheetNow(pg.graphic);
+          final a = r.actors[e.id];
+          if (pg == null || a == null) continue;
+          final gfx = a.graphic ?? pg.graphic;
+          if (gfx.isEmpty) continue;
+          final sh = s.sheetNow(gfx);
           if (sh == null) continue;
-          final d = pg.dir;
-          items.add((e.y.toDouble(), () {
-            final src = sh.src(d, 1);
-            final dst = Rect.fromLTWH(e.x * cs + cs / 2 - sh.cw / 2, e.y * cs + cs - sh.ch, sh.cw, sh.ch);
-            canvas.drawImageRect(sh.img, src, dst, p..color = Color.fromRGBO(255, 255, 255, pg.opacity / 255));
+          final ex = (a.x + a.ox) * cs, ey = (a.y + a.oy) * cs;
+          final fr = a.pattern >= 0 ? a.pattern : (a.moving ? const [1, 0, 1, 2][a.anim] : pg.frame);
+          final d = a.dir;
+          final op = (a.opacity * pg.opacity / 255) / 255;
+          items.add((a.y + a.oy, () {
+            final src = sh.src(d, fr);
+            final dst = Rect.fromLTWH(ex + cs / 2 - sh.cw / 2, ey + cs - sh.ch, sh.cw, sh.ch);
+            canvas.drawImageRect(sh.img, src, dst, p..color = Color.fromRGBO(255, 255, 255, op.clamp(0.0, 1.0)));
           }));
         }
-        final pl = s.sheetNow(r.heroGraphic);
+        final h = r.hero;
+        final pl = s.sheetNow(h.graphic ?? r.heroGraphic);
         if (pl != null) {
-          final f = const [1, 0, 1, 2][s.walkFrame];
-          items.add((s.py + s.offY / cs, () {
-            final src = pl.src(s.dir, f);
+          final f = h.pattern >= 0 ? h.pattern : const [1, 0, 1, 2][h.anim];
+          items.add((h.y + h.oy, () {
+            final src = pl.src(h.dir, f);
             final dst = Rect.fromLTWH(pxp - pl.cw / 2, pyp + cs / 2 - pl.ch, pl.cw, pl.ch);
-            canvas.drawImageRect(pl.img, src, dst, p..color = Colors.white);
+            canvas.drawImageRect(pl.img, src, dst, p..color = Color.fromRGBO(255, 255, 255, (h.opacity / 255).clamp(0.0, 1.0)));
           }));
         }
       }
       items.sort((a, b) => a.$1.compareTo(b.$1));
       for (final it in items) {
         it.$2();
+      }
+      for (var cx = math.max(0, c0x); cx <= c1x; cx++) {
+        for (var cy = math.max(0, c0y); cy <= c1y; cy++) {
+          final img = s.chunk(cx, cy, upper: true);
+          if (img != null) canvas.drawImage(img, Offset(cx * chunkPx, cy * chunkPx), Paint()..filterQuality = FilterQuality.none);
+        }
       }
       canvas.restore();
     }

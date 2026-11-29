@@ -11,6 +11,10 @@ abstract class WolfHost {
   Future<String?> readText(String path);
   /// 主人公の情報（0 X / 1 Y / 5 向き など）。who: -1 主人公、0以上 マップイベント
   int charInfo(int who, int field);
+  /// タイルの通行判定（キャラは見ない）
+  bool tilePassable(int x, int y);
+  /// キャラクター画像の番号 → ファイル名
+  String charGraphic(int n);
   /// マップの幅・高さ
   int get mapWidth;
   int get mapHeight;
@@ -58,6 +62,7 @@ class WThread {
   int keyVar = -1, keyWord = 0;
   // 選択肢
   int choiceAt = -1;
+  WActor? moveWho;
   final int evid;
   final int ceid;
   WThread({this.evid = -1, this.ceid = -1});
@@ -75,6 +80,27 @@ class WPic {
   int moveLeft = 0, moveTotal = 0;
   bool erasing = false;
   WPic(this.file, this.type, this.x, this.y, this.opacity, this.zoom, this.anchor, this.blend, this.divW, this.divH, this.pattern);
+}
+
+/// マップ上のキャラ（主人公・イベント）
+class WActor {
+  final int id; // -1 主人公
+  int x, y, dir;
+  double ox = 0, oy = 0; // 移動中の残り（タイル単位、0 に向かって減る）
+  double step = 0.125; // 1フレームで進む量（タイル）
+  int anim = 0, animCount = 0;
+  String? graphic; // 移動ルートで変えたとき
+  double opacity = 255;
+  int speed = 3;
+  bool through = false, fixedDir = false;
+  int pattern = -1;
+  List<RouteCmd>? route;
+  int ri = 0, rwait = 0, blockedFor = 0;
+  bool repeat = false, skip = false;
+  bool arrived = false;
+  WActor(this.id, this.x, this.y, this.dir);
+  bool get moving => ox != 0 || oy != 0;
+  bool get busy => moving || route != null;
 }
 
 class WolfRuntime {
@@ -102,6 +128,9 @@ class WolfRuntime {
 
   int mapId = -1;
   WolfMap? map;
+  final WActor hero = WActor(-1, 0, 0, 2);
+  bool tilesChanged = false;
+  final Map<int, WActor> actors = {};
   final Set<int> erased = {};
 
   // メッセージ・選択肢（画面が表示する）
@@ -119,7 +148,6 @@ class WolfRuntime {
 
   // マップ移動の依頼（画面が読み込み後に mapLoaded を呼ぶ）
   (int, int, int)? pendingMap;
-  (int, int)? pendingPos;
   bool ended = false;
   bool toTitle = false;
 
@@ -305,7 +333,182 @@ class WolfRuntime {
     mapThreads
       ..clear()
       ..addAll([for (final e in m.events) WThread(evid: e.id)]);
+    actors.clear();
+    for (final e in m.events) {
+      final p = pageOf(e) ?? (e.pages.isEmpty ? null : e.pages.first);
+      actors[e.id] = WActor(e.id, e.x, e.y, _dir8(p?.dir ?? 2));
+    }
+    hero.route = null;
+    hero.ox = hero.oy = 0;
   }
+
+  static int _dir8(int d) => (d >= 1 && d <= 9) ? d : 2;
+
+  WActor? actorOf(int who, WFrame? fr) {
+    if (who == -1) return hero;
+    if (who == -2) who = fr?.evid ?? -1;
+    if (who >= 1000000) who = get(who, fr);
+    if (who == -1) return hero;
+    return actors[who];
+  }
+
+  bool _canGo(WActor a, int nx, int ny) {
+    if (a.through) return true;
+    final m = map;
+    if (m == null || nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) return false;
+    if (!host.tilePassable(nx, ny)) return false;
+    if (a.id != -1 && hero.x == nx && hero.y == ny) return false;
+    for (final o in actors.values) {
+      if (identical(o, a) || o.through || erased.contains(o.id) || o.x != nx || o.y != ny) continue;
+      final e = m.events.where((e) => e.id == o.id).firstOrNull;
+      final p = e == null ? null : pageOf(e);
+      if (p != null && p.graphic.isNotEmpty) return false;
+    }
+    return true;
+  }
+
+  static const _dx = {1: -1, 2: 0, 3: 1, 4: -1, 6: 1, 7: -1, 8: 0, 9: 1};
+  static const _dy = {1: 1, 2: 1, 3: 1, 4: 0, 6: 0, 7: -1, 8: -1, 9: -1};
+
+  /// 1マス進む（できなければ false）
+  bool stepActor(WActor a, int d, {bool turn = true}) {
+    if (turn && !a.fixedDir) a.dir = d == 1 || d == 7 ? 4 : (d == 3 || d == 9 ? 6 : d);
+    final nx = a.x + (_dx[d] ?? 0), ny = a.y + (_dy[d] ?? 0);
+    if (!_canGo(a, nx, ny)) return false;
+    a.x = nx;
+    a.y = ny;
+    a.ox = -(_dx[d] ?? 0).toDouble();
+    a.oy = -(_dy[d] ?? 0).toDouble();
+    return true;
+  }
+
+  int _speedFrames(int sp) => const [64, 32, 24, 16, 8, 4, 2][sp.clamp(0, 6)];
+
+  void _updateActors() {
+    for (final a in [hero, ...actors.values]) {
+      a.arrived = false;
+      if (a.moving) {
+        final st = a.route != null || a.id != -1 ? 1 / _speedFrames(a.speed) : a.step;
+        a.ox = a.ox > 0 ? math.max(0.0, a.ox - st) : math.min(0.0, a.ox + st);
+        a.oy = a.oy > 0 ? math.max(0.0, a.oy - st) : math.min(0.0, a.oy + st);
+        if (++a.animCount % 8 == 0) a.anim = (a.anim + 1) % 4;
+        if (!a.moving) a.arrived = true;
+        continue;
+      }
+      if (a.route == null) {
+        if (a.anim != 0 && a.id != -1) a.anim = 0;
+        continue;
+      }
+      if (a.rwait > 0) {
+        a.rwait--;
+        continue;
+      }
+      _routeStep(a);
+    }
+  }
+
+  void _routeStep(WActor a) {
+    final r = a.route!;
+    if (a.ri >= r.length) {
+      if (a.repeat && r.isNotEmpty) {
+        a.ri = 0;
+      } else {
+        a.route = null;
+        return;
+      }
+    }
+    final c = r[a.ri];
+    var done = true;
+    int arg(int k) => k < c.args.length ? c.args[k] : 0;
+    switch (c.id) {
+      case 0:
+      case 1:
+      case 2:
+      case 3:
+      case 4:
+      case 5:
+      case 6:
+      case 7:
+        const ds = [2, 4, 6, 8, 1, 3, 7, 9];
+        done = stepActor(a, ds[c.id]);
+      case 8:
+      case 9:
+      case 10:
+      case 11:
+        a.dir = const [2, 4, 6, 8][c.id - 8];
+      case 12:
+      case 13:
+      case 14:
+      case 15:
+        a.dir = const [1, 3, 7, 9][c.id - 12];
+      case 16:
+        done = stepActor(a, const [2, 4, 6, 8][rnd.nextInt(4)]) || true;
+      case 17:
+      case 18:
+        final dx = hero.x - a.x, dy = hero.y - a.y;
+        int d = dx.abs() > dy.abs() ? (dx > 0 ? 6 : 4) : (dy > 0 ? 2 : 8);
+        if (c.id == 18) d = 10 - d;
+        done = stepActor(a, d);
+      case 19:
+        done = stepActor(a, a.dir);
+      case 20:
+        done = stepActor(a, 10 - a.dir, turn: false);
+      case 22:
+        a.dir = const {2: 4, 4: 8, 8: 6, 6: 2}[a.dir] ?? 2;
+      case 23:
+        a.dir = const {2: 6, 6: 8, 8: 4, 4: 2}[a.dir] ?? 2;
+      case 24:
+      case 25:
+        a.dir = const [2, 4, 6, 8][rnd.nextInt(4)];
+      case 26:
+      case 27:
+        final dx = hero.x - a.x, dy = hero.y - a.y;
+        int d = dx.abs() > dy.abs() ? (dx > 0 ? 6 : 4) : (dy > 0 ? 2 : 8);
+        a.dir = c.id == 27 ? 10 - d : d;
+      case 0x24:
+        a.fixedDir = true;
+      case 0x25:
+        a.fixedDir = false;
+      case 0x26:
+        a.through = true;
+      case 0x27:
+        a.through = false;
+      case 0x32:
+      case 0x33:
+      case 0x34:
+        a.pattern = c.id - 0x32;
+      case 0x38:
+      case 0x39:
+        a.pattern = c.id - 0x38 + 3;
+      case 0x1d:
+        a.speed = arg(0);
+      case 0x2c:
+        a.graphic = host.charGraphic(arg(0));
+      case 0x2d:
+        a.opacity = arg(0).toDouble();
+      case 0x2f:
+        a.rwait = arg(0);
+      case 0x15:
+        a.x += arg(0);
+        a.y += arg(1);
+      case 0x36:
+        final tx = arg(0), ty = arg(1);
+        if (a.x != tx || a.y != ty) {
+          final dx = tx - a.x, dy = ty - a.y;
+          final d = dx.abs() > dy.abs() ? (dx > 0 ? 6 : 4) : (dy > 0 ? 2 : 8);
+          if (stepActor(a, d)) return; // まだ着いていない: 同じ命令を続ける
+        }
+      default:
+        break;
+    }
+    if (!done && !a.skip) {
+      if (++a.blockedFor < 60) return;
+    }
+    a.blockedFor = 0;
+    a.ri++;
+  }
+
+  bool get anyMoving => hero.busy || actors.values.any((a) => a.route != null);
 
   EvPage? pageOf(MapEvent e) {
     for (var i = e.pages.length - 1; i >= 0; i--) {
@@ -363,6 +566,7 @@ class WolfRuntime {
   // 1フレーム分
   void update() {
     _updatePics();
+    _updateActors();
     if (pendingMap != null) return;
     _run(main);
     if (main.idle && message == null && choices == null && pendingMap == null && !ended) {
@@ -476,6 +680,10 @@ class WolfRuntime {
     if (t.wait > 0) {
       t.wait--;
       return;
+    }
+    if (t.waiting == 'move') {
+      if (t.moveWho != null ? t.moveWho!.route != null : anyMoving) return;
+      t.waiting = null;
     }
     if (t.waiting == 'key') {
       _pollKey(t);
@@ -832,6 +1040,38 @@ class WolfRuntime {
       case 130:
         _move(fr, a);
         if (pendingMap != null) t.waiting = 'map';
+        return;
+      case 201:
+        final who = actorOf(arg(0), fr);
+        if (who == null || c.route == null) return;
+        who.route = c.route;
+        who.ri = 0;
+        who.rwait = 0;
+        who.repeat = (c.moveFlags & 1) != 0;
+        who.skip = (c.moveFlags & 2) != 0;
+        if ((c.moveFlags & 4) != 0 && !who.repeat) {
+          t.waiting = 'move';
+          t.moveWho = who;
+        }
+        return;
+      case 202:
+        t.waiting = 'move';
+        t.moveWho = null;
+        return;
+      case 242:
+        final m = map;
+        final tiles = m?.tiles;
+        if (m == null || tiles == null) return;
+        final layer = g(arg(0)) - 1, x0 = g(arg(1)), y0 = g(arg(2)), w = g(arg(3)), h = g(arg(4)), chipv = g(arg(5));
+        final L = layer < 0 ? 0 : layer;
+        if (L >= m.layers) return;
+        for (var x = x0; x < x0 + w; x++) {
+          for (var y = y0; y < y0 + h; y++) {
+            if (x < 0 || y < 0 || x >= m.width || y >= m.height) continue;
+            tiles[L * m.width * m.height + x * m.height + y] = chipv;
+          }
+        }
+        tilesChanged = true;
         return;
       case 220:
       case 221:
@@ -1251,7 +1491,9 @@ class WolfRuntime {
     }
     if (who == -1) {
       if (mp < 0 || mp == mapId) {
-        pendingPos = (x, y);
+        hero.x = x;
+        hero.y = y;
+        hero.ox = hero.oy = 0;
       } else {
         pendingMap = (mp, x, y);
       }
