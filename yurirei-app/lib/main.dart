@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,6 +26,7 @@ const slotX = [100.0, 220.0, 400.0, 580.0, 700.0];
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   // 横向き固定（画面の行き来で縦にならないように）
   SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
   runApp(const App());
@@ -86,6 +89,8 @@ class _HomePageState extends State<HomePage> {
   Game? _game;
   Map<String, dynamic>? _save;
   List<int> _scenes = [];
+  bool _menu = false; // 環境設定（フォルダ・シーン選択など）を開いているか
+  bool _moviePlayed = false;
 
   @override
   void initState() {
@@ -119,6 +124,12 @@ class _HomePageState extends State<HomePage> {
     try {
       final g = Game.open(d);
       final scenes = g.sceneNumbers();
+      // オープニングムービー（起動して最初の1回）
+      final mov = File('$d/mov/0002.mpg');
+      if (!_moviePlayed && mov.existsSync() && mounted) {
+        _moviePlayed = true;
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => MoviePage(path: mov.path)));
+      }
       setState(() {
         _game = g;
         _scenes = scenes;
@@ -200,11 +211,35 @@ class _HomePageState extends State<HomePage> {
   }
 
   @override
+  Future<void> _titleStart() async {
+    final g = await loadGlobals();
+    if (g.isEmpty) {
+      await _newGame();
+    } else {
+      await _openCalendar();
+    }
+  }
+
   Widget build(BuildContext context) {
     final g = _game;
-    return Scaffold(
+    if (g != null && !_menu) {
+      return TitleScreen(
+        game: g,
+        canLoad: _save != null,
+        onStart: _titleStart,
+        onLoad: () => _play(save: _save),
+        onSettings: () async => setState(() => _menu = true),
+      );
+    }
+    return PopScope(
+      canPop: g == null,
+      onPopInvokedWithResult: (did, _) {
+        if (!did) setState(() => _menu = false);
+      },
+      child: Scaffold(
       appBar: AppBar(
-        title: const Text('屋上の百合霊さん'),
+        leading: g == null ? null : IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => _menu = false)),
+        title: Text(g == null ? '屋上の百合霊さん' : '環境設定'),
         actions: [
           IconButton(icon: const Icon(Icons.folder_open), tooltip: 'フォルダ', onPressed: _editDir),
         ],
@@ -259,7 +294,7 @@ class _HomePageState extends State<HomePage> {
                 for (final n in _scenes) _SceneTile(game: g, no: n, onTap: () => _play(scene: n)),
               ],
             ),
-    );
+    ));
   }
 }
 
@@ -384,6 +419,9 @@ class Sound {
   }
 
   Future<void> stopVoice() => voice.stop();
+
+  /// 止めたあと同じ曲をもう一度鳴らせるようにする
+  void resetBgm() => _bgmTrack = -1;
 
   Future<void> playBgm(int track) async {
     if (track == _bgmTrack) return;
@@ -1067,4 +1105,261 @@ class _CalendarPageState extends State<CalendarPage> {
             ]),
     );
   }
+}
+
+// ---------------- オープニングムービー ----------------
+// mov/0002.mpg（MPEG-1 + MP2）。Android 標準では鳴らないことが多いので media_kit（mpv）で再生。タップで飛ばす。
+class MoviePage extends StatefulWidget {
+  final String path;
+  const MoviePage({super.key, required this.path});
+  @override
+  State<MoviePage> createState() => _MoviePageState();
+}
+
+class _MoviePageState extends State<MoviePage> {
+  late final Player player = Player();
+  late final VideoController controller = VideoController(player);
+  StreamSubscription<bool>? _done;
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _done = player.stream.completed.listen((c) {
+      if (c) _close();
+    });
+    player.open(Media(widget.path));
+  }
+
+  void _close() {
+    if (_closed || !mounted) return;
+    _closed = true;
+    Navigator.pop(context);
+  }
+
+  @override
+  void dispose() {
+    _done?.cancel();
+    player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _close,
+        child: Center(
+          child: AspectRatio(
+            aspectRatio: 4 / 3,
+            child: IgnorePointer(child: Video(controller: controller, controls: NoVideoControls)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------- タイトル画面（原作の 0001 と同じ絵・配置） ----------------
+// 背景 grpe 9101（クリア後 9103、途中 9102）、BGM Track03、ボタンは grpo 1〜7（押すと 101〜）を x=471 に縦並び。
+class TitleScreen extends StatefulWidget {
+  final Game game;
+  final bool canLoad;
+  final Future<void> Function() onStart;
+  final Future<void> Function() onLoad;
+  final Future<void> Function() onSettings;
+  const TitleScreen(
+      {super.key, required this.game, required this.canLoad, required this.onStart, required this.onLoad, required this.onSettings});
+  @override
+  State<TitleScreen> createState() => _TitleScreenState();
+}
+
+class _TitleScreenState extends State<TitleScreen> {
+  late final ImageStore images = ImageStore(widget.game, keep: 40);
+  late final Sound sound = Sound(widget.game);
+  Map<int, int> _g = {};
+  int _pressed = 0;
+  List<int>? _slides;
+  int _slide = 0;
+  bool _away = false;
+
+  // タイトルコール（原作 0001 の 0x42 のボイス番号）
+  static const calls = [91830, 91831, 91832, 91833, 91834, 90309, 90310, 90706, 90707, 90708, 90915, 90916, 91279, 91280, 91502, 91503];
+
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _enter(first: true);
+  }
+
+  Future<void> _enter({bool first = false}) async {
+    final g = await loadGlobals();
+    if (!mounted) return;
+    setState(() {
+      _g = g;
+      _away = false;
+    });
+    sound.playBgm(3);
+    if (first) {
+      final i = DateTime.now().microsecondsSinceEpoch % calls.length;
+      Future.delayed(const Duration(milliseconds: 700), () {
+        if (mounted && !_away) sound.playVoice(calls[i]);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    sound.dispose();
+    super.dispose();
+  }
+
+  bool get _cleared => (_g[7991] ?? 0) != 0;
+
+  int get _bg {
+    if (_cleared) return 9103;
+    if ((_g[8059] ?? 0) != 0) return 9102;
+    return 9101;
+  }
+
+  // (層の並び順の番号, 絵, x, y, 動作)
+  List<(int, int, double, double, int)> get _buttons => [
+        (1, (_g[8001] ?? 0) != 0 ? 11 : 1, 471, 14, 1),
+        (2, 2, 471, 83, 2),
+        (3, 3, 471, 152, 3),
+        (4, 4, 471, 221, 5),
+        (5, 5, 471, 290, 0),
+        (6, 6, 471, 359, 11),
+        if (_cleared) (7, 7, 37, 359, 12),
+      ];
+
+  Future<void> _go(Future<void> Function() f) async {
+    _away = true;
+    sound.stopVoice();
+    await sound.bgm.stop();
+    sound.resetBgm();
+    await f();
+    if (mounted) await _enter();
+  }
+
+  Future<void> _action(int id) async {
+    switch (id) {
+      case 1:
+        await _go(widget.onStart);
+      case 2:
+        if (widget.canLoad) await _go(widget.onLoad);
+      case 3:
+        await _go(widget.onSettings);
+      case 5:
+        setState(() {
+          _slides = [8001, 8002, 8003, if ((_g[7990] ?? 0) != 0) 8007, 8004, 8005, 8006];
+          _slide = 0;
+        });
+      case 11:
+        setState(() {
+          _slides = [8101, 8102, 8103, 8104, 8105];
+          _slide = 0;
+        });
+      case 0:
+        SystemNavigator.pop();
+      case 12:
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('クリアボイスはまだ作っていません')));
+        }
+    }
+  }
+
+  void _tap(Offset p) {
+    final sl = _slides;
+    if (sl != null) {
+      setState(() {
+        if (_slide + 1 < sl.length) {
+          _slide++;
+        } else {
+          _slides = null;
+        }
+      });
+      return;
+    }
+    for (final b in _buttons) {
+      if (p.dx >= b.$3 && p.dx < b.$3 + 300 && p.dy >= b.$4 && p.dy < b.$4 + 68) {
+        if (b.$5 == 2 && !widget.canLoad) return;
+        sound.playSe(1);
+        setState(() => _pressed = b.$1);
+        Future.delayed(const Duration(milliseconds: 180), () async {
+          if (!mounted) return;
+          setState(() => _pressed = 0);
+          await _action(b.$5);
+        });
+        return;
+      }
+    }
+  }
+
+  Widget _pic(String arc, int no, double x, double y, {double opacity = 1}) {
+    final name = '${num4(no)}.wcg';
+    return Positioned(
+      left: x,
+      top: y,
+      child: FutureBuilder<ui.Image?>(
+        future: images.get(arc, name),
+        initialData: images.peek(arc, name),
+        builder: (_, snap) {
+          final im = snap.data;
+          if (im == null) return const SizedBox.shrink();
+          return Opacity(
+            opacity: opacity,
+            child: RawImage(image: im, width: im.width.toDouble(), height: im.height.toDouble()),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sl = _slides;
+    return PopScope(
+      canPop: sl == null,
+      onPopInvokedWithResult: (did, _) {
+        if (!did) setState(() => _slides = null);
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: AspectRatio(
+            aspectRatio: stageW / stageH,
+            child: FittedBox(
+              child: SizedBox(
+                width: stageW,
+                height: stageH,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (e) => _tap(e.localPosition),
+                  child: ClipRect(
+                    child: Stack(children: [
+                      _pic('grpe', _bg, 0, 0),
+                      for (final b in _buttons)
+                        _pic('grpo', _pressed == b.$1 ? b.$2 + 100 : b.$2, b.$3, b.$4,
+                            opacity: b.$5 == 2 && !widget.canLoad ? 0.45 : 1),
+                      if (sl != null) Positioned.fill(child: _slideView('grpe', sl[_slide])),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _slideView(String arc, int no) => Stack(children: [
+        const Positioned.fill(child: ColoredBox(color: Colors.black)),
+        _pic(arc, no, 0, 0),
+      ]);
 }
