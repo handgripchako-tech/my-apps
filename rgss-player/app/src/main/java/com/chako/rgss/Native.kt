@@ -12,6 +12,7 @@ object Native {
     @JvmStatic external fun nStart(core: String, game: String, sys: String, save: String, log: String)
     @JvmStatic external fun nState(): Int
     @JvmStatic external fun nTakeMessage(): String?
+    @JvmStatic external fun nSetSpeed(n: Int)
     @JvmStatic external fun nPause(p: Boolean)
     @JvmStatic external fun nStop()
     @JvmStatic external fun nSetSurface(s: Surface?)
@@ -29,4 +30,5 @@ object Native {
     const val Y = 1       // ツクールの X
     const val L = 10      // ツクールの L（前のページ）
     const val R = 11      // ツクールの R（次のページ）
+    const val SELECT = 2  // チートメニュー（ゲームには届かない）
 }

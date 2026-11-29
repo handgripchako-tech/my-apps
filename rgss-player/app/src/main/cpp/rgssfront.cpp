@@ -174,6 +174,8 @@ void *g_gles = nullptr;
 
 // ---- 入力 ----
 std::atomic<int> g_joy{0};
+std::atomic<int> g_speed{1};       // 早送りの倍率
+std::atomic<bool> g_muteAudio{false};  // 早送り中の余分なフレームの音は捨てる
 
 // ---- 音 ----
 const uint32_t RING = 1 << 15;
@@ -239,7 +241,7 @@ void parseOptionsV2(const struct retro_core_options_v2 *o) {
     if (def && !g_opts.count(d->key)) g_opts[d->key] = def;
   }
   // 古い Ruby 向けの互換スクリプトを有効にする（mkxp-z 付属 + プレーヤーが置くもの）
-  for (const char *name : {"ruby_classic_wrap.rb", "chako_compat.rb"}) {
+  for (const char *name : {"ruby_classic_wrap.rb", "chako_compat.rb", "chako_cheat.rb"}) {
     static const char hex[] = "0123456789abcdef";
     std::string key = "mkxp-z_preload-";
     for (const char *p = name; *p; p++) {
@@ -341,6 +343,7 @@ void RETRO_CALLCONV videoCb(const void *data, unsigned w, unsigned h, size_t) {
 }
 
 size_t RETRO_CALLCONV audioBatchCb(const int16_t *d, size_t frames) {
+  if (g_muteAudio.load(std::memory_order_relaxed)) return frames;
   uint32_t wr = g_wr.load(std::memory_order_relaxed);
   uint32_t rd = g_rd.load(std::memory_order_acquire);
   uint32_t cap = g_rate / 5;  // 約200ms
@@ -677,9 +680,16 @@ void *mainLoop(void *) {
       static unsigned frame = 0;
       double t = nowSec();
       p_run();
+      // 早送り: 1回の表示の間に何フレームか余分に進める（その分の音は捨てる）
+      int sp = g_speed.load();
+      if (sp > 1) {
+        g_muteAudio = true;
+        for (int k = 1; k < sp && g_running.load(); k++) p_run();
+        g_muteAudio = false;
+      }
       double dt = nowSec() - t;
       frame++;
-      if (frame <= 3600 && dt > 0.1) LOGI("frame %u: run %.2fs", frame, dt);
+      if (frame <= 3600 && dt > 0.1 * sp) LOGI("frame %u: run %.2fs", frame, dt);
       if (frame == 60 || frame == 600 || frame == 1800) LOGI("frame %u reached", frame);
     }
     present();
@@ -740,6 +750,11 @@ JNIEXPORT jstring JNICALL Java_com_chako_rgss_Native_nTakeMessage(JNIEnv *env, j
     m.swap(g_msg);
   }
   return m.empty() ? nullptr : env->NewStringUTF(m.c_str());
+}
+
+JNIEXPORT void JNICALL Java_com_chako_rgss_Native_nSetSpeed(JNIEnv *, jclass, jint n) {
+  g_speed = n < 1 ? 1 : (n > 8 ? 8 : n);
+  LOGI("speed x%d", (int)g_speed.load());
 }
 
 JNIEXPORT void JNICALL Java_com_chako_rgss_Native_nPause(JNIEnv *, jclass, jboolean p) { g_paused = p; }

@@ -15,6 +15,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.LinearLayout
 import android.widget.Toast
 import android.graphics.Color
 import android.view.Gravity
@@ -44,6 +45,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))
         pad = PadView(this)
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
+        root.addView(topButtons(), FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
         setContentView(root)
         hideBars()
 
@@ -73,6 +75,35 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private lateinit var status: TextView
+    private var speed = 1
+
+    // 右上の小さいボタン（チート・早送り）
+    private fun topButtons(): LinearLayout {
+        val dp = resources.displayMetrics.density
+        fun btn(t: String, onTap: (TextView) -> Unit) = TextView(this).apply {
+            text = t
+            textSize = 13f
+            setTextColor(Color.argb(220, 255, 255, 255))
+            setBackgroundColor(Color.argb(90, 0, 0, 0))
+            setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+            setOnClickListener { onTap(this) }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (8 * dp).toInt(), (8 * dp).toInt(), 0)
+            addView(btn("チート") {
+                // ゲームには届かない SELECT を一瞬押して、ゲーム内のチートメニューを開く
+                Native.nJoy(Native.SELECT, true)
+                ui.postDelayed({ Native.nJoy(Native.SELECT, false) }, 120)
+            })
+            addView(View(this@GameActivity), LinearLayout.LayoutParams((8 * dp).toInt(), 1))
+            addView(btn("早送り ×1") { v ->
+                speed = when (speed) { 1 -> 2; 2 -> 4; else -> 1 }
+                Native.nSetSpeed(speed)
+                v.text = "早送り ×$speed"
+            })
+        }
+    }
 
     // ゲームをアプリ専用の場所へコピーして、そちらの Game.ini を返す（Download からだと起動が遅い）。
     // 前回と中身が同じならコピーは飛ばす。容量不足や失敗のときは元の場所のまま動かす。
@@ -137,8 +168,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         try {
             val dir = File(Paths.system, "mkxp-z/Scripts/Preload")
             dir.mkdirs()
-            assets.open("chako_compat.rb").use { i ->
-                File(dir, "chako_compat.rb").outputStream().use { o -> i.copyTo(o) }
+            for (name in listOf("chako_compat.rb", "chako_cheat.rb")) {
+                assets.open(name).use { i ->
+                    File(dir, name).outputStream().use { o -> i.copyTo(o) }
+                }
             }
         } catch (e: Exception) {
             Toast.makeText(this, "互換スクリプトを置けませんでした: ${e.message}", Toast.LENGTH_LONG).show()
@@ -224,6 +257,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         KeyEvent.KEYCODE_BUTTON_Y -> Native.Y
         KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_Q -> Native.L
         KeyEvent.KEYCODE_BUTTON_R1 -> Native.R
+        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_F1 -> Native.SELECT
         else -> -1
     }
 
