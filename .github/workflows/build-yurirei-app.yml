@@ -52,6 +52,7 @@ jobs:
                    '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n')
           s = s.replace("<application", perms + "    <application", 1)
           s = s.replace('android:label="yurirei"', 'android:label="百合霊さん" android:requestLegacyExternalStorage="true"')
+          s = s.replace('android:name=".MainActivity"', 'android:name=".MainActivity" android:screenOrientation="sensorLandscape"', 1)
           open(p, "w", encoding="utf-8").write(s)
           PY
           cat android/app/src/main/AndroidManifest.xml | head -20

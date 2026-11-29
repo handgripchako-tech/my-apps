@@ -24,6 +24,8 @@ const slotX = [100.0, 220.0, 400.0, 580.0, 700.0];
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // 横向き固定（画面の行き来で縦にならないように）
+  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
   runApp(const App());
 }
 
@@ -480,8 +482,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     sound.dispose();
-    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (!widget.calendar) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
@@ -895,7 +896,6 @@ class _CalendarPageState extends State<CalendarPage> {
 
   @override
   void dispose() {
-    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
