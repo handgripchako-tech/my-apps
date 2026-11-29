@@ -348,9 +348,6 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         await _openMap(list.first, null, null);
       }
       setState(() => ready = true);
-      if (map != null && map!.tiles == null) {
-        _toast('このマップは演出用で絵がありません。右上の「マップ」から選んでください');
-      }
     } catch (e, st) {
       setState(() => error = '$e\n$st');
     }
@@ -391,6 +388,37 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       py = (y ?? mp.height ~/ 2).clamp(0, mp.height - 1);
       offX = offY = 0;
     });
+    _placeOnFloor(keep: x != null);
+  }
+
+  /// 立っている所から上下左右どこにも行けないなら、いちばん近い歩ける場所へ移す
+  bool _canStand(int x, int y) => !_blocked(x, y);
+  bool _canMoveFrom(int x, int y) =>
+      _canStand(x + 1, y) || _canStand(x - 1, y) || _canStand(x, y + 1) || _canStand(x, y - 1);
+
+  void _placeOnFloor({bool keep = false}) {
+    final m = map;
+    if (m == null || noclip) return;
+    if (_canStand(px, py) && _canMoveFrom(px, py)) return;
+    final seen = <int>{py * m.width + px};
+    final q = <(int, int)>[(px, py)];
+    for (var i = 0; i < q.length && i < 50000; i++) {
+      final (x, y) = q[i];
+      if (_canStand(x, y) && _canMoveFrom(x, y)) {
+        setState(() {
+          px = x;
+          py = y;
+        });
+        if (keep) _toast('初期位置が壁の中だったので、近くの床に移しました（イベントはまだ動きません）');
+        return;
+      }
+      for (final (dx, dy) in const [(1, 0), (-1, 0), (0, 1), (0, -1)]) {
+        final nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) continue;
+        if (seen.add(ny * m.width + nx)) q.add((nx, ny));
+      }
+    }
+    _toast('このマップには歩ける場所がありません。「すり抜け」を使うか、別のマップを選んでください');
   }
 
   void _toast(String s) {
