@@ -1386,6 +1386,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
               onPressed: _openLoad,
             ),
             IconButton(
+              icon: Icon(Icons.play_circle_outline, color: _auto ? Colors.amberAccent : Colors.white54),
+              tooltip: 'オート',
+              onPressed: _toggleAuto,
+            ),
+            IconButton(
+              icon: Icon(Icons.fast_forward, color: _skip ? Colors.amberAccent : Colors.white54),
+              tooltip: 'スキップ',
+              onPressed: _toggleSkip,
+            ),
+            IconButton(
               icon: const Icon(Icons.settings, color: Colors.white54),
               tooltip: '環境設定',
               onPressed: _openConfig,
