@@ -882,15 +882,30 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     if (_ended || _choice != null || _busy) return;
     _busy = true;
     try {
-      for (var hop = 0; hop < 12; hop++) {
+      for (var hop = 0; hop < 400; hop++) {
         final r = eng.step();
         await _syncVisuals();
         if (!mounted) return;
+        if (eng.voiceRequest > 0) {
+          if (!_skip) sound.playVoice(eng.voiceRequest);
+          eng.voiceRequest = 0;
+        }
         if (r is BgHold) {
-          if (!_skip && Prefs.effects) {
-            await Future.delayed(Duration(milliseconds: (r.frames > 0 ? r.frames : 24) * frameMs + 1000));
-            if (!mounted) return;
+          if (_skip) continue;
+          if (r.voice) {
+            await Future.delayed(const Duration(milliseconds: 200));
+            final t0 = DateTime.now();
+            while (mounted &&
+                sound.voice.playing &&
+                sound.voice.processingState != ProcessingState.completed &&
+                sound.voice.processingState != ProcessingState.idle &&
+                DateTime.now().difference(t0).inSeconds < 30) {
+              await Future.delayed(const Duration(milliseconds: 100));
+            }
+          } else {
+            await Future.delayed(Duration(milliseconds: r.frames * frameMs));
           }
+          if (!mounted) return;
           continue;
         }
         if (r is Line) {

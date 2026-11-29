@@ -50,10 +50,11 @@ class Game {
   }
 }
 
-/// 背景の切り替えが続くときの一時停止（前の背景を見せてから続ける）
+/// 一時停止: frames コマ待つ（背景の切り替えが続くとき・0x0D）、voice=true ならボイスが終わるまで（0x45）
 class BgHold {
   final int frames;
-  const BgHold(this.frames);
+  final bool voice;
+  const BgHold(this.frames, {this.voice = false});
 }
 
 class Line {
@@ -94,6 +95,8 @@ class Engine {
   final List<int> sprites = List<int>.filled(5, 0);
   int bgm = 0;
   int seRequest = 0;
+  /// 台詞なしで鳴らすボイス（0x42、演出の途中）
+  int voiceRequest = 0;
 
   /// 次の画面更新の切り替え時間（コマ数、0x1C や立ち絵の引数から。0 = すぐ）
   int fxFrames = 0;
@@ -242,7 +245,7 @@ class Engine {
             // 背景の切り替えが続く（例: 場面の頭の 白888 → 校舎1031 → 屋上1181）。
             // 原作は1枚ずつ切り替えを見せるので、ここで一度止めて前の絵を見せる
             ip--;
-            return BgHold(bgFrames);
+            return BgHold((bgFrames > 0 ? bgFrames : 24) + 6);
           }
           if (a[0] == 111) {
             bgDone = true;
@@ -273,6 +276,14 @@ class Engine {
           bgm = a[0];
         case 0x3E:
           seRequest = a[0];
+        case 0x0D:
+          // n コマ待つ
+          if (a.isNotEmpty && a[0] > 0 && a[0] < 600) return BgHold(a[0]);
+        case 0x42:
+          if (a.isNotEmpty && a[0] > 0) voiceRequest = a[0];
+        case 0x45:
+          // 0x42 のボイスが終わるまで待つ
+          return const BgHold(0, voice: true);
         default:
           break;
       }
