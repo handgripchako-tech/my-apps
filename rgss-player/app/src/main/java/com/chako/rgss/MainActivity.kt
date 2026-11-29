@@ -108,14 +108,22 @@ class MainActivity : Activity() {
                     refresh()
                 }
             }
-        } else if (!File(vx, "Graphics").isDirectory) {
-            list.addView(text("ツクールVX の RTP（共通素材）が入っていません。", 14f, Color.YELLOW))
-            list.addView(Button(this).apply {
-                text = "RTP を入れる（自宅サーバーから・約36MB）"
-                setOnClickListener { installRtp(this) }
-            })
         } else {
-            list.addView(text("RTP（VX）: 入っています", 12f))
+            // 種類ごとの RTP（表示名, フォルダ名, サーバーのタグ, zip の名前の頭, 大きさの目安）
+            for ((label, dir, tag, key, size) in listOf(
+                listOf("VX", "RPGVX", "rgss-rtp", "vx", "約36MB"),
+                listOf("VX Ace", "RPGVXAce", "rgss-rtp-vxace", "vxace", "約190MB"),
+            )) {
+                if (File(Paths.system, "mkxp-z/RTP/$dir/Graphics").isDirectory) {
+                    list.addView(text("RTP（$label）: 入っています", 12f))
+                } else {
+                    list.addView(text("ツクール$label の RTP（共通素材）が入っていません。", 14f, Color.YELLOW))
+                    list.addView(Button(this).apply {
+                        text = "$label の RTP を入れる（自宅サーバーから・$size）"
+                        setOnClickListener { installRtp(this, tag, key) }
+                    })
+                }
+            }
         }
         val games = findGames()
         if (games.isEmpty()) {
@@ -143,16 +151,16 @@ class MainActivity : Activity() {
     }
 
     // 自宅サーバーの置き場から RTP の zip を落として、アプリ専用の system/mkxp-z/RTP/ に展開する
-    private fun installRtp(b: Button) {
+    private fun installRtp(b: Button, tag: String, key: String) {
         b.isEnabled = false
         b.text = "準備中…"
         thread {
             val msg = try {
                 val base = "https://test-server.tail71fb16.ts.net/apk"
                 val list = URL("$base/").readText()  // 一覧ページから今の版のファイル名を拾う
-                val name = Regex("(rtp-vx-v\\d+\\.zip)").find(list)?.groupValues?.get(1)
+                val name = Regex("(rtp-$key-v\\d+\\.zip)").find(list)?.groupValues?.get(1)
                     ?: throw Exception("サーバーに RTP がありません")
-                val c = URL("$base/dl/rgss-rtp/$name").openConnection() as HttpURLConnection
+                val c = URL("$base/dl/$tag/$name").openConnection() as HttpURLConnection
                 c.connectTimeout = 15000
                 c.readTimeout = 60000
                 val total = c.contentLengthLong
