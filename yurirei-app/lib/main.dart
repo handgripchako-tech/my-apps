@@ -331,11 +331,29 @@ class Sound {
 
   Sound(this.game);
 
+  /// 一時ファイルに書いて場所を返す。中身が Ogg Vorbis 入りの wav（形式 0x6771 など）のときは、
+  /// Android では鳴らないので中の Ogg だけを取り出して .ogg として書く。
   Future<String> _file(String name, List<int> bytes) async {
     _tmp ??= (await getTemporaryDirectory()).path;
-    final f = File('$_tmp/$name');
-    await f.writeAsBytes(bytes, flush: true);
+    var data = bytes;
+    var fname = name;
+    final ogg = _oggStart(bytes);
+    if (ogg >= 0) {
+      data = bytes.sublist(ogg);
+      fname = name.replaceAll(RegExp(r'\.wav$'), '.ogg');
+    }
+    final f = File('$_tmp/$fname');
+    await f.writeAsBytes(data, flush: true);
     return f.path;
+  }
+
+  static int _oggStart(List<int> b) {
+    if (b.length < 16 || b[0] != 0x52 || b[1] != 0x49 || b[2] != 0x46 || b[3] != 0x46) return -1;
+    final end = b.length < 4096 ? b.length - 4 : 4092;
+    for (var i = 12; i < end; i++) {
+      if (b[i] == 0x4F && b[i + 1] == 0x67 && b[i + 2] == 0x67 && b[i + 3] == 0x53) return i;
+    }
+    return -1;
   }
 
   Future<void> playVoice(int id) async {

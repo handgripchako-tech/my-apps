@@ -28,7 +28,19 @@ WcgImage decodeWcg(Uint8List d) {
     final b = out[o];
     out[o] = out[o + 2];
     out[o + 2] = b;
-    out[o + 3] = 255 - out[o + 3];
+    final al = 255 - out[o + 3];
+    out[o + 3] = al;
+    // Flutter の decodeImageFromPixels は「α掛け済み」として扱うので、ここで掛けておく
+    // （透明部分に白い色が残っている立ち絵が、白い四角になって見えるのを防ぐ）
+    if (al == 0) {
+      out[o] = 0;
+      out[o + 1] = 0;
+      out[o + 2] = 0;
+    } else if (al < 255) {
+      out[o] = (out[o] * al + 127) ~/ 255;
+      out[o + 1] = (out[o + 1] * al + 127) ~/ 255;
+      out[o + 2] = (out[o + 2] * al + 127) ~/ 255;
+    }
   }
   return WcgImage(w, h, out);
 }
