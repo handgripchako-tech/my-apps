@@ -178,17 +178,25 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
   final Map<String, File> waitInstall = {}; // 裏で取り終わり、戻ったら入れるもの
   DateTime _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
   SharedPreferences? prefs;
+  String? focusTag; // ntfy の通知から開いたアプリ（一番上に目立たせて出す）
+  final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // ストアを開いている最中に通知を押したとき
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'link' && call.arguments is String) _openLink(call.arguments as String);
+      return null;
+    });
     _init();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -206,7 +214,17 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
     prefs = await SharedPreferences.getInstance();
     server = prefs!.getString('server') ?? defaultServer;
     _cleanApks();
+    try {
+      final t = await channel.invokeMethod('initial_link');
+      if (t is String && t.isNotEmpty) focusTag = t;
+    } catch (_) {}
     await load();
+  }
+
+  void _openLink(String tag) {
+    setState(() => focusTag = tag);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (progress.isEmpty) load();
   }
 
   void _cleanApks() {
@@ -603,9 +621,12 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
       status = '□ $sub';
       statusColor = kMut;
     }
+    final focused = e.def.tag == focusTag;
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-      decoration: BoxDecoration(border: Border.all(color: kLine, width: 1.5)),
+      decoration: BoxDecoration(
+          color: focused ? const Color(0xFF1A1A00) : null,
+          border: Border.all(color: focused ? kYellow : kLine, width: focused ? 2.5 : 1.5)),
       child: InkWell(
         onTap: () => showNotes(e),
         onLongPress: () => openMenu(e),
@@ -665,9 +686,11 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final upd = entries.where((e) => e.hasUpdate).toList();
-    final inst = entries.where((e) => e.isInstalled && !e.hasUpdate).toList();
-    final rest = entries.where((e) => !e.isInstalled).toList();
+    final focus = entries.where((e) => e.def.tag == focusTag).toList();
+    final others = entries.where((e) => e.def.tag != focusTag);
+    final upd = others.where((e) => e.hasUpdate).toList();
+    final inst = others.where((e) => e.isInstalled && !e.hasUpdate).toList();
+    final rest = others.where((e) => !e.isInstalled).toList();
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -680,7 +703,14 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
           child: Divider(color: kLine, height: 2, thickness: 2),
         ),
         actions: [
-          Center(child: PcBtn('再読込', onTap: loading ? null : load)),
+          Center(
+              child: PcBtn('再読込',
+                  onTap: loading
+                      ? null
+                      : () {
+                          setState(() => focusTag = null);
+                          load();
+                        })),
           const SizedBox(width: 6),
           Center(child: PcBtn('設定', onTap: editServer)),
           const SizedBox(width: 10),
@@ -691,6 +721,7 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
               backgroundColor: kCyan,
               onRefresh: load,
               child: ListView(
+                controller: _scroll,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.only(top: 4, bottom: 24),
                 children: [
@@ -704,6 +735,8 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
                       padding: const EdgeInsets.all(16),
                       child: Text(error!, style: const TextStyle(color: kRed, fontFamily: kMono)),
                     ),
+                  if (focus.isNotEmpty) header('通知のアプリ'),
+                  ...focus.map(card),
                   if (upd.isNotEmpty) header('更新あり (${upd.length})'),
                   ...upd.map(card),
                   if (inst.isNotEmpty) header('インストール済み'),

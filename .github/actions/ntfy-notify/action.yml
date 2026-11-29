@@ -1,5 +1,5 @@
 name: ntfy-notify
-description: ビルド結果をntfyで通知する（タップでサーバーのAPKページ/ログへ）。トピック未設定なら何もしない
+description: ビルド結果をntfyで通知する（タップでストアアプリ/ログへ）。トピック未設定なら何もしない
 inputs:
   topic:
     description: ntfyのトピック名（secrets.NTFY_TOPIC を渡す）
@@ -31,8 +31,12 @@ runs:
         if [ "$STATUS" = "success" ]; then
           # GitHub のマシンでビルドしたときは、サーバーが取り込んだ時点でサーバーから通知する
           [ "$RUNNER_ENV" = "github-hosted" ] && exit 0
-          title="${APP}のビルド完了"; msg="タップしてAPKのページを開く（サーバー）"
-          click="https://test-server.tail71fb16.ts.net/apk/#$TAG"; tags='["white_check_mark"]'; prio=3
+          title="${APP}のビルド完了"; msg="タップしてストアアプリで開く"
+          click="chakostore://app/$TAG"; tags='["white_check_mark"]'; prio=3
+          # ストア自身の更新は、古いストアでは開けないのでブラウザのページへ
+          if [ "$TAG" = "store-latest" ]; then
+            msg="タップしてAPKのページを開く（サーバー）"; click="https://test-server.tail71fb16.ts.net/apk/#$TAG"
+          fi
         else
           title="${APP}のビルド失敗"; msg="タップしてログを開く"
           click="https://github.com/$REPO/actions/runs/$RUN_ID"; tags='["x"]'; prio=4

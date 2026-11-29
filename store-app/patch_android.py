@@ -7,6 +7,7 @@
  - MainActivity に info / install / launch / uninstall のチャンネル
  - ダウンロード中は通知付きのフォアグラウンドサービス（DownloadService）で裏に回っても止めない
  - 部品(プラグイン)の compileSdk を 36 に揃える Gradle 初期スクリプト
+ - ntfy の通知から chakostore://app/<タグ> で開けるようにする（ブラウザのタブが溜まらない）
 """
 import os
 import re
@@ -43,6 +44,15 @@ PROVIDER = """<provider
         """
 
 
+LINK_FILTER = """<intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="chakostore" />
+            </intent-filter>
+            """
+
+
 def patch_manifest():
     s = open(MANIFEST, encoding="utf-8").read()
     if s.count("<application") != 1 or s.count("</application>") != 1:
@@ -57,6 +67,12 @@ def patch_manifest():
     # 自宅サーバー（Tailscale の http://100.x.x.x:5000）から APK を取るため平文通信を許可
     if "usesCleartextTraffic" not in s:
         s = s.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+    # 通知のリンク（chakostore://app/<タグ>）で MainActivity を開く
+    if "chakostore" not in s:
+        m = re.search(r'<activity[^>]*android:name="\.MainActivity"[^>]*>', s)
+        if not m:
+            sys.exit("manifest: MainActivity が見つかりません")
+        s = s[:m.end()] + "\n            " + LINK_FILTER + s[m.end():]
     if "FileProvider" not in s:
         s = s.replace("</application>", PROVIDER + "</application>", 1)
     open(MANIFEST, "w", encoding="utf-8").write(s)
@@ -88,11 +104,34 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private var ch: MethodChannel? = null
+
+    /** chakostore://app/<タグ> からタグを取り出す */
+    private fun tagOf(i: Intent?): String? {
+        val u = i?.data ?: return null
+        if (u.scheme != "chakostore") return null
+        return u.lastPathSegment ?: u.host
+    }
+
+    // ストアを開いている最中に通知を押したとき
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val t = tagOf(intent) ?: return
+        ch?.invokeMethod("link", t)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chako/store")
-            .setMethodCallHandler { call, result ->
+        val c = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chako/store")
+        ch = c
+        c.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    // 通知から起動したときのタグ（一度渡したら消す）
+                    "initial_link" -> {
+                        val t = tagOf(intent)
+                        if (t != null) intent = Intent(intent).setData(null)
+                        result.success(t)
+                    }
                     "info" -> {
                         val pkg = call.argument<String>("package") ?: ""
                         try {
