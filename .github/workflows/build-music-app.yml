@@ -17,6 +17,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 番号は以前のサーバー側ビルド（v43まで）の続きにする（2026-11-29 に my-apps へ一本化）
+      - name: 番号を決める
+        run: echo "VER=$(( ${{ github.run_number }} + 30 ))" >> "$GITHUB_ENV"
+
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key
         with:
@@ -67,7 +71,7 @@ jobs:
         working-directory: music-app
         run: |
           flutter pub get
-          flutter build apk --release --target-platform android-arm64 --build-name=1.0.${{ github.run_number }} --build-number=$(( ($(date +%s) - 1577836800) / 10 ))
+          flutter build apk --release --target-platform android-arm64 --build-name=1.0.${{ env.VER }} --build-number=$(( ($(date +%s) - 1577836800) / 10 ))
 
       - name: Sign with fixed key
         working-directory: music-app
@@ -86,12 +90,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp music-app.apk music-app-v${{ github.run_number }}.apk
+          cp music-app.apk music-app-v${{ env.VER }}.apk
 
       - uses: ./.github/actions/publish-release
         with:
           tag: music-latest
-          apk: music-app-v${{ github.run_number }}.apk
+          apk: music-app-v${{ env.VER }}.apk
           title: 最新の音楽APK
           token: ${{ secrets.GITHUB_TOKEN }}
 
