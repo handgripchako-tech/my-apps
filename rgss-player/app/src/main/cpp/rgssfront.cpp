@@ -11,6 +11,8 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
+#include <signal.h>
+#include <unwind.h>
 #include <pthread.h>
 #include <time.h>
 #include <unistd.h>
@@ -64,6 +66,47 @@ void RETRO_CALLCONV logCb(enum retro_log_level level, const char *fmt, ...) {
   va_start(ap, fmt);
   logv(level == RETRO_LOG_ERROR ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, fmt, ap);
   va_end(ap);
+}
+
+// ---- 落ちたときに、どこで落ちたかを記録に残す ----
+struct BtState { void **cur, **end; };
+_Unwind_Reason_Code btCb(struct _Unwind_Context *ctx, void *arg) {
+  BtState *st = (BtState *)arg;
+  uintptr_t pc = _Unwind_GetIP(ctx);
+  if (pc) {
+    if (st->cur == st->end) return _URC_END_OF_STACK;
+    *st->cur++ = (void *)pc;
+  }
+  return _URC_NO_REASON;
+}
+struct sigaction g_oldSa[32];
+void onCrash(int sig, siginfo_t *si, void *uc) {
+  if (g_logf) {
+    fprintf(g_logf, "*** crash: signal %d addr %p\n", sig, si ? si->si_addr : nullptr);
+    void *buf[40];
+    BtState st{buf, buf + 40};
+    _Unwind_Backtrace(btCb, &st);
+    for (void **p = buf; p < st.cur; p++) {
+      Dl_info di;
+      if (dladdr(*p, &di) && di.dli_fname) {
+        const char *f = strrchr(di.dli_fname, '/');
+        fprintf(g_logf, "  %s+0x%lx %s\n", f ? f + 1 : di.dli_fname,
+                (unsigned long)((uintptr_t)*p - (uintptr_t)di.dli_fbase), di.dli_sname ? di.dli_sname : "");
+      } else {
+        fprintf(g_logf, "  %p\n", *p);
+      }
+    }
+    fflush(g_logf);
+  }
+  sigaction(sig, &g_oldSa[sig], nullptr);
+  raise(sig);
+}
+void installCrashHandler() {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = onCrash;
+  sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &sa, &g_oldSa[sig]);
 }
 
 // ---- コアの関数 ----
@@ -175,8 +218,22 @@ bool acceptHw(retro_hw_render_callback *hw) {
   return true;
 }
 
+// 新しい形式（v2）の設定一覧から既定値を覚える
+void parseOptionsV2(const struct retro_core_options_v2 *o) {
+  if (!o || !o->definitions) return;
+  for (const retro_core_option_v2_definition *d = o->definitions; d->key; d++) {
+    const char *def = d->default_value ? d->default_value : d->values[0].value;
+    if (def && !g_opts.count(d->key)) g_opts[d->key] = def;
+  }
+  LOGI("core options: %d", (int)g_opts.size());
+}
+
 bool RETRO_CALLCONV envCb(unsigned cmd, void *data) {
-  switch (cmd & ~RETRO_ENVIRONMENT_EXPERIMENTAL) {
+  unsigned c = cmd & ~RETRO_ENVIRONMENT_EXPERIMENTAL;
+  if (c != RETRO_ENVIRONMENT_GET_VARIABLE && c != RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE &&
+      c != RETRO_ENVIRONMENT_GET_CAN_DUPE)
+    LOGI("env %u", c);  // どこで止まったか分かるように
+  switch (c) {
     case RETRO_ENVIRONMENT_GET_CAN_DUPE:
       *(bool *)data = true;
       return true;
@@ -225,7 +282,11 @@ bool RETRO_CALLCONV envCb(unsigned cmd, void *data) {
       *(bool *)data = false;
       return true;
     case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
-      *(unsigned *)data = 0;  // 一番古い形式（"説明; 既定|..."）で受け取る
+      // v2 で受け取る（mkxp-z の古い形式への変換は既定値が無いと落ちるため）
+      *(unsigned *)data = 2;
+      return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+      parseOptionsV2((const struct retro_core_options_v2 *)data);
       return true;
     case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
       ((retro_log_callback *)data)->log = logCb;
@@ -623,6 +684,7 @@ JNIEXPORT void JNICALL Java_com_chako_rgss_Native_nStart(JNIEnv *env, jclass, js
   g_save = jstr(env, save);
   std::string lp = jstr(env, log);
   if (!lp.empty()) g_logf = fopen(lp.c_str(), "w");
+  installCrashHandler();
   LOGI("rgss-player start");
   g_running = true;
   g_threadStarted = pthread_create(&g_thread, nullptr, mainLoop, nullptr) == 0;
