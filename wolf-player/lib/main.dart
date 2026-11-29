@@ -956,7 +956,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             color: Colors.black38,
-            child: Text('$mapName  ($px,$py)${rt?.status ?? ''}', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            child: Text('$mapName  ($px,$py)${rt?.status ?? ''}${loadingMap ? ' 読込中' : ''}', style: const TextStyle(fontSize: 11, color: Colors.white70)),
           ),
         ),
         Positioned(

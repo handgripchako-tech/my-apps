@@ -629,7 +629,13 @@ class WolfRuntime {
     if (fr == null) return '  [$w]';
     final pc = fr.pc.clamp(0, fr.cmds.length - 1);
     final code = fr.cmds.isEmpty ? 0 : fr.cmds[pc].code;
-    return '  [$w ${fr.ceid >= 0 ? 'CE${fr.ceid}' : 'EV${fr.evid}'}:$pc/$code]';
+    final ex = [
+      if (pendingMap != null) 'map待ち',
+      if (message != null) '文章',
+      if (main.waiting == 'key') 'k${main.keyWord}',
+      if (lastErr.isNotEmpty) 'E:${lastErr.length > 40 ? lastErr.substring(0, 40) : lastErr}',
+    ].join(' ');
+    return '  [$w ${fr.ceid >= 0 ? 'CE${fr.ceid}' : 'EV${fr.evid}'}:$pc/$code${ex.isEmpty ? '' : ' $ex'}] f$frameNo';
   }
 
   bool get busy => !main.idle || message != null || choices != null || pendingMap != null;
@@ -658,9 +664,20 @@ class WolfRuntime {
 
   // ------------------------------------------------------------------
   // 1フレーム分
+  String lastErr = '';
+  int frameNo = 0;
   void update() {
-    _updatePics();
-    _updateActors();
+    frameNo++;
+    try {
+      _updatePics();
+    } catch (e) {
+      lastErr = 'pic: $e';
+    }
+    try {
+      _updateActors();
+    } catch (e) {
+      lastErr = 'actor: $e';
+    }
     if (pendingMap != null) return;
     _run(main);
     if (main.idle && reserved.isNotEmpty && pendingMap == null) {
@@ -813,7 +830,7 @@ class WolfRuntime {
   void _run(WThread t) {
     if (t.wait > 0) {
       t.wait--;
-      return;
+      if (t.wait > 0) return;
     }
     if (t.waiting == 'move') {
       if (t.moveWho != null ? t.moveWho!.route != null : anyMoving) return;
@@ -849,6 +866,7 @@ class WolfRuntime {
         _exec(t, fr, c);
       } catch (e) {
         if (log.length < 200) log.add('エラー ${c.code}: $e');
+        lastErr = '${c.code}: $e';
       }
       if (pendingMap != null) break;
     }
@@ -1146,6 +1164,7 @@ class WolfRuntime {
         t.frames.clear();
         return;
       case 180:
+        // 待ち n は「この命令のフレームを1つ目」と数える（背景を並べて流すときの継ぎ目対策）
         t.wait = math.max(0, g(arg(0)));
         return;
       case 210:
@@ -1943,6 +1962,7 @@ String plainText(String s) {
     t = p < 0 ? '' : t.substring(p + 1);
   }
   t = t.replaceAll(RegExp(r'\\(c|f|font|i|E|ax|ay|m|space|-|r|A[+-]?)\[[^\]]*\]'), '');
+  t = t.replaceAll(RegExp(r'\\E(?!\[)'), '');
   t = t.replaceAll(RegExp(r'<[CLR]>'), '');
   t = t.replaceAll(RegExp(r'\\[.^!|<>]'), '');
   t = t.replaceAll('\\\\', '\\');
