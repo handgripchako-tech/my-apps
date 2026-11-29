@@ -138,6 +138,14 @@ std::atomic<int> g_state{0};
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_paused{false};
 std::atomic<bool> g_shutdownReq{false};
+std::mutex g_msgMu;
+std::string g_msg;  // まだ画面に出していないコアからのメッセージ
+void pushMsg(const char *m) {
+  if (!m || !*m) return;
+  std::lock_guard<std::mutex> lk(g_msgMu);
+  if (!g_msg.empty()) g_msg += "\n";
+  g_msg += m;
+}
 pthread_t g_thread;
 bool g_threadStarted = false;
 
@@ -225,6 +233,19 @@ void parseOptionsV2(const struct retro_core_options_v2 *o) {
     const char *def = d->default_value ? d->default_value : d->values[0].value;
     if (def && !g_opts.count(d->key)) g_opts[d->key] = def;
   }
+  // 古い Ruby 向けの互換スクリプトを有効にする（mkxp-z 付属 + プレーヤーが置くもの）
+  for (const char *name : {"ruby_classic_wrap.rb", "chako_compat.rb"}) {
+    static const char hex[] = "0123456789abcdef";
+    std::string key = "mkxp-z_preload-";
+    for (const char *p = name; *p; p++) {
+      key.push_back(hex[(unsigned char)*p / 16]);
+      key.push_back(hex[(unsigned char)*p % 16]);
+    }
+    if (g_opts.count(key)) {
+      g_opts[key] = "enabled";
+      LOGI("preload enabled: %s", name);
+    }
+  }
   LOGI("core options: %d", (int)g_opts.size());
 }
 
@@ -248,11 +269,13 @@ bool RETRO_CALLCONV envCb(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_SET_MESSAGE: {
       const retro_message *m = (const retro_message *)data;
       LOGI("[message] %s", m && m->msg ? m->msg : "");
+      if (m) pushMsg(m->msg);
       return true;
     }
     case RETRO_ENVIRONMENT_SET_MESSAGE_EXT: {
       const retro_message_ext *m = (const retro_message_ext *)data;
       LOGI("[message] %s", m && m->msg ? m->msg : "");
+      if (m) pushMsg(m->msg);
       return true;
     }
     case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION:
@@ -694,6 +717,15 @@ JNIEXPORT jint JNICALL Java_com_chako_rgss_Native_nState(JNIEnv *, jclass) {
   int s = g_state.load();
   if (s == 1 && g_shutdownReq.load()) return 3;
   return s;
+}
+
+JNIEXPORT jstring JNICALL Java_com_chako_rgss_Native_nTakeMessage(JNIEnv *env, jclass) {
+  std::string m;
+  {
+    std::lock_guard<std::mutex> lk(g_msgMu);
+    m.swap(g_msg);
+  }
+  return m.empty() ? nullptr : env->NewStringUTF(m.c_str());
 }
 
 JNIEXPORT void JNICALL Java_com_chako_rgss_Native_nPause(JNIEnv *, jclass, jboolean p) { g_paused = p; }

@@ -11,6 +11,7 @@ object Native {
     /** 0=準備中 1=動作中 2=起動失敗 3=終了 */
     @JvmStatic external fun nStart(core: String, game: String, sys: String, save: String, log: String)
     @JvmStatic external fun nState(): Int
+    @JvmStatic external fun nTakeMessage(): String?
     @JvmStatic external fun nPause(p: Boolean)
     @JvmStatic external fun nStop()
     @JvmStatic external fun nSetSurface(s: Surface?)

@@ -44,6 +44,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         hideBars()
 
         Paths.ensure()
+        installCompat()
         val core = File(applicationInfo.nativeLibraryDir, "libmkxpz.so").path
         Native.nStart(core, ini, Paths.system.path, Paths.saves.path, Paths.log.path)
         ui.post(watch)
@@ -59,8 +60,35 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                     quit()
                 }
                 3 -> quit()
-                else -> ui.postDelayed(this, 300)
+                else -> {
+                    Native.nTakeMessage()?.let { showMessage(it) }
+                    ui.postDelayed(this, 300)
+                }
             }
+        }
+    }
+
+    // ゲームのエラーなど、コアからのメッセージを画面に出す
+    private fun showMessage(m: String) {
+        if (isFinishing) return
+        AlertDialog.Builder(this)
+            .setTitle("ゲームからのメッセージ")
+            .setMessage(m + "\n\n（詳しくは ${Paths.log.path}）")
+            .setPositiveButton("閉じる", null)
+            .setNegativeButton("ゲームを終了") { _, _ -> quit() }
+            .show()
+    }
+
+    // 古い Ruby 用の互換スクリプトを、コアが読む場所に毎回置く
+    private fun installCompat() {
+        try {
+            val dir = File(Paths.system, "mkxp-z/Scripts/Preload")
+            dir.mkdirs()
+            assets.open("chako_compat.rb").use { i ->
+                File(dir, "chako_compat.rb").outputStream().use { o -> i.copyTo(o) }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "互換スクリプトを置けませんでした: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
