@@ -1,4 +1,4 @@
-// ウディタプレーヤー（試作3: イベント実行）
+// ウディタプレーヤー（試作4: イベント実行・音）
 // ゲームの .wolf を展開せずに直接読み、マップ・イベント・ピクチャ・文章を動かす。
 // 音・セーブ・キャラの移動命令はまだ。
 import 'dart:convert';
@@ -17,6 +17,7 @@ import 'wolf_archive.dart';
 import 'sjis.dart';
 import 'wolf_data.dart';
 import 'wolf_interp.dart';
+import 'wolf_sound.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -363,6 +364,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   @override
   void dispose() {
     ticker.dispose();
+    sound.dispose();
     SystemChrome.setPreferredOrientations([]);
     super.dispose();
   }
@@ -428,6 +430,13 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
 
   @override
   bool tilePassable(int x, int y) => !_tileBlocked(x, y);
+
+  late final WolfSound sound = WolfSound((p) => game.read(p));
+
+  @override
+  void playSound(int kind, String file, int volume, int tempo, int loopMs) {
+    sound.play(kind, file.replaceAll('\\', '/'), volume: volume <= 0 ? 100 : volume, tempo: tempo <= 0 ? 100 : tempo, loopMs: loopMs);
+  }
 
   @override
   String charGraphic(int n) {
@@ -681,6 +690,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   void _restart() {
     final u = game.db, c = game.cdb, s = game.sysDb;
     if (u == null || c == null || s == null) return;
+    sound.stopAll();
     // DB は書き換わっているので読み直す
     setState(() => ready = false);
     game.load((x) => setState(() => log = x)).then((_) {

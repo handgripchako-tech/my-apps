@@ -15,6 +15,8 @@ abstract class WolfHost {
   bool tilePassable(int x, int y);
   /// キャラクター画像の番号 → ファイル名
   String charGraphic(int n);
+  /// 音を鳴らす（kind 0 BGM / 1 BGS / 2 SE、file が空なら止める）
+  void playSound(int kind, String file, int volume, int tempo, int loopMs);
   /// マップの幅・高さ
   int get mapWidth;
   int get mapHeight;
@@ -340,6 +342,36 @@ class WolfRuntime {
     }
     hero.route = null;
     hero.ox = hero.oy = 0;
+    // マップのBGM・BGS（システムDB マップ設定）
+    if (sdb.types.isNotEmpty) {
+      final ms = sdb.types[0];
+      for (final kind in [0, 1]) {
+        final n = ms.intAt(id, 1 + kind);
+        if (n == -3) {
+          final f = ms.strAt(id, 5 + kind);
+          if (f.isNotEmpty) host.playSound(kind, f, 100, 100, 0);
+        } else if (n >= 0) {
+          soundEntry(kind, n);
+        }
+      }
+    }
+  }
+
+  /// システムDBの BGM/BGS/SE リストの番号で鳴らす（0 や空は止める）
+  void soundEntry(int kind, int n) {
+    final ty = kind + 1;
+    if (sdb.types.length <= ty) return;
+    final t = sdb.types[ty];
+    if (n < 0 || n >= t.count) {
+      if (kind != 2) host.playSound(kind, '', 100, 100, 0);
+      return;
+    }
+    final f = t.strAt(n, 0);
+    if (f.isEmpty) {
+      if (kind != 2) host.playSound(kind, '', 100, 100, 0);
+      return;
+    }
+    host.playSound(kind, f, t.intAt(n, 1), t.intAt(n, 2), kind == 2 ? 0 : t.intAt(n, 3));
   }
 
   static int _dir8(int d) => (d >= 1 && d <= 9) ? d : 2;
@@ -1051,6 +1083,24 @@ class WolfRuntime {
       case 130:
         _move(fr, a);
         if (pendingMap != null) t.waiting = 'map';
+        return;
+      case 140:
+        final w = arg(0);
+        final proc = w & 0x0f, kind = (w >> 4) & 0x0f, entry = (w >> 8) & 0xffff, type = (w >> 24) & 0xff;
+        if (kind > 2) return;
+        if (type == 0xff) {
+          host.playSound(kind, '', 100, 100, 0); // 止める
+          return;
+        }
+        if (proc != 0) return; // 先読み・解放は無視
+        if (type == 0) {
+          soundEntry(kind, entry);
+        } else if (type == 1) {
+          soundEntry(kind, g(arg(2)));
+        } else if (type == 2) {
+          final f = st.isEmpty ? '' : expand(st[0], fr);
+          host.playSound(kind, f, a.length > 4 ? a[4] : 100, a.length > 5 ? a[5] : 100, a.length > 6 ? a[6] : 0);
+        }
         return;
       case 201:
         final who = actorOf(arg(0), fr);
