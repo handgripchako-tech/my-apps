@@ -1935,6 +1935,24 @@ class WolfRuntime {
         who = -1;
       }
       v = host.charInfo(who, a[3]);
+    } else if (typ == 2 && a.length > 3) {
+      // 位置の情報: (word >> 16) の 5〜7 = レイヤー1〜3のチップ番号（世界地図の道で確認）、0 = そこにいるイベント
+      final sub = (word >> 16) & 0x0f;
+      final x = get(a[2], fr), y = get(a[3], fr);
+      final m = map;
+      if (m != null) {
+        if (sub >= 5 && sub <= 7) {
+          v = sub - 5 < m.layers ? m.tile(sub - 5, x, y) : 0;
+        } else if (sub == 0) {
+          v = -1;
+          for (final e in actors.entries) {
+            if (e.value.x == x && e.value.y == y && !erased.contains(e.key)) {
+              v = e.key;
+              break;
+            }
+          }
+        }
+      }
     } else if (typ == 3 && a.length > 2) {
       switch (a[2]) {
         case 0:
