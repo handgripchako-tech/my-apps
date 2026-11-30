@@ -479,6 +479,13 @@ class Sim implements WolfHost {
           snapshot();
         case 'P':
           dumpPics();
+        case 'B':
+          final m = map;
+          if (m != null) {
+            for (var y = 0; y < m.height; y++) {
+              out('   ${[for (var x = 0; x < m.width; x++) x == r.hero.x && y == r.hero.y ? '@' : _tileBlocked(x, y) ? '#' : _blocked(x, y) ? 'e' : '.'].join()}');
+            }
+          }
         case 'T':
           r.traceCe = n;
           r.traceLeft = 4000;
