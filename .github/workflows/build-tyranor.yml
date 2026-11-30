@@ -36,6 +36,12 @@ jobs:
           F=app/src/main/java/com/tyranor/next/core/settings/AppSettingsStore.kt
           sed -i 's/getString(KEY_LANGUAGE, LANGUAGE_ZH)/getString(KEY_LANGUAGE, LANGUAGE_JA)/' "$F"
           grep -q 'getString(KEY_LANGUAGE, LANGUAGE_JA)' "$F"
+          # 外部起動先を自前ビルドの Winlator-CN（com.winlator.cn）にする
+          W=app/src/main/java/com/tyranor/next/core/engine/external/WinlatorContract.kt
+          sed -i 's/const val PACKAGE_NAME = "com.winlator"/const val PACKAGE_NAME = "com.winlator.cn"/' "$W"
+          grep -q 'PACKAGE_NAME = "com.winlator.cn"' "$W"
+          sed -i 's|<package android:name="com.winlator" />|<package android:name="com.winlator.cn" />|' app/src/main/AndroidManifest.xml
+          grep -q 'android:name="com.winlator.cn"' app/src/main/AndroidManifest.xml
 
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key

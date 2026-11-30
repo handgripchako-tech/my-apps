@@ -30,6 +30,13 @@ jobs:
           git checkout -q FETCH_HEAD
           git log -1 --format='%H %ci %s'
 
+      - name: 自分用の変更（パッケージ名を com.winlator.cn にして本家と並べて入れられるように）
+        working-directory: upstream
+        run: |
+          # winlator-cn は改包共存（PatchUtils）に対応済み。Tyranor 側も同じ名前を呼ぶようにしてある
+          sed -i "s/applicationId 'com.winlator'/applicationId 'com.winlator.cn'/" app/build.gradle
+          grep -q "applicationId 'com.winlator.cn'" app/build.gradle
+
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key
         with:
