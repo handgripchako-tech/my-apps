@@ -479,6 +479,8 @@ class Sim implements WolfHost {
           snapshot();
         case 'P':
           dumpPics();
+        case 'V':
+          out('V$n = ${r.get(n, null)}');
         case 'B':
           final m = map;
           if (m != null) {
