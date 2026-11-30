@@ -988,7 +988,7 @@ class WolfRuntime {
   }
 
   // ------------------------------------------------------------------
-  void callCommon(WThread t, int cid, List<int> nums, List<String> ss, int retVar) {
+  void callCommon(WThread t, int cid, List<int> nums, List<String> ss, int retVar, {int evid = -1}) {
     if (cid < 0 || cid >= commons.length) return;
     final c = commons[cid];
     if (identical(t, main)) tr('CE$cid${nums.isEmpty ? '' : nums}');
@@ -998,7 +998,8 @@ class WolfRuntime {
     for (var i = 0; i < ss.length; i++) {
       cself[cid * 100 + 5 + i] = ss[i];
     }
-    final f = WFrame(c.cmds, ceid: cid);
+    // コモンの中の「このイベント」は呼び出したマップイベント
+    final f = WFrame(c.cmds, ceid: cid, evid: evid);
     if (retVar != -1 && c.retIdx >= 0) {
       f.retVar = retVar;
       f.retIdx = c.retIdx;
@@ -1906,9 +1907,14 @@ class WolfRuntime {
     final typ = (word >> 12) & 0x0f, aop = (word >> 8) & 0x0f;
     var v = 0;
     if (typ == 1 && a.length > 3) {
+      // キャラの指定は動作指定と同じ: -1 = このイベント、-2 = 主人公、-3 以降 = 仲間（主人公で代用）
       var who = a[2];
-      if (who == -2) who = fr.evid;
       if (who >= 1000000) who = get(who, fr);
+      if (who == -1) {
+        who = fr.evid >= 0 ? fr.evid : -1;
+      } else if (who <= -2) {
+        who = -1;
+      }
       v = host.charInfo(who, a[3]);
     } else if (typ == 3 && a.length > 2) {
       switch (a[2]) {
@@ -2042,7 +2048,7 @@ class WolfRuntime {
     }
     final ret = hasRet && 2 + nn + ns < a.length ? a[2 + nn + ns] : -1;
     if (cid != null) {
-      callCommon(t, cid, nums, ss, ret);
+      callCommon(t, cid, nums, ss, ret, evid: fr.evid);
       return;
     }
     // マップイベントの呼び出し
