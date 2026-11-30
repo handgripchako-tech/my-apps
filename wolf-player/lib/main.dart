@@ -1352,7 +1352,23 @@ class _MapPainter extends CustomPainter {
       _drawText(canvas, pc, op, z);
       return;
     }
-    if (pc.type == 0x30) return;
+    if (pc.type == 0x30) {
+      // ウィンドウ型: 画像を3×3に分けて、指定の大きさに引き伸ばす
+      final f = pc.file.isNotEmpty ? pc.file : pc.text;
+      final wi = s.game.imageNow(f, () => s.setState(() {}));
+      if (wi == null) return;
+      final w = pc.divW * z, h = pc.divH * z;
+      var (dx, dy) = _anchor(pc, w, h);
+      dx += pc.shiftX;
+      dy += pc.shiftY;
+      final cw = wi.width / 3, ch = wi.height / 3;
+      if (w < cw * 2 || h < ch * 2) {
+        canvas.drawImageRect(wi, Rect.fromLTWH(0, 0, wi.width.toDouble(), wi.height.toDouble()), Rect.fromLTWH(dx, dy, w, h), paint);
+      } else {
+        canvas.drawImageNine(wi, Rect.fromLTWH(cw, ch, cw, ch), Rect.fromLTWH(dx, dy, w, h), paint);
+      }
+      return;
+    }
     final img = s.game.imageNow(pc.file, () => s.setState(() {}));
     if (img == null) return;
     final cw = img.width / pc.divW, ch = img.height / pc.divH;

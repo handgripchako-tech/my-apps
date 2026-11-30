@@ -826,6 +826,9 @@ class WolfRuntime {
   int frameNo = 0;
   /// 調査用の足跡（メインの流れで何が始まったか）
   final List<String> trace = [];
+  /// 調査用: このコモンイベントの実行を1命令ずつ知らせる
+  int traceCe = -9, traceLeft = 0;
+  void Function(String)? onTrace;
   void tr(String x) {
     trace.add('f$frameNo $x');
     if (trace.length > 30) trace.removeAt(0);
@@ -1033,11 +1036,21 @@ class WolfRuntime {
         continue;
       }
       final c = fr.cmds[fr.pc];
+      final pc0 = fr.pc;
       try {
         _exec(t, fr, c);
       } catch (e) {
         if (log.length < 200) log.add('エラー ${c.code}: $e');
         lastErr = '${c.code}: $e';
+      }
+      if (traceLeft > 0 && fr.ceid == traceCe && onTrace != null) {
+        traceLeft--;
+        var v = '';
+        try {
+          if (c.code == 121 && c.args.isNotEmpty) v = ' → ${get(c.args[0], fr)}';
+          if (c.code == 250 && c.args.length > 4) v = ' → ${get(c.args[4], fr)}';
+        } catch (_) {}
+        onTrace!('CE${fr.ceid}:$pc0 ${c.code} ${c.args}${c.strs.isEmpty ? '' : ' ${c.strs}'}$v');
       }
       if (pendingMap != null) break;
     }

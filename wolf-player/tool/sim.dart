@@ -478,6 +478,10 @@ class Sim implements WolfHost {
           snapshot();
         case 'P':
           dumpPics();
+        case 'T':
+          r.traceCe = n;
+          r.traceLeft = 4000;
+          r.onTrace = (x) => out(x);
         case 'e':
           events();
         case 'g':
