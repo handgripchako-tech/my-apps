@@ -2094,7 +2094,8 @@ class WolfRuntime {
       final id = tgt == -1 ? fr.evid : tgt;
       for (final e in m.events) {
         if (e.id == id) {
-          final p = pageOf(e);
+          // 2つ目の引数はページ番号（0から）。世界地図のダンジョン入口は条件と関係なくページを選んで呼ぶ
+          final p = cfg >= 0 && cfg < e.pages.length ? e.pages[cfg] : pageOf(e);
           if (p != null) t.frames.add(WFrame(p.cmds, evid: e.id));
           return;
         }
