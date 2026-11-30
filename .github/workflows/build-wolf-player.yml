@@ -95,13 +95,16 @@ jobs:
         working-directory: wolf-player
         run: dart compile exe tool/sim.dart -o ../wolfsim
 
+      # artifact は自動で消されることがあるので、専用ブランチ wolfsim に置く
       - name: sim を保存
         continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: wolfsim
-          path: wolfsim
-          retention-days: 3
+        run: |
+          mkdir -p /tmp/simbr && cp wolfsim /tmp/simbr/ && cd /tmp/simbr
+          git init -q -b wolfsim
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add wolfsim && git commit -qm "wolfsim ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" wolfsim
 
       - name: 更新内容を作成
         uses: ./.github/actions/release-notes
