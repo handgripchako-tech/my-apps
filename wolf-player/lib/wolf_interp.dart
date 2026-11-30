@@ -188,6 +188,11 @@ class WolfRuntime {
 
   // 画面の色（%）と変化
   double tone = 100, toneFrom = 100, toneTo = 100;
+  // 画面の切り替え（161 で今の画面を止め、162 で新しい画面へ溶かす）
+  bool freezeReq = false;
+  int transTime = 20, transT = 0, transLen = 0;
+  /// 止めた画面の濃さ（1 で止めた画面だけ、0 で新しい画面だけ）
+  double get freezeAlpha => !freezeReq ? 0 : (transLen <= 0 ? 1 : (1 - transT / transLen).clamp(0.0, 1.0));
   int toneLeft = 0, toneTotal = 0;
 
   // 主人公のグラフィック（パーティの1人目）
@@ -839,6 +844,10 @@ class WolfRuntime {
   }
 
   void _updatePics() {
+    if (freezeReq && transLen > 0 && ++transT >= transLen) {
+      freezeReq = false;
+      transLen = 0;
+    }
     if (toneLeft > 0) {
       toneLeft--;
       tone = toneTo + (toneFrom - toneTo) * toneLeft / math.max(1, toneTotal);
@@ -1250,6 +1259,24 @@ class WolfRuntime {
       case 175:
         ended = true;
         t.frames.clear();
+        return;
+      case 160:
+        transTime = arg(0) < 0 ? 0 : (arg(1) & 0xffff);
+        return;
+      case 161:
+        freezeReq = true;
+        transT = 0;
+        transLen = 0;
+        return;
+      case 162:
+        if (!freezeReq) return;
+        if (transTime <= 0) {
+          freezeReq = false;
+          return;
+        }
+        transT = 0;
+        transLen = transTime;
+        t.wait = transTime;
         return;
       case 180:
         // 待ち n は「この命令のフレームを1つ目」と数える（背景を並べて流すときの継ぎ目対策）

@@ -374,6 +374,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   bool dash = false;
   bool holdOk = false, holdCancel = false;
   late final Ticker ticker;
+  ui.Image? frozen; // 画面切り替え用に止めた画面
   Duration _last = Duration.zero;
   double _acc = 0;
   bool showLog = false;
@@ -1094,6 +1095,23 @@ class _MapPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final r = s.rt;
+    if (r != null && r.freezeReq && s.frozen == null && size.width > 0 && size.height > 0) {
+      // 切り替え前の画面を絵として残す
+      final rec = ui.PictureRecorder();
+      _scene(Canvas(rec), size);
+      s.frozen = rec.endRecording().toImageSync(size.width.ceil(), size.height.ceil());
+    }
+    if (r == null || !r.freezeReq) s.frozen = null;
+    _scene(canvas, size);
+    final fz = s.frozen;
+    if (fz != null && r != null) {
+      final a = r.freezeAlpha;
+      if (a > 0) canvas.drawImage(fz, Offset.zero, Paint()..color = Color.fromRGBO(255, 255, 255, a));
+    }
+  }
+
+  void _scene(Canvas canvas, Size size) {
     final m = s.map;
     final r = s.rt;
     const vw = 640.0, vh = 480.0;
