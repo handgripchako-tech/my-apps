@@ -874,6 +874,8 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
             'マップ: ${game.mapList.length} / コモンイベント: ${game.commons.length}',
             '現在: $mapName (${r?.mapId}) ($px,$py)',
             'ピクチャ: ${r?.pics.length ?? 0}',
+            if (r != null) '画面: 色調${r.tone.toStringAsFixed(0)} スクロール(${r.scrollX},${r.scrollY}) 地図${baseImg == null ? 'なし' : 'あり'} 主人公(${r.hero.x},${r.hero.y})',
+            if (r != null) 'ピクチャ一覧: ${(r.pics.keys.toList()..sort()).take(20).map((k) => '$k:${r.pics[k]!.file.split('/').last} ${r.pics[k]!.opacity.toStringAsFixed(0)}').join(' / ')}',
             if (r != null) '変数: 1000129=${r.get(1000129, null)} 1000130=${r.get(1000130, null)} 2100188=${r.get(2100188, null)} 2100120=${r.get(2100120, null)}',
             if (r != null) '足跡: ${r.trace.reversed.take(18).join(' / ')}',
             '場所: ${game.fs.dataDir}（${game.fs.seen}件）',
