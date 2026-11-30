@@ -3,6 +3,7 @@
   {"tag": "launcher-latest",  "name": "ホームアプリ",       "package": "com.chako.launcher",      "desc": "軽量ランチャー"},
   {"tag": "apk-latest",       "name": "サーバーアプリ",     "package": "com.chako.testserver",    "desc": "test-server のダッシュボード"},
   {"tag": "timer-latest",     "name": "時限起動",           "package": "com.chako.timer",         "desc": "決めた時刻に別アプリを自動起動"},
+  {"tag": "cleaner-latest",   "name": "スマホ掃除",         "package": "com.chako.cleaner",       "desc": "古いAPK・ゴミ・重複・大きいファイルを探して消す"},
   {"tag": "wakeup-latest",    "name": "起きた目覚まし",     "package": "com.chako.wakeup",        "desc": "「起きた」と入力するまで鳴る目覚まし"},
   {"tag": "remote-latest",    "name": "リモコン",           "package": "com.chako.remote",        "desc": "別のスマホを遠隔操作"},
   {"tag": "gallery-latest",   "name": "ギャラリー",         "package": "com.chako.gallery_app",   "desc": "動画・画像の閲覧"},
