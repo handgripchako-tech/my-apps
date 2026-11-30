@@ -299,6 +299,34 @@ class DbType {
 
   bool isStrField(int f) => f >= 0 && f < fieldIdx.length && fieldIdx[f] >= 2000;
 
+  // 読み込んだときの値（「初期化」で戻す先）
+  List<List<int>>? _oi;
+  List<List<String>>? _os;
+  void keepOriginal() {
+    _oi = [for (final r in ints) [...r]];
+    _os = [for (final r in strs) [...r]];
+  }
+
+  /// 行 row の項目 f（f<0 なら全部）を読み込んだときの値に戻す
+  void resetAt(int row, int f) {
+    if (row < 0 || row >= ints.length || _oi == null) return;
+    final oi = _oi!, os = _os!;
+    if (f < 0) {
+      if (row < oi.length) ints[row] = [...oi[row]];
+      if (row < os.length) strs[row] = [...os[row]];
+      return;
+    }
+    if (f >= fieldIdx.length) return;
+    final x = fieldIdx[f];
+    if (x >= 2000) {
+      final i = x - 2000;
+      if (row < os.length && i < os[row].length && i < strs[row].length) strs[row][i] = os[row][i];
+    } else {
+      final i = x - 1000;
+      if (row < oi.length && i >= 0 && i < oi[row].length && i < ints[row].length) ints[row][i] = oi[row][i];
+    }
+  }
+
   void setAt(int row, int f, Object v) {
     if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return;
     final x = fieldIdx[f];

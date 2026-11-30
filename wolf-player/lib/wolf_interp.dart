@@ -141,6 +141,11 @@ class WolfRuntime {
   final List<CommonEvent> commons;
   final Map<String, int> commonByName = {};
   WolfRuntime(this.host, this.udb, this.cdb, this.sdb, this.commons) {
+    for (final db in [udb, cdb, sdb]) {
+      for (final ty in db.types) {
+        ty.keepOriginal();
+      }
+    }
     for (final c in commons) {
       commonByName.putIfAbsent(c.name, () => c.id);
     }
@@ -1965,6 +1970,29 @@ class WolfRuntime {
       }
     }
     final val = a.length > 4 ? a[4] : 0;
+    // 特別な番号: データ -1 を読む = データ数、項目 -1 を読む = データ名、
+    // データ -2 / 項目 -2 に書く = 初期化（読み込んだときの値に戻す）
+    if (t >= 0 && t < db.types.length) {
+      final ty = db.types[t];
+      if (rd == 1 && d == -1) {
+        set(val, _assign(get(val, fr), ty.count, aop), fr);
+        return;
+      }
+      if (rd == 1 && f == -1 && d >= 0) {
+        sets(val, ty.dataName(d), fr);
+        return;
+      }
+      if (rd == 0 && (d == -2 || f == -2)) {
+        if (d == -2) {
+          for (var k = 0; k < ty.count; k++) {
+            ty.resetAt(k, f == -2 ? -1 : f);
+          }
+        } else {
+          ty.resetAt(d, -1);
+        }
+        return;
+      }
+    }
     if (rd == 1) {
       final x = dbGet(db, t, d, f);
       if (x is String) {
