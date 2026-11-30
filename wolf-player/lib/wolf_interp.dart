@@ -581,6 +581,23 @@ class WolfRuntime {
         final dx = hero.x - a.x, dy = hero.y - a.y;
         int d = dx.abs() > dy.abs() ? (dx > 0 ? 6 : 4) : (dy > 0 ? 2 : 8);
         a.dir = c.id == 27 ? 10 - d : d;
+      case 28:
+        // 変数操作: 動いているキャラの立場で 変数[args0] = args1
+        if (c.args.isNotEmpty) {
+          final f = WFrame(const [], evid: a.id);
+          set(c.args[0], c.args.length > 1 ? arg(1) : 0, f);
+        }
+      case 53:
+        // 指定イベント（変数で指定）へ近づく
+        final who = arg(0);
+        final o = who == -1 || who == -2 ? hero : actors[who];
+        if (o != null && !identical(o, a)) {
+          final dx = o.x - a.x, dy = o.y - a.y;
+          if (dx != 0 || dy != 0) {
+            final d = dx.abs() > dy.abs() ? (dx > 0 ? 6 : 4) : (dy > 0 ? 2 : 8);
+            done = stepActor(a, d);
+          }
+        }
       case 0x24:
         a.fixedDir = true;
       case 0x25:
@@ -1436,7 +1453,15 @@ class WolfRuntime {
         // 変数で書かれた引数（画像番号 1100002 など）は、命令を出したイベントの値で決める
         who.route = [
           for (final rc in c.route!)
-            RouteCmd(rc.id, [for (final v in rc.args) (v >= 1000000 && v < 10000000) ? get(v, fr) : v])
+            RouteCmd(rc.id, [
+              for (var k = 0; k < rc.args.length; k++)
+                // 変数操作（28）の書き込み先と、動いている本人の変数（1100000台）はそのまま残す
+                (rc.id == 28 && k == 0) || (rc.args[k] >= 1100000 && rc.args[k] < 1100010)
+                    ? rc.args[k]
+                    : (rc.args[k] >= 1000000 && rc.args[k] < 10000000)
+                        ? get(rc.args[k], fr)
+                        : rc.args[k]
+            ])
         ];
         who.ri = 0;
         who.rwait = 0;
