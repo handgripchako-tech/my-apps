@@ -961,19 +961,23 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
                   border: Border.all(color: Colors.white70, width: 2),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  for (var i = 0; i < r.choices!.length; i++)
-                    InkWell(
-                      onTap: () => r.choose(i),
-                      child: Container(
-                        color: i == r.choiceIdx ? Colors.white24 : null,
-                        child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 10),
-                        child: Text(plainText(r.choices![i]), style: const TextStyle(fontSize: 18)),
-                      ),
-                      ),
-                    ),
-                ]),
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.8),
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    for (var i = 0; i < r.choices!.length; i++)
+                      if (plainText(r.choices![i]).trim().isNotEmpty)
+                        InkWell(
+                          onTap: () => r.choose(i),
+                          child: Container(
+                            color: i == r.choiceIdx ? Colors.white24 : null,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 6),
+                              child: Text(plainText(r.choices![i]), style: const TextStyle(fontSize: 17)),
+                            ),
+                          ),
+                        ),
+                  ]),
+                ),
               ),
             ),
           ),
@@ -1001,7 +1005,12 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           final r = rt;
           if (d != null && r != null && r.choices != null && (d == 8 || d == 2)) {
             final n = r.choices!.length;
-            setState(() => r.choiceIdx = (r.choiceIdx + (d == 2 ? 1 : -1) + n) % n);
+            var k = r.choiceIdx;
+            for (var t = 0; t < n; t++) {
+              k = (k + (d == 2 ? 1 : -1) + n) % n;
+              if (plainText(r.choices![k]).trim().isNotEmpty) break;
+            }
+            setState(() => r.choiceIdx = k);
             return;
           }
           if (d != null) r?.press(dir: d);

@@ -1304,6 +1304,9 @@ class WolfRuntime {
         final opt = arg(0);
         choiceCancel = (opt >> 4) & 0x0f;
         choiceIdx = 0;
+        while (choiceIdx < choices!.length - 1 && plainText(choices![choiceIdx]).trim().isEmpty) {
+          choiceIdx++;
+        }
         t.waiting = 'choice';
         t.choiceAt = i;
         return;
@@ -2081,7 +2084,7 @@ String plainText(String s) {
     final p = t.indexOf('\n');
     t = p < 0 ? '' : t.substring(p + 1);
   }
-  t = t.replaceAll(RegExp(r'\\(c|f|font|i|E|ax|ay|m|space|-|r|A[+-]?)\[[^\]]*\]'), '');
+  t = t.replaceAll(RegExp(r'\\(c|f|font|i|E|ax|ay|m|space|-|r|img|A[+-]?)\[[^\]]*\]'), '');
   t = t.replaceAll(RegExp(r'\\E(?!\[)'), '');
   t = t.replaceAll(RegExp(r'<[CLR]>'), '');
   t = t.replaceAll(RegExp(r'\\[.^!|<>]'), '');
