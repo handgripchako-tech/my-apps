@@ -114,6 +114,8 @@ class WActor {
   double ox = 0, oy = 0; // 移動中の残り（タイル単位、0 に向かって減る）
   double step = 0.125; // 1フレームで進む量（タイル）
   int anim = 0, animCount = 0;
+  int walkT = 0; // 歩き終わってからしばらく歩きの絵を続ける（1歩ごとのちらつき防止）
+  bool get walking => moving || walkT > 0;
   String? graphic; // 移動ルートで変えたとき
   double opacity = 255;
   int speed = 3;
@@ -123,6 +125,11 @@ class WActor {
   int ri = 0, rwait = 0, blockedFor = 0;
   bool repeat = false, skip = false;
   bool arrived = false;
+  // ページに設定された「いつもの動き」
+  EvPage? curPage;
+  bool autoRoute = false; // いま動いているルートがページのもの（イベント命令の「動作完了待ち」に含めない）
+  bool autoDone = false; // 繰り返さないページルートは1回で終わり
+  int autoWait = 0;
   WActor(this.id, this.x, this.y, this.dir);
   bool get moving => ox != 0 || oy != 0;
   bool get busy => moving || route != null;
@@ -466,6 +473,15 @@ class WolfRuntime {
     return true;
   }
 
+  MapEvent? _evById(int id) {
+    final m = map;
+    if (m == null) return null;
+    for (final e in m.events) {
+      if (e.id == id) return e;
+    }
+    return null;
+  }
+
   int _speedFrames(int sp) => const [64, 32, 24, 16, 8, 4, 2][sp.clamp(0, 6)];
 
   void _updateActors() {
@@ -476,11 +492,16 @@ class WolfRuntime {
         a.ox = a.ox > 0 ? math.max(0.0, a.ox - st) : math.min(0.0, a.ox + st);
         a.oy = a.oy > 0 ? math.max(0.0, a.oy - st) : math.min(0.0, a.oy + st);
         if (++a.animCount % 8 == 0) a.anim = (a.anim + 1) % 4;
+        a.walkT = 3;
         if (!a.moving) a.arrived = true;
         continue;
       }
+      if (a.walkT > 0) a.walkT--;
+      if (a.id >= 0) {
+        final e = _evById(a.id);
+        if (e != null) _autoMove(a, e);
+      }
       if (a.route == null) {
-        if (a.anim != 0 && a.id != -1) a.anim = 0;
         continue;
       }
       if (a.rwait > 0) {
@@ -498,6 +519,7 @@ class WolfRuntime {
         a.ri = 0;
       } else {
         a.route = null;
+        a.autoRoute = false;
         return;
       }
     }
@@ -597,7 +619,54 @@ class WolfRuntime {
     a.ri++;
   }
 
-  bool get anyMoving => hero.busy || actors.values.any((a) => a.route != null);
+  bool get anyMoving => hero.busy || actors.values.any((a) => a.route != null && !a.autoRoute);
+
+  /// ページが変わったらそのページの見た目・速さ・いつもの動きに切り替え、いつもの動きを1歩進める
+  void _autoMove(WActor a, MapEvent e) {
+    final p = erased.contains(e.id) ? null : pageOf(e);
+    if (!identical(p, a.curPage)) {
+      a.curPage = p;
+      a.graphic = null;
+      a.pattern = -1;
+      a.opacity = 255;
+      a.autoDone = false;
+      if (a.autoRoute) {
+        a.route = null;
+        a.autoRoute = false;
+      }
+      if (p != null && p.move.length >= 4) a.speed = p.move[0].clamp(0, 6);
+    }
+    if (p == null || a.route != null || a.moving || p.move.length < 4) return;
+    final type = p.move[3];
+    if (type == 1) {
+      if (a.autoDone || p.route.isEmpty) return;
+      a.route = p.route;
+      a.ri = 0;
+      a.rwait = 0;
+      a.autoRoute = true;
+      a.repeat = (p.routeFlags & 1) != 0;
+      a.skip = (p.routeFlags & 2) != 0;
+      if (!a.repeat) a.autoDone = true;
+      return;
+    }
+    if (type != 2 && type != 3) return;
+    if (a.autoWait > 0) {
+      a.autoWait--;
+      return;
+    }
+    a.autoWait = const [120, 60, 40, 24, 12, 6, 0][p.move[1].clamp(0, 6)];
+    if (type == 2) {
+      stepActor(a, const [2, 4, 6, 8][rnd.nextInt(4)]);
+    } else {
+      final dx = hero.x - a.x, dy = hero.y - a.y;
+      if (dx == 0 && dy == 0) return;
+      final d = dx.abs() > dy.abs() ? (dx > 0 ? 6 : 4) : (dy > 0 ? 2 : 8);
+      if (!stepActor(a, d)) {
+        final d2 = dx.abs() > dy.abs() ? (dy > 0 ? 2 : 8) : (dx > 0 ? 6 : 4);
+        if (dx != 0 && dy != 0) stepActor(a, d2);
+      }
+    }
+  }
 
   EvPage? pageOf(MapEvent e) {
     for (var i = e.pages.length - 1; i >= 0; i--) {
@@ -1339,6 +1408,7 @@ class WolfRuntime {
         ];
         who.ri = 0;
         who.rwait = 0;
+        who.autoRoute = false;
         who.repeat = (c.moveFlags & 1) != 0;
         who.skip = (c.moveFlags & 2) != 0;
         if ((c.moveFlags & 4) != 0 && !who.repeat) {

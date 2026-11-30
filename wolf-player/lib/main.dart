@@ -298,10 +298,35 @@ class CharSheet {
     ch = h / rows;
   }
 
-  /// dir: 2下 4左 6右 8上、frame: 0..2
+  /// 12×4 の並び（悠遠物語の TX 画像）: 左半分が 下/左/右/上、右半分が 左下/右下/左上/右上。
+  /// 各向き 6 コマで、前 3 コマが立ち、後ろ 3 コマが歩き。
+  bool get six => cols == 12 && rows == 4;
+
+  /// 描くコマ番号。fixed >= 0 ならそのまま、そうでなければ歩きかどうかで選ぶ
+  int frameFor(int fixed, bool moving, int anim, int stand) {
+    if (fixed >= 0) return fixed;
+    if (six) return moving ? 3 + const [1, 0, 1, 2][anim] : 1;
+    return moving ? const [1, 0, 1, 2][anim] : stand;
+  }
+
+  /// dir: 2下 4左 6右 8上（1/3/7/9 斜め）
   Rect src(int dir, int frame) {
-    final row = switch (dir) { 4 => 1, 6 => 2, 8 => 3, _ => 0 };
-    final f = frame.clamp(0, 2);
+    if (six) {
+      final (half, row) = switch (dir) {
+        4 => (0, 1),
+        6 => (0, 2),
+        8 => (0, 3),
+        1 => (1, 0),
+        3 => (1, 1),
+        7 => (1, 2),
+        9 => (1, 3),
+        _ => (0, 0),
+      };
+      final f = frame.clamp(0, 5);
+      return Rect.fromLTWH((half * 6 + f) * cw, row * ch, cw, ch);
+    }
+    final row = switch (dir) { 4 || 1 || 7 => 1, 6 || 3 || 9 => 2, 8 => 3, _ => 0 };
+    final f = frame.clamp(0, cols - 1);
     return Rect.fromLTWH(f * cw, row * ch, cw, ch);
   }
 }
@@ -593,7 +618,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (t == null || m.tiles == null) return false;
     for (var l = m.layers - 1; l >= 0; l--) {
       final v = m.tile(l, x, y);
-      if (v == 0 || v == 100000) continue;
+      if (v == 100000) continue; // 0 は「0番の床」（草など）
       final f = t.flagOf(v);
       if ((f & 0x210) != 0) continue;
       return (f & 0x0F) == 0x0F;
@@ -698,8 +723,6 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       } else {
         _touch(nx, ny);
       }
-    } else if (!h.moving && h.route == null && h.anim != 0) {
-      h.anim = 0;
     }
     r.update();
     if (r.hero.arrived && !r.busy && r.hero.route == null) _touch(r.hero.x, r.hero.y);
@@ -793,7 +816,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           final x = cx * chunkTiles + tx, y = cy * chunkTiles + ty;
           if (x >= m.width || y >= m.height) continue;
           final v = m.tile(l, x, y);
-          if (v == 0 || v == 100000) continue;
+          if (v == 100000) continue;
           final tsx = ts;
           final up = tsx != null && (tsx.flagOf(v) & 0x10) != 0;
           if (up != upper) continue;
@@ -810,7 +833,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
               final s = Rect.fromLTWH(qx[k] * hs, ds[k] * cs + qy[k] * hs, hs, hs);
               cv.drawImageRect(a, s, Rect.fromLTWH(dx + qx[k] * hs, dy + qy[k] * hs, hs, hs), p);
             }
-          } else if (v > 0 && b != null) {
+          } else if (v >= 0 && b != null) {
             final s = Rect.fromLTWH((v % 8) * cs, (v ~/ 8) * cs, cs, cs);
             cv.drawImageRect(b, s, Rect.fromLTWH(dx, dy, cs, cs), p);
           }
@@ -1108,7 +1131,7 @@ class _MapPainter extends CustomPainter {
           final sh = s.sheetNow(gfx);
           if (sh == null) continue;
           final ex = (a.x + a.ox) * cs, ey = (a.y + a.oy) * cs;
-          final fr = a.pattern >= 0 ? a.pattern : (a.moving ? const [1, 0, 1, 2][a.anim] : pg.frame);
+          final fr = sh.frameFor(a.pattern, a.walking, a.anim, pg.frame);
           final d = a.dir;
           final op = (a.opacity * pg.opacity / 255) / 255;
           items.add((a.y + a.oy, () {
@@ -1120,7 +1143,7 @@ class _MapPainter extends CustomPainter {
         final h = r.hero;
         final pl = s.sheetNow(h.graphic ?? (r.heroGraphic.isNotEmpty ? r.heroGraphic : (r.strs[9900010] ?? '')));
         if (pl != null) {
-          final f = h.pattern >= 0 ? h.pattern : const [1, 0, 1, 2][h.anim];
+          final f = pl.frameFor(h.pattern, h.walking, h.anim, 1);
           items.add((h.y + h.oy, () {
             final src = pl.src(h.dir, f);
             final dst = Rect.fromLTWH(pxp - pl.cw / 2, pyp + cs / 2 - pl.ch, pl.cw, pl.ch);
