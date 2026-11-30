@@ -12,6 +12,8 @@
 //   MN    最大 N フレーム、文章が出たら決定で送り、選択肢は 1 番目を選ぶ
 //   cK    選択肢 K 番（0始まり）を選ぶ
 //   s     いまの様子を出す
+//   g10,7 その場所まで歩く（道を探して1歩ずつ。途中で文章が出たら送る）
+//   e     いまのマップのイベント一覧を出す
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -290,6 +292,74 @@ class Sim implements WolfHost {
     r.press(cancel: true);
   }
 
+  void events() {
+    final m = map;
+    if (m == null) return;
+    for (final e in m.events) {
+      final p = r.pageOf(e);
+      final a = r.actors[e.id];
+      if (p == null || a == null) continue;
+      out('   ev${e.id} ${e.name} (${a.x},${a.y}) 起動${p.trigger} 命令${p.cmds.length} g=${a.graphic ?? p.graphic}');
+    }
+  }
+
+  /// 道を探して (tx,ty) まで歩く。着いたら（または隣で）止まる
+  Future<void> walkTo(int tx, int ty) async {
+    for (var guard = 0; guard < 4000; guard++) {
+      if (r.message != null || r.choices != null) {
+        await step();
+        if (guard % 8 == 0) {
+          if (r.choices != null) {
+            r.choose(r.choiceIdx);
+          } else {
+            r.closeMessage();
+          }
+        }
+        continue;
+      }
+      final h = r.hero;
+      if (h.x == tx && h.y == ty) break;
+      if (h.moving || r.busy) {
+        await step();
+        continue;
+      }
+      final d = _nextDir(h.x, h.y, tx, ty);
+      if (d == 0) {
+        out('!! ($tx,$ty) への道が見つからない（いま ${h.x},${h.y}）');
+        break;
+      }
+      holdDir = d;
+      await step();
+      holdDir = 0;
+    }
+    holdDir = 0;
+  }
+
+  int _nextDir(int sx, int sy, int tx, int ty) {
+    final m = map;
+    if (m == null) return 0;
+    final w = m.width, hgt = m.height;
+    final prev = List<int>.filled(w * hgt, -1);
+    final q = <int>[ty * w + tx];
+    prev[ty * w + tx] = ty * w + tx;
+    for (var qi = 0; qi < q.length; qi++) {
+      final c = q[qi], x = c % w, y = c ~/ w;
+      for (final (dx, dy) in const [(0, 1), (-1, 0), (1, 0), (0, -1)]) {
+        final nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= hgt) continue;
+        final k = ny * w + nx;
+        if (prev[k] >= 0) continue;
+        if (nx == sx && ny == sy) {
+          return dx == 1 ? 4 : dx == -1 ? 6 : dy == 1 ? 8 : 2;
+        }
+        if (_blocked(nx, ny)) continue;
+        prev[k] = c;
+        q.add(k);
+      }
+    }
+    return 0;
+  }
+
   void snapshot() {
     final h = r.hero;
     out('-- 様子: マップ${r.mapId} 主人公(${h.x},${h.y}) 向き${h.dir} busy=${r.busy}${r.status}');
@@ -359,6 +429,11 @@ class Sim implements WolfHost {
           await step();
         case 's':
           snapshot();
+        case 'e':
+          events();
+        case 'g':
+          final xy = tok.substring(1).split(',');
+          await walkTo(int.parse(xy[0]), int.parse(xy[1]));
       }
     }
     snapshot();
