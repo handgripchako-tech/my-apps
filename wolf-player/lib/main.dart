@@ -652,13 +652,14 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       final v = m.tile(l, x, y);
       if (TileSet.isEmpty(v)) continue; // 1xxxxx は空
       final f = t.flagOf(v);
+      if ((f & 0x100) != 0) return true; // カウンターは通れない
       if ((f & 0x210) != 0) continue;
       return (f & 0x0F) == 0x0F;
     }
     return false;
   }
 
-  /// カウンター属性（0x20）のマスか。目の前がカウンターならその向こうも調べられる
+  /// カウンター属性（0x100）のマスか。目の前がカウンターならその向こうも調べられる
   bool _isCounter(int x, int y) {
     final m = map, t = ts;
     if (m == null || t == null || m.tiles == null) return false;
@@ -666,7 +667,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     for (var l = m.layers - 1; l >= 0; l--) {
       final v = m.tile(l, x, y);
       if (TileSet.isEmpty(v)) continue;
-      if ((t.flagOf(v) & 0x20) != 0) return true;
+      if ((t.flagOf(v) & 0x100) != 0) return true;
     }
     return false;
   }
