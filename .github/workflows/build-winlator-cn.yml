@@ -1,0 +1,108 @@
+name: build-winlator-cn
+
+# Tyranor の外置起動用 Winlator（winlator-cn）を自分用にソースからビルドする
+on:
+  push:
+    paths:
+      - 'winlator-cn/**'
+      - '.github/workflows/build-winlator-cn.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 元のソースを取ってくる（決めた版）
+        run: |
+          set -e
+          SHA=$(tr -d ' \n' < winlator-cn/UPSTREAM_COMMIT)
+          mkdir upstream && cd upstream
+          git init -q
+          git remote add origin https://github.com/Weiss-UltimateSavior/winlator-cn
+          git fetch -q --depth 1 origin "$SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %ci %s'
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_RELEASE }}
+          path: release.jks
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: SDK・NDK・CMake を入れる
+        run: |
+          packages=("platforms;android-35" "build-tools;34.0.0" "ndk;24.0.8215888" "cmake;3.22.1")
+          for attempt in 1 2 3; do
+            if sdkmanager "${packages[@]}" > /dev/null; then exit 0; fi
+            rm -rf "${ANDROID_HOME}/.temp" "${ANDROID_HOME}/.downloadIntermediates" "${ANDROID_HOME}/ndk/24.0.8215888"
+            sleep $((attempt * 15))
+          done
+          exit 1
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: ビルド（Release、C部分も含む）
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: 自分の鍵で署名する
+        run: |
+          set -e
+          ls -la upstream/app/build/outputs/apk/release/
+          SRC=$(ls upstream/app/build/outputs/apk/release/*.apk | head -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          OUT=winlator-cn-v${{ github.run_number }}.apk
+          "$BT/zipalign" -f -p 4 "$SRC" aligned.apk
+          "$BT/apksigner" sign --ks release.jks --ks-pass pass:galleryapp --key-pass pass:galleryapp \
+            --out "$OUT" aligned.apk
+          "$BT/apksigner" verify --print-certs "$OUT" | head -3
+          "$BT/aapt2" dump badging "$OUT" | head -1
+          ls -la "$OUT"
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: winlator-cn .github/workflows/build-winlator-cn.yml
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: winlator-cn-latest
+          apk: winlator-cn-v${{ github.run_number }}.apk
+          title: 最新のWinlator-CN APK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: Winlator-CN
+          tag: winlator-cn-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: Winlator-CN
+          tag: winlator-cn-latest
+          status: failure
