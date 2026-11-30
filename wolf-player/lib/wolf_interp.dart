@@ -493,6 +493,12 @@ class WolfRuntime {
     return actors[who];
   }
 
+  /// イベントの当たり判定（接触範囲拡張で横・縦に広がる）
+  static bool covers(WActor a, EvPage? p, int x, int y) {
+    final w = p?.colW ?? 0, h = p?.colH ?? 0;
+    return (x - a.x).abs() <= w && (y - a.y).abs() <= h;
+  }
+
   bool _canGo(WActor a, int nx, int ny) {
     final m = map;
     if (m == null || nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) return false;

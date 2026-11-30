@@ -658,6 +658,19 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     return false;
   }
 
+  /// カウンター属性（0x20）のマスか。目の前がカウンターならその向こうも調べられる
+  bool _isCounter(int x, int y) {
+    final m = map, t = ts;
+    if (m == null || t == null || m.tiles == null) return false;
+    if (x < 0 || y < 0 || x >= m.width || y >= m.height) return false;
+    for (var l = m.layers - 1; l >= 0; l--) {
+      final v = m.tile(l, x, y);
+      if (TileSet.isEmpty(v)) continue;
+      if ((t.flagOf(v) & 0x20) != 0) return true;
+    }
+    return false;
+  }
+
   bool _blocked(int x, int y) {
     final m = map;
     if (m == null) return true;
@@ -668,8 +681,9 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (r != null) {
       for (final e in m.events) {
         final a = r.actors[e.id];
-        if (a == null || a.x != x || a.y != y || a.through || r.erased.contains(e.id)) continue;
+        if (a == null || a.through || r.erased.contains(e.id)) continue;
         final p = r.pageOf(e);
+        if (!WolfRuntime.covers(a, p, x, y)) continue;
         if (p != null && (a.graphic ?? p.graphic).isNotEmpty && p.trigger != 3) return true;
       }
     }
@@ -682,11 +696,14 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (r == null || m == null || r.busy) return;
     final fx = px + (dir == 4 ? -1 : dir == 6 ? 1 : 0);
     final fy = py + (dir == 8 ? -1 : dir == 2 ? 1 : 0);
-    for (final (x, y) in [(px, py), (fx, fy)]) {
+    final spots = [(px, py), (fx, fy)];
+    if (_isCounter(fx, fy)) spots.add((fx * 2 - px, fy * 2 - py));
+    for (final (x, y) in spots) {
       for (final e in m.events) {
         final a = r.actors[e.id];
-        if (a == null || a.x != x || a.y != y || r.erased.contains(e.id)) continue;
+        if (a == null || r.erased.contains(e.id)) continue;
         final p = r.pageOf(e);
+        if (!WolfRuntime.covers(a, p, x, y)) continue;
         if (p != null && p.trigger == 0 && p.cmds.length > 1) {
           r.startEvent(e, p);
           return;
@@ -701,8 +718,9 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (r == null || m == null) return false;
     for (final e in m.events) {
       final a = r.actors[e.id];
-      if (a == null || a.x != x || a.y != y || r.erased.contains(e.id)) continue;
+      if (a == null || r.erased.contains(e.id)) continue;
       final p = r.pageOf(e);
+      if (!WolfRuntime.covers(a, p, x, y)) continue;
       if (p != null && (p.trigger == 3 || p.trigger == 4) && p.cmds.length > 1) {
         r.startEvent(e, p);
         return true;
