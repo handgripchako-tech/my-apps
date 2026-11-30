@@ -14,6 +14,8 @@
 //   s     いまの様子を出す
 //   g10,7 その場所まで歩く（道を探して1歩ずつ。途中で文章が出たら送る）
 //   e     いまのマップのイベント一覧を出す
+//   S2100089=5  変数を書き換える（場面を飛ばして先を試すとき）
+//   W11,30,14   マップ11の(30,14)へ移動する
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -494,6 +496,14 @@ class Sim implements WolfHost {
           r.onTrace = (x) => out(x);
         case 'e':
           events();
+        case 'S':
+          final kv = tok.substring(1).split('=');
+          r.set(int.parse(kv[0]), int.parse(kv[1]), null);
+          out('${kv[0]} ← ${kv[1]}');
+        case 'W':
+          final w = tok.substring(1).split(',').map(int.parse).toList();
+          r.pendingMap = (w[0], w[1], w[2]);
+          await step();
         case 'g':
           final xy = tok.substring(1).split(',');
           await walkTo(int.parse(xy[0]), int.parse(xy[1]));
