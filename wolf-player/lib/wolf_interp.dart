@@ -503,7 +503,12 @@ class WolfRuntime {
     }
     final c = r[a.ri];
     var done = true;
-    int arg(int k) => k < c.args.length ? c.args[k] : 0;
+    int arg(int k) {
+      final v = k < c.args.length ? c.args[k] : 0;
+      // ページの動作ルートに変数が書かれている場合は、そのイベントの値として読む
+      if (v >= 1000000 && v < 10000000) return get(v, WFrame(const [], evid: a.id));
+      return v;
+    }
     switch (c.id) {
       case 0:
       case 1:
@@ -1318,7 +1323,11 @@ class WolfRuntime {
       case 201:
         final who = actorOf(arg(0), fr);
         if (who == null || c.route == null) return;
-        who.route = c.route;
+        // 変数で書かれた引数（画像番号 1100002 など）は、命令を出したイベントの値で決める
+        who.route = [
+          for (final rc in c.route!)
+            RouteCmd(rc.id, [for (final v in rc.args) (v >= 1000000 && v < 10000000) ? get(v, fr) : v])
+        ];
         who.ri = 0;
         who.rwait = 0;
         who.repeat = (c.moveFlags & 1) != 0;
