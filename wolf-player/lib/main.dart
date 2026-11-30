@@ -652,7 +652,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       final v = m.tile(l, x, y);
       if (TileSet.isEmpty(v)) continue; // 1xxxxx は空
       final f = t.flagOf(v);
-      if ((f & 0x100) != 0) return true; // カウンターは通れない
+      // カウンター（0x100）は下のレイヤーで決まる。本物では天板の上を歩ける（店のカウンターの角が出口）
       if ((f & 0x210) != 0) continue;
       return (f & 0x0F) == 0x0F;
     }
@@ -874,7 +874,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           final v = m.tile(l, x, y);
           if (TileSet.isEmpty(v)) continue;
           final tsx = ts;
-          final up = tsx != null && (tsx.flagOf(v) & 0x10) != 0;
+          final up = tsx != null && (tsx.flagOf(v) & 0x110) != 0; // カウンターも主人公の上に描く（本物で確認）
           if (up != upper) continue;
           final dx = tx * cs, dy = ty * cs;
           if (v >= 100000) {
