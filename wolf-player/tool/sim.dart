@@ -272,6 +272,7 @@ class Sim implements WolfHost {
     }
     final pm = r.pendingMap;
     if (pm != null) {
+      out('場所移動 → マップ${pm.\$1} (${pm.\$2},${pm.\$3})${r.status}');
       await openMap(pm.$1, pm.$2, pm.$3);
       r.mapLoaded();
     }
