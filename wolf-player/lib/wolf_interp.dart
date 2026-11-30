@@ -444,9 +444,9 @@ class WolfRuntime {
   }
 
   bool _canGo(WActor a, int nx, int ny) {
-    if (a.through) return true;
     final m = map;
     if (m == null || nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) return false;
+    if (a.through) return true;
     if (!host.tilePassable(nx, ny)) return false;
     if (a.id != -1 && hero.x == nx && hero.y == ny) return false;
     for (final o in actors.values) {
@@ -619,7 +619,9 @@ class WolfRuntime {
     a.ri++;
   }
 
-  bool get anyMoving => hero.busy || actors.values.any((a) => a.route != null && !a.autoRoute);
+  /// 「動作完了までウェイト」で待つ相手。繰り返しのルートとページのいつもの動きは待たない
+  bool _waitable(WActor a) => a.moving || (a.route != null && !a.autoRoute && !a.repeat);
+  bool get anyMoving => _waitable(hero) || actors.values.any(_waitable);
 
   /// ページが変わったらそのページの見た目・速さ・いつもの動きに切り替え、いつもの動きを1歩進める
   void _autoMove(WActor a, MapEvent e) {
