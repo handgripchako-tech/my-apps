@@ -257,7 +257,11 @@ class Sim implements WolfHost {
       }
     }
     r.update();
-    if (r.hero.arrived && !r.busy && r.hero.route == null) touch(r.hero.x, r.hero.y);
+    if (r.heroLanded && !r.busy && r.hero.route == null && !r.hero.moving) {
+      // 坂の階段のように、イベントで動かされて乗ったマスも触れたことにする
+      r.heroLanded = false;
+      touch(r.hero.x, r.hero.y);
+    }
     r.tilesChanged = false;
     final tr = r.tilesetReq;
     if (tr != null) {

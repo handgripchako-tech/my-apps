@@ -545,6 +545,9 @@ class WolfRuntime {
 
   int _speedFrames(int sp) => const [64, 32, 24, 16, 8, 4, 2][sp.clamp(0, 6)];
 
+  /// 主人公が1マス進み終えた（動作指定で動かされた分も含む）。イベント中なら終わってから触れた判定をする
+  bool heroLanded = false;
+
   void _updateActors() {
     for (final a in [hero, ...actors.values]) {
       a.arrived = false;
@@ -554,7 +557,10 @@ class WolfRuntime {
         a.oy = a.oy > 0 ? math.max(0.0, a.oy - st) : math.min(0.0, a.oy + st);
         if (++a.animCount % 8 == 0) a.anim = (a.anim + 1) % 4;
         a.walkT = 3;
-        if (!a.moving) a.arrived = true;
+        if (!a.moving) {
+          a.arrived = true;
+          if (identical(a, hero)) heroLanded = true;
+        }
         continue;
       }
       if (a.walkT > 0) a.walkT--;
@@ -920,6 +926,7 @@ class WolfRuntime {
 
   void mapLoaded() {
     pendingMap = null;
+    heroLanded = false;
     for (final t in [main, ...commonThreads.values]) {
       if (t.waiting == 'map') t.waiting = null;
     }

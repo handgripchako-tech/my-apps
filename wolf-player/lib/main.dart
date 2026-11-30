@@ -776,7 +776,11 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       }
     }
     r.update();
-    if (r.hero.arrived && !r.busy && r.hero.route == null) _touch(r.hero.x, r.hero.y);
+    if (r.heroLanded && !r.busy && r.hero.route == null && !r.hero.moving) {
+      // 坂の階段のように、イベントで動かされて乗ったマスも触れたことにする
+      r.heroLanded = false;
+      _touch(r.hero.x, r.hero.y);
+    }
     if (r.tilesChanged) {
       r.tilesChanged = false;
       chunks.clear();
