@@ -89,6 +89,20 @@ jobs:
           flutter build apk --release --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-release.apk ../wolf-v${{ github.run_number }}.apk
 
+      # 画面なしテスト用の道具（tool/sim.dart）を Linux 用にコンパイルして置いておく
+      - name: sim をコンパイル
+        continue-on-error: true
+        working-directory: wolf-player
+        run: dart compile exe tool/sim.dart -o ../wolfsim
+
+      - name: sim を保存
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: wolfsim
+          path: wolfsim
+          retention-days: 3
+
       - name: 更新内容を作成
         uses: ./.github/actions/release-notes
         with:
