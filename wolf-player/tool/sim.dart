@@ -80,6 +80,7 @@ class Sim implements WolfHost {
   @override
   int charInfo(int who, int field) {
     final a = who == -1 ? r.hero : r.actors[who];
+    if (field == 8 && who != -1) return a == null ? -1 : r.pageNo(who);
     if (a == null) return 0;
     switch (field) {
       case 0:

@@ -758,6 +758,18 @@ class WolfRuntime {
     }
   }
 
+  /// イベントの今のページ番号（1から）。ない・消えている・どのページの条件も合わないときは -1
+  int pageNo(int id) {
+    final m = map;
+    if (m == null || erased.contains(id)) return -1;
+    for (final e in m.events) {
+      if (e.id != id) continue;
+      final p = pageOf(e);
+      return p == null ? -1 : e.pages.indexOf(p) + 1;
+    }
+    return -1;
+  }
+
   EvPage? pageOf(MapEvent e) {
     for (var i = e.pages.length - 1; i >= 0; i--) {
       final p = e.pages[i];

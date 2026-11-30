@@ -447,6 +447,8 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       return 0;
     }
     final a = rt?.actors[who];
+    // 8 = 今のページ番号（イベントが無ければ -1。世界地図はこれで一覧の終わりを見る）
+    if (field == 8) return a == null ? -1 : rt!.pageNo(who);
     if (a == null) return 0;
     switch (field) {
       case 0:
