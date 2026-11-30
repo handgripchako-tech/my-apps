@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 水色の背景に白いほうき＋キラキラ -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#00897B" android:pathData="M0,0h108v108h-108z" />
+    <!-- 柄 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74,20L52,56"
+        android:strokeColor="#FFE082"
+        android:strokeLineCap="round"
+        android:strokeWidth="7" />
+    <!-- 穂 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,50L62,61L56,88L22,72Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,76L44,62M38,80L50,66M46,84L55,69"
+        android:strokeColor="#00897B"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+    <!-- キラキラ -->
+    <path
+        android:fillColor="#FFF59D"
+        android:pathData="M80,58L83,66L91,69L83,72L80,80L77,72L69,69L77,66Z" />
+    <path
+        android:fillColor="#FFF59D"
+        android:pathData="M28,26L30,31L35,33L30,35L28,40L26,35L21,33L26,31Z" />
+</vector>
