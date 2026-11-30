@@ -1321,7 +1321,16 @@ class WolfRuntime {
         reserved.add(id >= 500000 ? id - 500000 : id);
         return;
       case 201:
-        final who = actorOf(arg(0), fr);
+        // 動作指定だけは -1 = このイベント、-2 = 主人公、-3 以降 = 仲間（未対応）
+        var tg = arg(0);
+        if (tg >= 1000000) tg = get(tg, fr);
+        final WActor? who = tg == -2
+            ? hero
+            : tg == -1
+                ? (fr.evid >= 0 ? actors[fr.evid] : null)
+                : tg < -2
+                    ? null
+                    : actors[tg];
         if (who == null || c.route == null) return;
         // 変数で書かれた引数（画像番号 1100002 など）は、命令を出したイベントの値で決める
         who.route = [
