@@ -1187,11 +1187,28 @@ class WolfRuntime {
         _pic(fr, a, st);
         return;
       case 151:
-        final col = g(arg(0));
-        final r = col & 0xff, gg = (col >> 8) & 0xff, b = (col >> 16) & 0xff;
+        // 画面の色調: 色は R,G,B（各0〜200、100で通常）。最上位バイトの bit0 はフラッシュ（その色から元に戻る）
+        final int r, gg, b, time, flags;
+        if (a.length >= 5) {
+          flags = (arg(0) >> 24) & 0xff;
+          time = g(arg(1));
+          r = g(arg(2));
+          gg = g(arg(3));
+          b = g(arg(4));
+        } else {
+          final col = arg(0) >= 1000000 && arg(0) < 16777216 ? g(arg(0)) : arg(0);
+          flags = (col >> 24) & 0xff;
+          r = col & 0xff;
+          gg = (col >> 8) & 0xff;
+          b = (col >> 16) & 0xff;
+          time = g(arg(1));
+        }
         final to = ((r + gg + b) / 3).toDouble();
-        final time = g(arg(1));
-        if (time <= 0) {
+        if ((flags & 1) != 0) {
+          tone = toneFrom = to;
+          toneTo = 100;
+          toneLeft = toneTotal = math.max(1, time);
+        } else if (time <= 0) {
           tone = toneTo = to;
           toneLeft = 0;
         } else {
