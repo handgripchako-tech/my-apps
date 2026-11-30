@@ -61,6 +61,9 @@ jobs:
         working-directory: upstream
         run: |
           chmod +x gradlew
+          # 大きな assets（rootfs など）の圧縮でメモリが足りなくなるので増やす
+          sed -i '/^org.gradle.jvmargs/d' gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' >> gradle.properties
           ./gradlew assembleRelease --no-daemon
 
       - name: 自分の鍵で署名する
