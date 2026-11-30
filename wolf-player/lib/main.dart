@@ -930,7 +930,9 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       backgroundColor: Colors.black,
       body: Stack(children: [
         Positioned.fill(child: CustomPaint(painter: _MapPainter(this))),
-        if (r.message != null)
+        if (r.message != null && r.customMsg)
+          Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => r.closeMessage())),
+        if (r.message != null && !r.customMsg)
           Positioned(
             left: 0,
             right: 0,
@@ -1201,6 +1203,17 @@ class _MapPainter extends CustomPainter {
       for (final k in keys) {
         _drawPic(canvas, r.pics[k]!);
       }
+    }
+    // 枠をゲームが描く作りのときは、文章の文字だけを本物と同じ位置に描く
+    if (r != null && r.message != null && r.customMsg) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: plainText(r.message!),
+          style: const TextStyle(fontSize: 18, height: 1.45, color: Colors.white, shadows: [Shadow(offset: Offset(1, 1), color: Colors.black87)]),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: 480);
+      tp.paint(canvas, const Offset(136, 384));
     }
     canvas.restore();
   }

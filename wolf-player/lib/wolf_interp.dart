@@ -144,7 +144,28 @@ class WolfRuntime {
     for (final c in commons) {
       commonByName.putIfAbsent(c.name, () => c.id);
     }
-    vars.addAll({9000115: 330, 9000116: 640, 9000117: 480, 9000118: 16, 9000111: 1});
+    vars.addAll({9000115: 330, 9000116: 640, 9000117: 480, 9000118: 16, 9000111: 1, 9000000: -1, 9000012: 0});
+    // ゲームが「文章表示中？」(9000012) を見て自分で枠を描く作りか（悠遠物語の文章表示処理など）
+    customMsg = commons.any((c) =>
+        (c.trigger == 2 || c.trigger == 3) && c.cmds.any((m) => m.code == 111 && m.args.length > 1 && m.args[1] == 9000012));
+  }
+
+  /// 文章の枠をゲーム側が描く（プレーヤーは文字だけ描く）
+  bool customMsg = false;
+
+  /// 文章を出す。先頭の「@数字」は顔グラフィック番号（システム変数0）
+  void _showMessage(String text) {
+    var face = -1;
+    final m = RegExp(r'^@(-?\d+)').firstMatch(text);
+    if (m != null) face = int.parse(m.group(1)!);
+    vars[9000000] = face;
+    vars[9000012] = 1;
+    message = text;
+  }
+
+  void _endMessage() {
+    message = null;
+    vars[9000012] = 0;
   }
 
   final rnd = math.Random();
@@ -833,7 +854,7 @@ class WolfRuntime {
   /// メッセージを閉じる（画面から）
   void closeMessage() {
     if (message != null) {
-      message = null;
+      _endMessage();
       if (main.waiting == 'msg') main.waiting = null;
     }
   }
@@ -1338,7 +1359,7 @@ class WolfRuntime {
         }
         return;
       case 101:
-        message = expand(st.isEmpty ? '' : st[0], fr);
+        _showMessage(expand(st.isEmpty ? '' : st[0], fr));
         t.waiting = 'msg';
         if (!identical(t, main)) {
           // 並列から出た文章は、待たずに流す
@@ -1641,7 +1662,7 @@ class WolfRuntime {
       t.wait = 0;
     }
     commonThreads.clear();
-    message = null;
+    _endMessage();
     choices = null;
     pics.clear();
     tone = toneFrom = toneTo = 100;
