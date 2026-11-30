@@ -1196,7 +1196,7 @@ class WolfRuntime {
           gg = g(arg(3));
           b = g(arg(4));
         } else {
-          final col = arg(0) >= 1000000 && arg(0) < 16777216 ? g(arg(0)) : arg(0);
+          final col = arg(0); // 色は数値そのもの（変数として読まない）
           flags = (col >> 24) & 0xff;
           r = col & 0xff;
           gg = (col >> 8) & 0xff;
