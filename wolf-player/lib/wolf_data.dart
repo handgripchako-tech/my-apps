@@ -262,7 +262,30 @@ class DbType {
   final List<int> fieldIdx = [];
   final List<List<int>> ints = [];
   final List<List<String>> strs = [];
+  /// 項目ごとの初期値（数値）。データが無い行を読んだとき・書いて増やすときに使う
+  final List<int> defaults = [];
   DbType(this.name, this.fields, this.dataNames);
+
+  /// 行 row まで、初期値の行を足す（本物は表の外に書くと増える）
+  void _grow(int row) {
+    if (row < 0 || row >= 10000) return;
+    final ni = fieldIdx.where((x) => x < 2000).length, ns = fieldIdx.length - ni;
+    while (ints.length <= row) {
+      final iv = List<int>.filled(ni, 0);
+      for (var f = 0; f < fieldIdx.length; f++) {
+        final x = fieldIdx[f];
+        if (x < 2000 && x - 1000 >= 0 && x - 1000 < ni) iv[x - 1000] = f < defaults.length ? defaults[f] : 0;
+      }
+      ints.add(iv);
+      strs.add(List<String>.filled(ns, ''));
+    }
+  }
+
+  Object? _defaultAt(int f) {
+    if (f < 0 || f >= fieldIdx.length) return null;
+    if (fieldIdx[f] >= 2000) return '';
+    return f < defaults.length ? defaults[f] : 0;
+  }
 
   int get count => ints.length;
 
@@ -287,6 +310,7 @@ class DbType {
 
   /// 項目 f の値（数値なら int、文字列なら String、範囲外なら null）
   Object? getAt(int row, int f) {
+    if (row >= ints.length && row < 10000) return _defaultAt(f);
     if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return null;
     final x = fieldIdx[f];
     if (x >= 2000) {
@@ -311,6 +335,15 @@ class DbType {
   void resetAt(int row, int f) {
     if (row < 0 || row >= ints.length || _oi == null) return;
     final oi = _oi!, os = _os!;
+    if (row >= oi.length) {
+      // 後から増えた行は初期値に
+      for (var g = 0; g < fieldIdx.length; g++) {
+        if (f >= 0 && g != f) continue;
+        final d = _defaultAt(g);
+        if (d != null) setAt(row, g, d);
+      }
+      return;
+    }
     if (f < 0) {
       if (row < oi.length) ints[row] = [...oi[row]];
       if (row < os.length) strs[row] = [...os[row]];
@@ -328,6 +361,7 @@ class DbType {
   }
 
   void setAt(int row, int f, Object v) {
+    if (row >= ints.length && f >= 0 && f < fieldIdx.length) _grow(row);
     if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return;
     final x = fieldIdx[f];
     if (x >= 2000) {
@@ -368,10 +402,8 @@ class WolfDb {
           p.i();
         }
       }
-      for (var j = 0, n = p.u(); j < n; j++) {
-        p.i();
-      }
-      types.add(DbType(name, fields, datas));
+      final defs = [for (var j = 0, n = p.u(); j < n; j++) p.i()];
+      types.add(DbType(name, fields, datas)..defaults.addAll(defs));
     }
     final r = Rd(dat, 10, u8);
     r.b();
