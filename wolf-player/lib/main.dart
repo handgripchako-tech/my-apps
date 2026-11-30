@@ -1016,14 +1016,14 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           if (d != null) r?.press(dir: d);
         })),
         Positioned(right: 24, bottom: 110, child: _key('決定', 40, holdOk, _ok)),
-        Positioned(right: 110, bottom: 40, child: _key('キャンセル', 34, holdCancel, _cancel)),
+        Positioned(right: 110, bottom: 40, child: _key('攻撃\nキャンセル', 34, holdCancel, _cancel)),
         Positioned(right: 24, bottom: 24, child: _key('ダッシュ', 26, dash, (d) => setState(() => dash = d))),
         // ゲーム独自のキー（キー設定の枠）
         Positioned(
           right: 8,
           top: 44,
           child: Row(children: [
-            for (final (slot, name) in const [(3, 'メニュー'), (2, 'サブ'), (4, '◀タブ'), (5, 'タブ▶'), (6, 'タブ決定'), (7, 'スキップ'), (8, '超必殺'), (9, '地図')])
+            for (final (slot, name) in const [(3, 'メニュー'), (2, 'サブ技'), (4, 'L1 ◀'), (5, 'R1 ▶'), (6, 'L2'), (7, 'R2'), (8, 'スタート'), (9, 'セレクト')])
               Padding(padding: const EdgeInsets.only(left: 4), child: _slotKey(slot, name)),
           ]),
         ),
@@ -1068,7 +1068,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         child: CircleAvatar(
           radius: r,
           backgroundColor: on ? Colors.white38 : Colors.white24,
-          child: Text(t, style: TextStyle(fontSize: r < 30 ? 10 : 13, color: Colors.white)),
+          child: Text(t, textAlign: TextAlign.center, style: TextStyle(fontSize: r < 30 ? 10 : 13, color: Colors.white)),
         ),
       );
 
