@@ -374,7 +374,19 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   bool dash = false;
   bool holdOk = false, holdCancel = false;
   late final Ticker ticker;
-  ui.Image? frozen; // 画面切り替え用に止めた画面
+  ui.Image? frozen;
+
+  /// 枠なし選択肢の当たり判定（ゲーム座標）と、描いた画面の大きさ
+  List<(int, Rect)> choiceRects = [];
+  Size paintSize = Size.zero;
+
+  /// 画面のタップ位置をゲーム座標（640x480）にする
+  Offset toGame(Offset p) {
+    final sc = math.min(paintSize.width / 640, paintSize.height / 480);
+    if (sc <= 0) return p;
+    final ox = (paintSize.width - 640 * sc) / 2, oy = (paintSize.height - 480 * sc) / 2;
+    return Offset((p.dx - ox) / sc, (p.dy - oy) / sc);
+  } // 画面切り替え用に止めた画面
   Duration _last = Duration.zero;
   double _acc = 0;
   bool showLog = false;
@@ -954,7 +966,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       backgroundColor: Colors.black,
       body: Stack(children: [
         Positioned.fill(child: CustomPaint(painter: _MapPainter(this))),
-        if (r.message != null && r.customMsg)
+        if (r.message != null && r.customMsg && r.choices == null)
           Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => r.closeMessage())),
         if (r.message != null && !r.customMsg)
           Positioned(
@@ -978,7 +990,26 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
               ),
             ),
           ),
-        if (r.choices != null)
+        if (r.choices != null && r.customMsg)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTapUp: (d) {
+                final g = toGame(d.localPosition);
+                for (final (k, rc) in choiceRects) {
+                  if (rc.contains(g)) {
+                    if (r.choiceIdx == k) {
+                      r.choose(k);
+                    } else {
+                      setState(() => r.choiceIdx = k);
+                    }
+                    return;
+                  }
+                }
+              },
+            ),
+          ),
+        if (r.choices != null && !r.customMsg)
           Positioned.fill(
             child: Center(
               child: Container(
@@ -1138,6 +1169,7 @@ class _MapPainter extends CustomPainter {
   }
 
   void _scene(Canvas canvas, Size size) {
+    s.paintSize = size;
     final m = s.map;
     final r = s.rt;
     const vw = 640.0, vh = 480.0;
@@ -1243,13 +1275,47 @@ class _MapPainter extends CustomPainter {
       if (my == 9999) my = 386;
       tp.paint(canvas, Offset(mx + 6.0, my - 2.0));
       // 送りの印（本物は画面下の中央に赤い下向きの三角）
-      if ((r.frameNo ~/ 20) % 2 == 0) {
+      if (r.choices == null && (r.frameNo ~/ 20) % 2 == 0) {
         final path = Path()
           ..moveTo(312, 464)
           ..lineTo(328, 464)
           ..lineTo(320, 472)
           ..close();
         canvas.drawPath(path, Paint()..color = const Color(0xFFE05060));
+      }
+    }
+    // ゲームが枠を描く作りのときの選択肢（本物は枠なしの文字と赤い三角のカーソル）
+    s.choiceRects = [];
+    if (r != null && r.choices != null && r.customMsg) {
+      const st = TextStyle(fontSize: 18, height: 1.0, letterSpacing: 1, color: Color(0xFFFFF6DC), shadows: [Shadow(offset: Offset(1, 1), color: Colors.black87)]);
+      final items = <(int, TextPainter)>[];
+      for (var k = 0; k < r.choices!.length; k++) {
+        final t = plainText(r.choices![k]);
+        if (t.trim().isEmpty) continue;
+        items.add((k, TextPainter(text: TextSpan(text: t, style: st), textDirection: TextDirection.ltr)..layout()));
+      }
+      const lh = 26.0;
+      var w = 0.0;
+      for (final (_, tp) in items) {
+        w = math.max(w, tp.width);
+      }
+      final cx = r.vars[9000003] ?? -1, cy = r.vars[9000004] ?? -1;
+      final x0 = cx < 0 || cx == 9999 ? (640 - w) / 2 : cx.toDouble();
+      final y0 = cy < 0 || cy == 9999 ? (480 - items.length * lh) / 2 : cy.toDouble();
+      for (var n = 0; n < items.length; n++) {
+        final (k, tp) = items[n];
+        final y = y0 + n * lh;
+        tp.paint(canvas, Offset(x0, y + (lh - tp.height) / 2));
+        s.choiceRects.add((k, Rect.fromLTWH(x0 - 24, y, w + 48, lh)));
+        if (k == r.choiceIdx) {
+          final cyy = y + lh / 2;
+          final path = Path()
+            ..moveTo(x0 - 16, cyy - 6)
+            ..lineTo(x0 - 8, cyy)
+            ..lineTo(x0 - 16, cyy + 6)
+            ..close();
+          canvas.drawPath(path, Paint()..color = const Color(0xFFE05060));
+        }
       }
     }
     canvas.restore();
