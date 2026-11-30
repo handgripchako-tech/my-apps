@@ -218,7 +218,8 @@ class TileSet {
   int flagOf(int v) {
     int i;
     if (v >= 100000) {
-      i = v ~/ 100000;
+      // 1xxxxx は「空」、2xxxxx からがオートタイル1枚目（flags[1]）
+      i = v ~/ 100000 - 1;
     } else {
       i = autoSlots + v;
     }
@@ -226,6 +227,9 @@ class TileSet {
   }
 
   int get autoSlots => autos.length + 1;
+
+  /// 空のマス（1xxxxx）か
+  static bool isEmpty(int v) => v >= 100000 && v < 200000;
 
   static List<TileSet> parseAll(Uint8List d) {
     final r = Rd(d, 10, detectUtf8(d));

@@ -650,7 +650,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (t == null || m.tiles == null) return false;
     for (var l = m.layers - 1; l >= 0; l--) {
       final v = m.tile(l, x, y);
-      if (v == 100000) continue; // 0 は「0番の床」（草など）
+      if (TileSet.isEmpty(v)) continue; // 1xxxxx は空
       final f = t.flagOf(v);
       if ((f & 0x210) != 0) continue;
       return (f & 0x0F) == 0x0F;
@@ -853,14 +853,13 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
           final x = cx * chunkTiles + tx, y = cy * chunkTiles + ty;
           if (x >= m.width || y >= m.height) continue;
           final v = m.tile(l, x, y);
-          if (v == 100000) continue;
+          if (TileSet.isEmpty(v)) continue;
           final tsx = ts;
           final up = tsx != null && (tsx.flagOf(v) & 0x10) != 0;
           if (up != upper) continue;
           final dx = tx * cs, dy = ty * cs;
           if (v >= 100000) {
-            if (v == 100000) continue;
-            final ai = v ~/ 100000 - 1;
+            final ai = v ~/ 100000 - 2; // 2xxxxx が1枚目
             final a = ai < autoImgs.length ? autoImgs[ai] : null;
             if (a == null) continue;
             final q = v % 100000;

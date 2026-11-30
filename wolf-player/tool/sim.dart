@@ -109,7 +109,7 @@ class Sim implements WolfHost {
     if (t == null || m.tiles == null) return false;
     for (var l = m.layers - 1; l >= 0; l--) {
       final v = m.tile(l, x, y);
-      if (v == 100000) continue;
+      if (TileSet.isEmpty(v)) continue;
       final f = t.flagOf(v);
       if ((f & 0x210) != 0) continue;
       return (f & 0x0F) == 0x0F;
