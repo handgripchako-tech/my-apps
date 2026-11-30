@@ -31,6 +31,7 @@ class Sim implements WolfHost {
   late WolfRuntime r;
   WolfMap? map;
   TileSet? ts;
+  String curMapFile = '';
   int frame = 0;
   int holdDir = 0;
   bool holdOk = false, holdCancel = false;
@@ -178,6 +179,7 @@ class Sim implements WolfHost {
       return;
     }
     final mp = WolfMap.parse(b);
+    curMapFile = f;
     map = mp;
     ts = mp.tileset >= 0 && mp.tileset < tilesets.length ? tilesets[mp.tileset] : null;
     r.setMap(id, mp);
@@ -378,6 +380,33 @@ class Sim implements WolfHost {
     return 0;
   }
 
+  /// 画面の材料を JSON に書き出す（/tmp/pics.json）。Python で絵にして本物と比べる
+  void dumpPics() {
+    final ks = r.pics.keys.toList()..sort();
+    final h = r.hero;
+    final j = {
+      'frame': r.frameNo,
+      'map': r.mapId,
+      'mapFile': curMapFile,
+      'hero': [h.x, h.y, h.dir],
+      'message': r.message,
+      'choices': r.choices,
+      'choiceIdx': r.choiceIdx,
+      'msgX': r.vars[9000001], 'msgY': r.vars[9000002],
+      'pics': [
+        for (final k in ks)
+          {
+            'id': k, 'file': r.pics[k]!.file, 'type': r.pics[k]!.type, 'text': r.pics[k]!.text,
+            'x': r.pics[k]!.x, 'y': r.pics[k]!.y, 'op': r.pics[k]!.opacity, 'zoom': r.pics[k]!.zoom,
+            'anchor': r.pics[k]!.anchor, 'blend': r.pics[k]!.blend, 'divW': r.pics[k]!.divW, 'divH': r.pics[k]!.divH,
+            'pattern': r.pics[k]!.pattern, 'sx': r.pics[k]!.shiftX, 'sy': r.pics[k]!.shiftY,
+          }
+      ],
+    };
+    File('/tmp/pics.json').writeAsStringSync(jsonEncode(j));
+    out('ピクチャを /tmp/pics.json に書き出し（${ks.length}枚）');
+  }
+
   void snapshot() {
     final h = r.hero;
     out('-- 様子: マップ${r.mapId} 主人公(${h.x},${h.y}) 向き${h.dir} busy=${r.busy}${r.status}');
@@ -447,6 +476,8 @@ class Sim implements WolfHost {
           await step();
         case 's':
           snapshot();
+        case 'P':
+          dumpPics();
         case 'e':
           events();
         case 'g':
