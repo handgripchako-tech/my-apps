@@ -1237,7 +1237,11 @@ class _MapPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: 490);
-      tp.paint(canvas, const Offset(136, 384));
+      // 文章の位置はゲームが決める（システム変数1, 2。9999 は既定の位置）
+      var mx = r.vars[9000001] ?? 130, my = r.vars[9000002] ?? 386;
+      if (mx == 9999) mx = 130;
+      if (my == 9999) my = 386;
+      tp.paint(canvas, Offset(mx + 6.0, my - 2.0));
       // 送りの印（本物は画面下の中央に赤い下向きの三角）
       if ((r.frameNo ~/ 20) % 2 == 0) {
         final path = Path()

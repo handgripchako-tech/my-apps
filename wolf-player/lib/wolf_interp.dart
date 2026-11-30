@@ -158,16 +158,37 @@ class WolfRuntime {
 
   /// 文章を出す。先頭の「@数字」は顔グラフィック番号（システム変数0）
   void _showMessage(String text) {
-    var face = -1;
-    final m = RegExp(r'^@(-?\d+)').firstMatch(text);
-    if (m != null) face = int.parse(m.group(1)!);
-    vars[9000000] = face;
+    // 「@数字」が無い文章は、前の顔番号のまま（本物もそう表示される）
+    var body = text;
+    final m = RegExp(r'^@(-?\d+)\n?').firstMatch(text);
+    if (m != null) {
+      vars[9000000] = int.parse(m.group(1)!);
+      body = text.substring(m.end);
+    }
+    strs[9900025] = body; // [読]文章表示の内容
+    // ゲームが足す先頭・最後尾（スキップの \> やオートの \.\^ など）
+    final full = (strs[9900026] ?? '') + body + (strs[9900027] ?? '');
     vars[9000012] = 1;
-    message = text;
+    message = full;
+    // 「\^」は表示が終わったら自動で閉じる。「\.」は1/4秒、「\|」は1秒待つ
+    if (full.contains('\\^')) {
+      final n = plainText(full).replaceAll('\n', '').length;
+      final speed = (vars[9000009] ?? 0) > 0 ? vars[9000009]! : 0;
+      msgAuto = (speed > 0 ? n * 60 ~/ speed : 0) +
+          15 * '\\.'.allMatches(full).length +
+          60 * '\\|'.allMatches(full).length +
+          1;
+    } else {
+      msgAuto = 0;
+    }
   }
+
+  /// 自動で閉じるまでのフレーム数（0 は自動で閉じない）
+  int msgAuto = 0;
 
   void _endMessage() {
     message = null;
+    msgAuto = 0;
     vars[9000012] = 0;
   }
 
@@ -801,6 +822,8 @@ class WolfRuntime {
   }
   void update() {
     frameNo++;
+    vars[9000028] = frameNo % 10000000; // 経過フレーム数
+    if (msgAuto > 0 && message != null && --msgAuto == 0) closeMessage();
     try {
       _updatePics();
     } catch (e) {
