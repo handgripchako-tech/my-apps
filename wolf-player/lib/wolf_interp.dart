@@ -694,10 +694,14 @@ class WolfRuntime {
   void _autoMove(WActor a, MapEvent e) {
     final p = erased.contains(e.id) ? null : pageOf(e);
     if (!identical(p, a.curPage)) {
+      // ページの絵が同じなら、移動ルートで変えた絵はそのまま（敵がやられ中のページに変わっても消えない）
+      final same = p != null && a.curPage != null && p.graphic == a.curPage!.graphic;
       a.curPage = p;
-      a.graphic = null;
-      a.pattern = -1;
-      a.opacity = 255;
+      if (!same) {
+        a.graphic = null;
+        a.pattern = -1;
+        a.opacity = 255;
+      }
       a.autoDone = false;
       if (a.autoRoute) {
         a.route = null;
