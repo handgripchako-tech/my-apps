@@ -210,6 +210,8 @@ class Sim implements WolfHost {
   // ---- 1フレーム（main.dart の _logic と同じ流れ）
   Future<void> step() async {
     frame++;
+    // ファイル読み込み（Future）を進めるため、毎フレーム一度イベントループに戻る
+    await Future<void>.delayed(Duration.zero);
     r.heldDir = holdDir;
     r.heldOk = holdOk;
     r.heldCancel = holdCancel;
