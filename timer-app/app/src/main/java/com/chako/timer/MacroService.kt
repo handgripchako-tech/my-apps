@@ -255,20 +255,46 @@ class MacroService : AccessibilityService() {
     /** 前面にいたらホームに戻してから、アプリのプロセスを閉じる。 */
     fun stopApp(pkg: String, label: String) {
         gen++ // 動いているマクロがあれば止める
-        val am = getSystemService(android.app.ActivityManager::class.java)
-        val fg = hasUsageAccess() && Usage.isForeground(this, pkg)
-        if (fg) {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-        } else if (!hasUsageAccess()) {
-            Store.log(this, "使用状況アクセスが未許可のため、前面にいる場合は閉じられません")
+        closeApp(pkg, label, 1)
+    }
+
+    /** いま前面（画面に出ている）のアプリが pkg か。アクセシビリティの情報を優先して見る。 */
+    private fun isOnTop(pkg: String): Boolean {
+        if (floating?.fgPkg == pkg) return true
+        try {
+            if (rootInActiveWindow?.packageName?.toString() == pkg) return true
+            for (w in windows) {
+                if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    w.root?.packageName?.toString() == pkg
+                ) return true
+            }
+        } catch (_: Exception) {
         }
+        return hasUsageAccess() && Usage.isForeground(this, pkg)
+    }
+
+    /** 前面ならホームに戻してから閉じる。閉じたあとも前面に残っていたら、もう1回だけやり直す。 */
+    private fun closeApp(pkg: String, label: String, attempt: Int) {
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        val fg = isOnTop(pkg)
+        if (fg) performGlobalAction(GLOBAL_ACTION_HOME)
         handler.postDelayed({
             try {
                 am.killBackgroundProcesses(pkg)
-                Store.log(this, "「$label」を終了しました")
-            } catch (e: Exception) {
-                Store.log(this, "「$label」の終了に失敗")
+            } catch (_: Exception) {
             }
+            handler.postDelayed({
+                if (isOnTop(pkg)) {
+                    if (attempt < 2) {
+                        Store.log(this, "「$label」がまだ前面にいるので、もう一度閉じます")
+                        closeApp(pkg, label, attempt + 1)
+                    } else {
+                        Store.log(this, "「$label」を閉じられませんでした（前面に残っています）")
+                    }
+                } else {
+                    Store.log(this, "「$label」を終了しました" + if (fg) "（ホームに戻して）" else "")
+                }
+            }, 2500L)
         }, if (fg) 1500L else 0L)
     }
 

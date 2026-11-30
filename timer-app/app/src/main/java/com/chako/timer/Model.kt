@@ -308,14 +308,22 @@ object Usage {
     fun isForeground(c: Context, pkg: String): Boolean {
         val um = c.getSystemService(UsageStatsManager::class.java)
         val now = System.currentTimeMillis()
-        val ev = um.queryEvents(now - 6 * 3600 * 1000L, now) ?: return false
+        val ev = um.queryEvents(now - 24 * 3600 * 1000L, now) ?: return false
         val e = UsageEvents.Event()
+        // アプリ名＋画面（クラス）で追う。同じアプリ内で画面が切り替わったとき、
+        // 前の画面の「停止」で前面判定が消えてしまうのを防ぐ
         var cur: String? = null
+        var curCls: String? = null
         while (ev.hasNextEvent()) {
             ev.getNextEvent(e)
             when (e.eventType) {
-                UsageEvents.Event.MOVE_TO_FOREGROUND -> cur = e.packageName
-                UsageEvents.Event.MOVE_TO_BACKGROUND, 23 -> if (cur == e.packageName) cur = null
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    cur = e.packageName; curCls = e.className
+                }
+                UsageEvents.Event.MOVE_TO_BACKGROUND, 23 ->
+                    if (cur == e.packageName && curCls == e.className) {
+                        cur = null; curCls = null
+                    }
             }
         }
         return cur == pkg
