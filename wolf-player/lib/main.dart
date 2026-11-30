@@ -579,6 +579,25 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     offX = offY = 0;
   }
 
+  /// タイルセットを差し替える（241）
+  Future<void> _setTileset(int id) async {
+    if (id < 0 || id >= game.tilesets.length) return;
+    final t = game.tilesets[id];
+    final b = await game.image(t.base);
+    final autos = <ui.Image?>[];
+    for (final a in t.autos) {
+      autos.add(a.isEmpty ? null : await game.image(a));
+    }
+    if (!mounted) return;
+    chunks.clear();
+    setState(() {
+      ts = t;
+      baseImg = b;
+      autoImgs = autos;
+      chip = b != null ? b.width ~/ 8 : 32;
+    });
+  }
+
   Future<CharSheet?> _sheet(String g) async {
     if (g.isEmpty) return null;
     final k = g.replaceAll('\\', '/');
@@ -730,6 +749,11 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (r.tilesChanged) {
       r.tilesChanged = false;
       chunks.clear();
+    }
+    final tr = r.tilesetReq;
+    if (tr != null) {
+      r.tilesetReq = null;
+      _setTileset(tr);
     }
     final pm = r.pendingMap;
     if (pm != null && !loadingMap) {
@@ -1209,11 +1233,20 @@ class _MapPainter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: plainText(r.message!),
-          style: const TextStyle(fontSize: 18, height: 1.45, color: Colors.white, shadows: [Shadow(offset: Offset(1, 1), color: Colors.black87)]),
+          style: const TextStyle(fontSize: 20, height: 1.4, letterSpacing: 1.5, color: Color(0xFFFFF6DC), shadows: [Shadow(offset: Offset(1, 1), color: Colors.black87)]),
         ),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: 480);
+      )..layout(maxWidth: 490);
       tp.paint(canvas, const Offset(136, 384));
+      // 送りの印（本物は画面下の中央に赤い下向きの三角）
+      if ((r.frameNo ~/ 20) % 2 == 0) {
+        final path = Path()
+          ..moveTo(312, 464)
+          ..lineTo(328, 464)
+          ..lineTo(320, 472)
+          ..close();
+        canvas.drawPath(path, Paint()..color = const Color(0xFFE05060));
+      }
     }
     canvas.restore();
   }

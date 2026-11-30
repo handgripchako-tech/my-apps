@@ -150,6 +150,9 @@ class WolfRuntime {
         (c.trigger == 2 || c.trigger == 3) && c.cmds.any((m) => m.code == 111 && m.args.length > 1 && m.args[1] == 9000012));
   }
 
+  /// 241 で切り替えるタイルセット（main が読み直したら null に戻す）
+  int? tilesetReq;
+
   /// 文章の枠をゲーム側が描く（プレーヤーは文字だけ描く）
   bool customMsg = false;
 
@@ -1565,6 +1568,20 @@ class WolfRuntime {
           m[dst] = v;
         }
         host.storeChanged();
+        return;
+      case 241:
+        // タイルセット切り替え（いまのマップの見た目と通行設定を別のセットにする）
+        tilesetReq = g(arg(0));
+        return;
+      case 177:
+      case 178:
+        // ピクチャ以外の画面の一時停止／再開（見た目への影響は小さいので何もしない）
+        return;
+      case 125:
+        // キーの自動入力（リプレイ・錬金用）。未対応
+        return;
+      case 126:
+        // キー入力の禁止／許可。文章中やイベント中はもともと主人公は動かないので、今は何もしない
         return;
       case 270:
         // パーティのグラフィック。メンバー番号は 1 が主人公（システム文字列 9900010〜 に入る）
