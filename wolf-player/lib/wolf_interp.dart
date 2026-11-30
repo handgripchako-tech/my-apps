@@ -600,8 +600,10 @@ class WolfRuntime {
       var ok = true;
       final fr = WFrame(const [], evid: e.id);
       for (var k = 0; k < 4; k++) {
-        final (on, op, v, val) = p.condAt(k);
+        var (on, op, v, val) = p.condAt(k);
         if (!on) continue;
+        // ページ条件の 1000000〜1000009 は「このイベントのセルフ変数」
+        if (v >= 1000000 && v < 1000010) v = 1100000 + (v - 1000000);
         if (!compare(get(v, fr), val, op)) {
           ok = false;
           break;
