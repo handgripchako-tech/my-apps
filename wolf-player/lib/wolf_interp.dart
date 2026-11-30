@@ -1401,22 +1401,25 @@ class WolfRuntime {
         host.storeChanged();
         return;
       case 270:
-        // パーティのグラフィック（1人目を主人公として使う）
+        // パーティのグラフィック。メンバー番号は 1 が主人公（システム文字列 9900010〜 に入る）
         final opt = arg(0);
         final op = opt & 0x0f;
         if (op == 1 || op == 2) {
           final member = g(arg(1));
-          if (member == 0) {
-            if (((opt >> 8) & 1) != 0) {
-              heroGraphic = gets(arg(2), fr);
-            } else {
-              heroGraphic = st.isEmpty ? '' : st[0];
-            }
+          final f = ((opt >> 8) & 1) != 0 ? gets(arg(2), fr) : (st.isEmpty ? '' : st[0]);
+          if (member >= 1 && member <= 5) strs[9900009 + member] = f;
+          if (member <= 1) {
+            heroGraphic = f;
             heroGraphicSet = true;
           }
-        } else if (op == 0 && g(arg(1)) == 0) {
-          heroGraphic = '';
-          heroGraphicSet = true;
+          _note('パーティ画像 $member ← $f');
+        } else if (op == 0 && opt < 16) {
+          final member = g(arg(1));
+          if (member >= 1 && member <= 5) strs[9900009 + member] = '';
+          if (member <= 1) {
+            heroGraphic = '';
+            heroGraphicSet = true;
+          }
         }
         return;
       default:

@@ -1118,7 +1118,7 @@ class _MapPainter extends CustomPainter {
           }));
         }
         final h = r.hero;
-        final pl = s.sheetNow(h.graphic ?? r.heroGraphic);
+        final pl = s.sheetNow(h.graphic ?? (r.heroGraphic.isNotEmpty ? r.heroGraphic : (r.strs[9900010] ?? '')));
         if (pl != null) {
           final f = h.pattern >= 0 ? h.pattern : const [1, 0, 1, 2][h.anim];
           items.add((h.y + h.oy, () {
