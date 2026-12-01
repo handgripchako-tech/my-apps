@@ -512,6 +512,19 @@ class Sim implements WolfHost {
               }
             }
           }
+        case 'Q':
+          // Q<map>: そのマップに移るまで進める（メッセージは送る）。戦闘など長さが変わる場面の後に使う
+          for (var i = 0; i < 40000 && r.mapId != n; i++) {
+            await step();
+            if ((r.message != null || r.choices != null) && i % 8 == 0) {
+              if (r.choices != null) {
+                r.choose(r.choiceIdx);
+              } else {
+                r.closeMessage();
+              }
+            }
+          }
+          out('Q: マップ${r.mapId}');
         case 'c':
           if (r.choices != null) r.choose(n);
           await step();
