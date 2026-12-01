@@ -2317,6 +2317,7 @@ class WolfRuntime {
     if (id == -2) id = fr.evid;
     final ac = id >= 0 ? actors[id] : null;
     if (ac != null) {
+      if (id < 12) _note('位置設定 EV$id → ($x,$y) [CE${fr.ceid}:${fr.pc - 1}]');
       ac.x = x;
       ac.y = y;
       ac.ox = ac.oy = 0;
