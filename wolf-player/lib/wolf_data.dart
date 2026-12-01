@@ -530,6 +530,8 @@ List<CommonEvent> parseCommonEvents(Uint8List d) {
 
 class GameInfo {
   String title = '';
+  /// キャラチップのアニメが5パターン（1方向6コマ）か。設定バイト列の [19] が 1（悠遠物語で確認）
+  bool fivePat = false;
   String version = '';
 }
 
@@ -537,7 +539,8 @@ GameInfo parseGameDat(Uint8List d) {
   final g = GameInfo();
   try {
     final r = Rd(d, 10, detectUtf8(d));
-    r.raw(r.u());
+    final set = r.raw(r.u());
+    g.fivePat = set.length > 19 && set[19] == 1;
     final sc = r.u();
     g.title = r.s();
     r.s(); // 0000-0000

@@ -182,6 +182,7 @@ class WolfGame {
     Future<Uint8List?> basic(String n) async => await read('BasicData/$n');
     final g = await basic('Game.dat');
     if (g != null) info = parseGameDat(g);
+    CharSheet.framesPerDir = info.fivePat ? 6 : 3;
     log('データベースを読んでいます…');
     Future<WolfDb?> dbOf(String n) async {
       final a = await basic('$n.dat'), b = await basic('$n.project');
@@ -279,20 +280,39 @@ class WolfGame {
 // ---------------------------------------------------------------------------
 // キャラチップの切り出し（8方向/4方向、3〜6コマを画像の大きさから推定）
 class CharSheet {
+  /// 1方向のコマ数（3パターンなら3、5パターンなら6）。ゲームの設定から決める
+  static int framesPerDir = 3;
   final ui.Image img;
   int cols = 3, rows = 4;
   late final double cw, ch;
   CharSheet(this.img) {
     final w = img.width.toDouble(), h = img.height.toDouble();
+    final f = framesPerDir;
+    // まずゲームの設定どおり（横 f 列=4方向 / 2f 列=8方向）で、コマの縦横比が自然なものを選ぶ
     var best = 1e9;
-    for (final r in [4, 8]) {
-      for (final c in [3, 5, 6, 9, 10, 12]) {
+    for (final c in [f, f * 2]) {
+      for (final r in [4, 8]) {
         final ratio = (w / c) / (h / r);
-        final score = (ratio - 0.62).abs() + (r == 8 ? 0.02 : 0) + (c > 3 ? 0.01 * c : 0);
-        if (ratio > 0.35 && ratio < 1.1 && score < best) {
+        final score = math.min((ratio - 0.62).abs(), (ratio - 1.0).abs()) + (c > f ? 0.03 : 0) + (r == 8 ? 0.05 : 0);
+        if (ratio > 0.35 && ratio < 1.5 && score < best) {
           best = score;
           cols = c;
           rows = r;
+        }
+      }
+    }
+    if (best > 0.3) {
+      // 合わないときは大きさから推定
+      best = 1e9;
+      for (final r in [4, 8]) {
+        for (final c in [3, 5, 6, 9, 10, 12]) {
+          final ratio = (w / c) / (h / r);
+          final score = (ratio - 0.62).abs() + (r == 8 ? 0.02 : 0) + (c > 3 ? 0.01 * c : 0);
+          if (ratio > 0.35 && ratio < 1.1 && score < best) {
+            best = score;
+            cols = c;
+            rows = r;
+          }
         }
       }
     }
@@ -300,14 +320,14 @@ class CharSheet {
     ch = h / rows;
   }
 
-  /// 12×4 の並び（悠遠物語の TX 画像）: 左半分が 下/左/右/上、右半分が 左下/右下/左上/右上。
-  /// 各向き 6 コマで、前 3 コマが立ち、後ろ 3 コマが歩き。
-  bool get six => cols == 12 && rows == 4;
+  /// 8方向を横2つに並べた形: 左半分が 下/左/右/上、右半分が 左下/右下/左上/右上
+  bool get six => rows == 4 && cols == framesPerDir * 2;
+  int get half => cols ~/ 2;
 
   /// 描くコマ番号。fixed >= 0 ならそのまま、そうでなければ歩きかどうかで選ぶ
   int frameFor(int fixed, bool moving, int anim, int stand) {
     if (fixed >= 0) return fixed;
-    if (six) return moving ? 3 + const [1, 0, 1, 2][anim] : 1;
+    if (framesPerDir == 6 && cols >= 6) return moving ? 3 + const [1, 0, 1, 2][anim] : (stand < 0 ? 1 : stand);
     return moving ? const [1, 0, 1, 2][anim] : stand;
   }
 
@@ -324,8 +344,8 @@ class CharSheet {
         9 => (1, 3),
         _ => (0, 0),
       };
-      final f = frame.clamp(0, 5);
-      return Rect.fromLTWH((half * 6 + f) * cw, row * ch, cw, ch);
+      final f = frame.clamp(0, this.half - 1);
+      return Rect.fromLTWH((half * this.half + f) * cw, row * ch, cw, ch);
     }
     final row = switch (dir) { 4 || 1 || 7 => 1, 6 || 3 || 9 => 2, 8 => 3, _ => 0 };
     final f = frame.clamp(0, cols - 1);
