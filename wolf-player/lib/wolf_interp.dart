@@ -234,7 +234,7 @@ class WolfRuntime {
   // イベント中でも主人公を動かせる（230/231）
   bool heroFree = false;
   /// 移動許可中でも、キー入力待ちの間（メニュー操作など）は歩かせない
-  /// イベントが方向キーを読んだら、離すまで主人公は歩かせない（メニューのカーソル操作で歩いてしまう）
+  /// キー入力待ち（メニュー）が方向キーを受け取ったら、離すまで主人公は歩かせない（メニューのカーソル操作で歩いてしまう）
   bool dirEaten = false;
   bool get heroCanMove => heroFree && main.waiting != 'key' && !dirEaten;
   // 予約されたコモン（211）
@@ -1108,7 +1108,10 @@ class WolfRuntime {
     if ((opt & 0x10) != 0 && _okEdge) v = 10;
     if (v == 0 && (opt & 0x20) != 0 && _cancelEdge) v = 11;
     if (v == 0 && (opt & 0x40) != 0 && _subEdge) v = 12;
-    if (v == 0 && (opt & 0x0f) != 0 && _dirEdge != 0) v = _dirEdge;
+    if (v == 0 && (opt & 0x0f) != 0 && _dirEdge != 0) {
+      v = _dirEdge;
+      dirEaten = true;
+    }
     if (v != 0) {
       set(t.keyVar, v, fr);
       t.waiting = null;
@@ -1141,10 +1144,7 @@ class WolfRuntime {
     if ((opt & 0x10) != 0 && heldOk) return 10;
     if ((opt & 0x20) != 0 && heldCancel) return 11;
     if ((opt & 0x40) != 0 && heldSub) return 12;
-    if ((opt & 0x0f) != 0 && heldDir != 0) {
-      dirEaten = true;
-      return heldDir;
-    }
+    if ((opt & 0x0f) != 0 && heldDir != 0) return heldDir;
     return 0;
   }
 
