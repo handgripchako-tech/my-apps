@@ -496,6 +496,17 @@ class Sim implements WolfHost {
               out('   ${[for (var x = 0; x < m.width; x++) x == r.hero.x && y == r.hero.y ? '@' : _tileBlocked(x, y) ? '#' : _blocked(x, y) ? 'e' : '.'].join()}');
             }
           }
+        case 'K':
+          // K<y0>,<y1>: 各レイヤーのチップ番号（x 0..19）
+          final kk = tok.substring(1).split(',').map(int.parse).toList();
+          final m = map;
+          if (m != null) {
+            for (var l = 0; l < m.layers; l++) {
+              for (var y = kk[0]; y <= kk[1] && y < m.height; y++) {
+                out('L$l y$y ${[for (var x = 0; x < 20 && x < m.width; x++) m.tile(l, x, y)].join(' ')}');
+              }
+            }
+          }
         case 'T':
           // T152 または T152,50000（追う行数）
           final tp = tok.substring(1).split(',');
