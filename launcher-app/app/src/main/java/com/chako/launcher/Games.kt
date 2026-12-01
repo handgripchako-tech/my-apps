@@ -1,6 +1,6 @@
 package com.chako.launcher
 
-// ゲームの見分けと起動（game-launcher の Engines.kt と同じ中身。直すときは両方そろえる）
+// ゲームの見分けと起動（ホームの GAMES 用）
 
 import android.content.ActivityNotFoundException
 import android.content.Context
