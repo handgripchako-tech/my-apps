@@ -333,6 +333,35 @@ class Sim implements WolfHost {
   }
 
   /// 道を探して (tx,ty) まで歩く。着いたら（または隣で）止まる
+  /// イベント ev に向かって歩く。メッセージ・処理が始まったら止まる（戦闘の確認用）
+  Future<void> chase(int ev) async {
+    for (var guard = 0; guard < 3000; guard++) {
+      if (r.message != null || r.choices != null || r.busy) {
+        out('追跡: 処理が始まった（EV$ev）');
+        return;
+      }
+      final a = r.actors[ev];
+      if (a == null || r.erased.contains(ev)) {
+        out('追跡: EV$ev がいない');
+        return;
+      }
+      final h = r.hero;
+      if (h.moving) {
+        await step();
+        continue;
+      }
+      final d = _nextDir(h.x, h.y, a.x, a.y);
+      if (d == 0) {
+        await step();
+        continue;
+      }
+      holdDir = d;
+      await step();
+      holdDir = 0;
+    }
+    out('追跡: 時間切れ');
+  }
+
   Future<void> walkTo(int tx, int ty) async {
     for (var guard = 0; guard < 4000; guard++) {
       if (r.message != null || r.choices != null) {
@@ -523,6 +552,8 @@ class Sim implements WolfHost {
           final w = tok.substring(1).split(',').map(int.parse).toList();
           r.pendingMap = (w[0], w[1], w[2]);
           await step();
+        case 'H':
+          await chase(n);
         case 'g':
           final xy = tok.substring(1).split(',');
           await walkTo(int.parse(xy[0]), int.parse(xy[1]));
