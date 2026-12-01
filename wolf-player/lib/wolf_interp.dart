@@ -1890,7 +1890,14 @@ class WolfRuntime {
     }
     final tg = (opt & 0x10) != 0 ? get(tgt, fr) : tgt;
     var end = tg;
-    if (a.length > 4 && a[4] > tg && a[4] - tg < 10000) end = a[4];
+    if (a.length > 4) {
+      // 範囲指定（0x10000）: a[4] は「あといくつ」（tg ～ tg+a[4]）
+      if (((word >> 16) & 1) != 0 && a[4] >= 0 && a[4] < 10000) {
+        end = tg + a[4];
+      } else if (a[4] > tg && a[4] - tg < 10000) {
+        end = a[4];
+      }
+    }
     for (var x = tg; x <= end; x++) {
       if (isStr(x)) {
         sets(x, '$val', fr);
