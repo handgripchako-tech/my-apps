@@ -3,6 +3,8 @@ package com.chako.netwatch
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -154,6 +156,8 @@ class MainActivity : Activity() {
         actBtn = btn("Shizuku を許可") { onAction() }
         row.addView(actBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(btn("全部解除") { confirmClearAll() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(btn("一覧をコピー") { copyReport() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(row)
 
@@ -317,6 +321,41 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("遮断の確認").setMessage(msg)
             .setPositiveButton("閉じる", null)
             .setNeutralButton("もう一度確認") { _, _ -> runVerify() }.show()
+    }
+
+    /**
+     * 今日通信したアプリと遮断中のアプリを文字にしてコピーする（チャットに貼って相談する用）。
+     * 並びは今日の通信量（Wi-Fi＋モバイル）の多い順。
+     */
+    private fun copyReport() {
+        if (all.isEmpty()) { toast("まだ読み込み中です"); return }
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.JAPAN)
+        val list = all.filter { it.day.sum() > 0 || it.pkg in blocked }
+            .sortedByDescending { it.day.sum() }
+        val sb = StringBuilder()
+        sb.append("【通信監視の一覧】").append(fmt.format(java.util.Date())).append("\n")
+        sb.append("今日通信したアプリ ").append(list.count { it.day.sum() > 0 })
+            .append(" 個 / 遮断中 ").append(blocked.size).append(" 個\n")
+        sb.append("書式: 名前 | パッケージ | 種別 | Wi-Fi↓↑ | モバイル↓↑ | 状態\n")
+        for ((i, it) in list.withIndex()) {
+            if (i >= 150) { sb.append("…ほか ").append(list.size - 150).append(" 個\n"); break }
+            val d = it.day
+            val kind = if (it.system) "システム" else "自分で入れた"
+            val state = when {
+                it.pkg in Rules.PROTECTED -> "保護"
+                it.pkg in blocked -> "遮断中"
+                else -> "通信可"
+            }
+            val shared = all.count { o -> o.uid == it.uid } > 1
+            sb.append(it.label).append(" | ").append(it.pkg).append(" | ").append(kind)
+                .append(if (shared) "(uid共有)" else "")
+                .append(" | ").append(Stats.fmt(d[0])).append("/").append(Stats.fmt(d[1]))
+                .append(" | ").append(Stats.fmt(d[2])).append("/").append(Stats.fmt(d[3]))
+                .append(" | ").append(state).append("\n")
+        }
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("netwatch", sb.toString()))
+        toast("${list.size} 個をコピーしました。チャットに貼ってください")
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
