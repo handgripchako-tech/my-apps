@@ -1110,7 +1110,8 @@ class WolfRuntime {
     if (v == 0 && (opt & 0x40) != 0 && _subEdge) v = 12;
     if (v == 0 && (opt & 0x0f) != 0 && _dirEdge != 0) {
       v = _dirEdge;
-      dirEaten = true;
+      // 並列のキー待ち（メニューを開くキーの監視など）では止めない
+      if (identical(t, main)) dirEaten = true;
     }
     if (v != 0) {
       // 受け取った押下は使い切る（同じフレームの次のキー入力待ちが同じ押下で抜けてしまい、値段入力がすぐ閉じた）
