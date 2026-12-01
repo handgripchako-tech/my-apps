@@ -140,6 +140,16 @@ def g_wolf(d):  # 狼の横顔と、マップのタイル（ウディタ）
     d.ellipse([400, 495, 450, 535], fill=(40, 30, 90, 255))
 
 
+def g_gamelauncher(d):  # ゲームパッド + 再生の三角（ゲームランチャー）
+    rrect(d, (150, 330, 714, 610), 140, fill=WHITE)
+    c = (40, 50, 110, 255)
+    rrect(d, (250, 445, 360, 495), 8, fill=c)
+    rrect(d, (280, 415, 330, 525), 8, fill=c)
+    d.ellipse([540, 405, 590, 455], fill=c)
+    d.ellipse([590, 455, 640, 505], fill=c)
+    d.polygon([(400, 200), (400, 300), (480, 250)], fill=WHITE)
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -165,6 +175,7 @@ SPECS = {
     "yurirei":  (g_yurirei,  "#F3A6C8", "#6A8FD8"),
     "rgss":     (g_rgss,     "#C0392B", "#5B1A12"),
     "wolf":     (g_wolf,     "#4B3B8F", "#1B1440"),
+    "gamelauncher": (g_gamelauncher, "#FF8A3D", "#B8326A"),
 }
 
 

@@ -42,6 +42,26 @@ jobs:
           grep -q 'PACKAGE_NAME = "com.winlator.cn"' "$W"
           sed -i 's|<package android:name="com.winlator" />|<package android:name="com.winlator.cn" />|' app/src/main/AndroidManifest.xml
           grep -q 'android:name="com.winlator.cn"' app/src/main/AndroidManifest.xml
+          # ゲームランチャーから「フォルダの場所」を渡して直接起動する入口を足す（tyranor/patch）
+          cp ../tyranor/patch/ChakoPlayActivity.kt app/src/main/java/com/tyranor/next/ui/game/
+          python3 - <<'PY'
+          p = 'app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          add = (
+              '        <activity android:name=".ui.game.ChakoPlayActivity" android:exported="true"\n'
+              '            android:excludeFromRecents="true" android:noHistory="true"\n'
+              '            android:theme="@style/Theme.TyranorNext.Translucent">\n'
+              '            <intent-filter>\n'
+              '                <action android:name="com.chako.tyranor.PLAY" />\n'
+              '                <category android:name="android.intent.category.DEFAULT" />\n'
+              '            </intent-filter>\n'
+              '        </activity>\n'
+          )
+          assert s.count('</application>') == 1
+          s = s.replace('</application>', add + '    </application>')
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          grep -q 'com.chako.tyranor.PLAY' app/src/main/AndroidManifest.xml
 
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key
