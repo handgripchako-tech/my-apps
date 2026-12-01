@@ -580,6 +580,12 @@ class Sim implements WolfHost {
           final kv = tok.substring(1).split('=');
           r.set(int.parse(kv[0]), int.parse(kv[1]), null);
           out('${kv[0]} ← ${kv[1]}');
+        case 'C':
+          // C<ce>,<数値1>,... : メインのスレッドでコモンイベントを呼ぶ
+          final w = tok.substring(1).split(',').map(int.parse).toList();
+          r.callCommon(r.main, w[0], w.sublist(1), const [], -1);
+          out('コモン ${w[0]} 呼出 ${w.sublist(1)}');
+          await step();
         case 'W':
           final w = tok.substring(1).split(',').map(int.parse).toList();
           r.pendingMap = (w[0], w[1], w[2]);
