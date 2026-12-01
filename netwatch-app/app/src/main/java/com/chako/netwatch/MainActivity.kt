@@ -44,9 +44,13 @@ class MainActivity : Activity() {
         val system: Boolean,
         val info: ApplicationInfo,
     ) {
+        var frozen = !info.enabled // アプリごと停止中
         var day = LongArray(4) // 今日の量（Stats.WRX など）
         var sp = LongArray(4)  // 今の速度（バイト/秒）
     }
+
+    /** 通信のスイッチを触らせない（Tailscale など＋Android 本体と同じ uid のもの） */
+    private fun Item.netProtected() = pkg in Rules.PROTECTED || uid < 10000
 
     private fun Item.rx() = Stats.rx(day, mode)
     private fun Item.tx() = Stats.tx(day, mode)
@@ -62,7 +66,7 @@ class MainActivity : Activity() {
     private var blocked: Set<String> = emptySet()
     private var lastStats: Map<Int, LongArray>? = null
     private var lastTime = 0L
-    private var filter = 0 // 0=通信あり 1=遮断中 2=すべて
+    private var filter = 0 // 0=通信あり 1=遮断中 2=停止中 3=すべて
     private var mode = 0 // 0=合算 1=Wi-Fi 2=モバイル
     private var query = ""
     private var running = false
@@ -175,7 +179,7 @@ class MainActivity : Activity() {
 
         val tabRow = LinearLayout(this)
         tabRow.orientation = LinearLayout.HORIZONTAL
-        tabs = listOf("通信あり", "遮断中", "すべて").mapIndexed { i, s ->
+        tabs = listOf("通信あり", "遮断中", "停止中", "すべて").mapIndexed { i, s ->
             btn(s) { filter = i; refreshList() }
         }
         for (t in tabs) tabRow.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -342,7 +346,8 @@ class MainActivity : Activity() {
             val d = it.day
             val kind = if (it.system) "システム" else "自分で入れた"
             val state = when {
-                it.pkg in Rules.PROTECTED -> "保護"
+                it.frozen -> "停止中"
+                it.netProtected() -> "保護"
                 it.pkg in blocked -> "遮断中"
                 else -> "通信可"
             }
@@ -365,8 +370,8 @@ class MainActivity : Activity() {
         bg.execute {
             val pm = packageManager
             val pkgs = if (Build.VERSION.SDK_INT >= 33)
-                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
-            else @Suppress("DEPRECATION") pm.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of((PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS).toLong()))
+            else @Suppress("DEPRECATION") pm.getInstalledPackages(PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS)
             val items = ArrayList<Item>()
             for (p in pkgs) {
                 val ai = p.applicationInfo ?: continue
@@ -441,6 +446,7 @@ class MainActivity : Activity() {
         l = when (filter) {
             0 -> l.filter { it.rx() + it.tx() > 0 || it.pkg in blocked }
             1 -> l.filter { it.pkg in blocked }
+            2 -> l.filter { it.frozen }
             else -> l
         }
         if (query.isNotEmpty()) l = l.filter { query in it.label.lowercase() || query in it.pkg.lowercase() }
@@ -456,7 +462,11 @@ class MainActivity : Activity() {
 
     // ---------- 遮断 ----------
     private fun toggle(item: Item, block: Boolean) {
-        if (block && item.pkg in Rules.PROTECTED) { toast("このアプリは止められません"); refreshList(); return }
+        if (block && item.netProtected()) {
+            toast(if (item.uid < 10000) "Android 本体と一緒の扱いなので通信は止められません（詳細から「アプリを停止」はできる場合があります）"
+                  else "このアプリは止められません")
+            refreshList(); return
+        }
         if (!Sh.ready()) { toast("先に Shizuku を起動・許可してください"); refreshList(); return }
         bg.execute {
             val (ok, out) = Rules.set(this, item.pkg, block)
@@ -503,13 +513,40 @@ class MainActivity : Activity() {
             append("\n今日 モバイル ↓").append(Stats.fmt(d[2])).append(" ↑").append(Stats.fmt(d[3]))
             append("\n今 Wi-Fi ↓").append(Stats.fmt(p[0])).append("/s ↑").append(Stats.fmt(p[1])).append("/s")
             append("\n今 モバイル ↓").append(Stats.fmt(p[2])).append("/s ↑").append(Stats.fmt(p[3])).append("/s")
-            if (same.isNotEmpty()) append("\n\n同じ uid のアプリ（一緒に止まります）:\n").append(same)
+            if (it.frozen) append("\n\n💤 アプリごと停止中（起動も通信もしません）")
+            if (it.uid < 10000) append("\n\nAndroid 本体と同じ uid なので、通信だけを止めることはできません。")
+            if (same.isNotEmpty()) append("\n\n同じ uid のアプリ（通信の遮断は一緒にかかります）:\n").append(same)
         }
-        AlertDialog.Builder(this).setTitle(it.label).setMessage(msg)
+        val b = AlertDialog.Builder(this).setTitle(it.label).setMessage(msg)
             .setPositiveButton("閉じる", null)
             .setNeutralButton("アプリ情報") { _, _ ->
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${it.pkg}")))
-            }.show()
+            }
+        if (it.frozen) b.setNegativeButton("停止を解除") { _, _ -> doFreeze(it, false) }
+        else if (Freeze.canFreeze(it.pkg)) b.setNegativeButton("アプリを停止") { _, _ -> confirmFreeze(it) }
+        b.show()
+    }
+
+    private fun confirmFreeze(it: Item) {
+        AlertDialog.Builder(this).setTitle("「${it.label}」を停止")
+            .setMessage("アプリそのものを止めます。起動も通信もしなくなり、アプリ一覧からも消えます。\n" +
+                "困ったら「停止中」タブから、いつでも元に戻せます。")
+            .setPositiveButton("停止する") { _, _ -> doFreeze(it, true) }
+            .setNegativeButton("やめる", null).show()
+    }
+
+    private fun doFreeze(it: Item, freeze: Boolean) {
+        if (!Sh.ready()) { toast("先に Shizuku を起動・許可してください"); return }
+        bg.execute {
+            val (ok, out) = Freeze.set(it.pkg, freeze)
+            ui.post {
+                if (ok) {
+                    it.frozen = freeze
+                    toast(if (freeze) "「${it.label}」を停止しました" else "「${it.label}」を元に戻しました")
+                } else toast("失敗しました\n$out")
+                refreshList()
+            }
+        }
     }
 
     // ---------- 一覧 ----------
@@ -527,7 +564,7 @@ class MainActivity : Activity() {
             val sw = v.getChildAt(2) as Switch
             val it = shown[position]
             val isBlocked = it.pkg in blocked
-            val prot = it.pkg in Rules.PROTECTED
+            val prot = it.netProtected()
 
             icon.setImageDrawable(iconCache.getOrPut(it.pkg) {
                 try { it.info.loadIcon(packageManager) } catch (_: Exception) { packageManager.defaultActivityIcon }
@@ -539,7 +576,7 @@ class MainActivity : Activity() {
                 ver != null && it.pkg in ver.ok -> "⛔ "
                 else -> "⛔? "
             }
-            name.text = mark + it.label + (if (prot) "（保護）" else "")
+            name.text = (if (it.frozen) "💤 " else "") + mark + it.label + (if (prot) "（保護）" else "")
             name.setTextColor(if (isBlocked) Color.parseColor("#FF8A80") else Color.WHITE)
             val speed = if (it.rxSp() + it.txSp() > 0)
                 "　今 ↓${Stats.fmt(it.rxSp())}/s ↑${Stats.fmt(it.txSp())}/s" else ""
