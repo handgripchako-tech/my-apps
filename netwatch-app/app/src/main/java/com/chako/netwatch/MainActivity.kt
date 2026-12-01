@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private var query = ""
     private var running = false
     private var checkedSupport = false
+    private var lastVerify: Rules.Verify? = null
+    private var verifying = false
 
     private lateinit var status: TextView
     private lateinit var total: TextView
@@ -101,6 +103,7 @@ class MainActivity : Activity() {
         super.onResume()
         running = true
         updateStatus()
+        if (Sh.ready()) runVerify()
         tick()
     }
 
@@ -138,6 +141,7 @@ class MainActivity : Activity() {
         status = TextView(this)
         status.textSize = 13f
         status.setPadding(0, px(4), 0, px(4))
+        status.setOnClickListener { showVerify() }
         root.addView(status)
 
         total = TextView(this)
@@ -208,10 +212,19 @@ class MainActivity : Activity() {
             Sh.State.READY -> "● Shizuku 接続中 — 遮断中 ${blocked.size} 個" to "#A5D6A7"
         }
         var m = msg
+        var c = color
+        val v = lastVerify
+        if (st == Sh.State.READY && blocked.isNotEmpty() && v != null) {
+            when {
+                v.bad.isNotEmpty() -> { m += "\n⚠ ${v.bad.size} 個が Android 側で止まっていません（タップで詳細）"; c = "#FF8A80" }
+                v.unknown.isNotEmpty() -> { m += "\n？ ${v.unknown.size} 個は確認できませんでした（タップで詳細）"; c = "#FFE082" }
+                else -> m += "\n✔ Android 側で全部止まっているのを確認済み"
+            }
+        }
         if (Build.VERSION.SDK_INT < 34) m += "\n※ Android 14 未満のため遮断は使えません"
         if (!Stats.hasUsageAccess(this)) m += "\n※ 通信量を見るには「使用状況へのアクセス」が必要です"
         status.text = m
-        status.setTextColor(Color.parseColor(color))
+        status.setTextColor(Color.parseColor(c))
         actBtn.text = when (st) {
             Sh.State.NOT_RUNNING, Sh.State.TOO_OLD -> "Shizuku を開く"
             Sh.State.NO_PERMISSION -> "Shizuku を許可"
@@ -241,7 +254,7 @@ class MainActivity : Activity() {
                 } else {
                     bg.execute {
                         val (ok, out) = Rules.applyAll(this)
-                        ui.post { toast(if (ok) "掛け直しました" else "失敗: $out") }
+                        ui.post { toast(if (ok) "掛け直しました" else "失敗: $out"); runVerify() }
                     }
                 }
             }
@@ -257,12 +270,53 @@ class MainActivity : Activity() {
             checkedSupport = true
             ui.post {
                 updateStatus()
+                runVerify()
                 if (problem != null) {
                     AlertDialog.Builder(this).setTitle("遮断が使えません")
                         .setMessage(problem).setPositiveButton("OK", null).show()
                 }
             }
         }
+    }
+
+    /**
+     * 遮断が Android 側で本当に効いているか確かめる。
+     * 外れているものがあれば自動で掛け直して、もう一度確かめる。
+     */
+    private fun runVerify() {
+        if (verifying || !Sh.ready()) return
+        verifying = true
+        bg.execute {
+            var v = Rules.verify(this)
+            var fixed = false
+            if (v.bad.isNotEmpty()) {
+                Rules.applyAll(this)
+                v = Rules.verify(this)
+                fixed = true
+            }
+            ui.post {
+                verifying = false
+                lastVerify = v
+                if (fixed && v.bad.isEmpty()) toast("外れていた遮断を掛け直しました")
+                updateStatus()
+                refreshList()
+            }
+        }
+    }
+
+    private fun showVerify() {
+        val v = lastVerify
+        if (v == null || blocked.isEmpty()) { runVerify(); return }
+        val name = { p: String -> all.firstOrNull { it.pkg == p }?.label ?: p }
+        val msg = buildString {
+            if (v.ok.isNotEmpty()) append("✔ 止まっている\n").append(v.ok.joinToString("\n") { "・" + name(it) }).append("\n\n")
+            if (v.bad.isNotEmpty()) append("⚠ 止まっていない\n").append(v.bad.joinToString("\n") { "・" + name(it) }).append("\n\n")
+            if (v.unknown.isNotEmpty()) append("？ 確認できない\n").append(v.unknown.joinToString("\n") { "・" + name(it) }).append("\n\n")
+            append("── Android の返事 ──\n").append(v.raw)
+        }
+        AlertDialog.Builder(this).setTitle("遮断の確認").setMessage(msg)
+            .setPositiveButton("閉じる", null)
+            .setNeutralButton("もう一度確認") { _, _ -> runVerify() }.show()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -372,6 +426,7 @@ class MainActivity : Activity() {
                 else toast("失敗しました\n$out")
                 updateStatus()
                 refreshList()
+                runVerify()
             }
         }
     }
@@ -384,7 +439,7 @@ class MainActivity : Activity() {
             .setPositiveButton("戻す") { _, _ ->
                 bg.execute {
                     val (ok, out) = Rules.clearAll(this)
-                    ui.post { toast(if (ok) "全部戻しました" else "失敗: $out"); updateStatus(); refreshList() }
+                    ui.post { toast(if (ok) "全部戻しました" else "失敗: $out"); lastVerify = null; updateStatus(); refreshList() }
                 }
             }
             .setNegativeButton("やめる", null).show()
@@ -395,6 +450,14 @@ class MainActivity : Activity() {
         val msg = buildString {
             append(it.pkg).append("\nuid ").append(it.uid)
             if (it.system) append("（システムアプリ）")
+            if (it.pkg in blocked) {
+                val v = lastVerify
+                append("\n\n遮断: ").append(when {
+                    v != null && it.pkg in v.ok -> "Android 側で止まっているのを確認済み ✔"
+                    v != null && it.pkg in v.bad -> "Android 側で止まっていません ⚠"
+                    else -> "まだ確認できていません"
+                })
+            }
             val d = it.day
             val p = it.sp
             append("\n\n今日 Wi-Fi ↓").append(Stats.fmt(d[0])).append(" ↑").append(Stats.fmt(d[1]))
@@ -430,7 +493,14 @@ class MainActivity : Activity() {
             icon.setImageDrawable(iconCache.getOrPut(it.pkg) {
                 try { it.info.loadIcon(packageManager) } catch (_: Exception) { packageManager.defaultActivityIcon }
             })
-            name.text = (if (isBlocked) "⛔ " else "") + it.label + (if (prot) "（保護）" else "")
+            val v = lastVerify
+            val mark = when {
+                !isBlocked -> ""
+                v != null && it.pkg in v.bad -> "⚠ "
+                v != null && it.pkg in v.ok -> "⛔ "
+                else -> "⛔? "
+            }
+            name.text = mark + it.label + (if (prot) "（保護）" else "")
             name.setTextColor(if (isBlocked) Color.parseColor("#FF8A80") else Color.WHITE)
             val speed = if (it.rxSp() + it.txSp() > 0)
                 "　今 ↓${Stats.fmt(it.rxSp())}/s ↑${Stats.fmt(it.txSp())}/s" else ""

@@ -68,6 +68,40 @@ object Rules {
         return ok to out
     }
 
+    /** Android 側で本当に止まっているかの確認結果 */
+    class Verify(val ok: List<String>, val bad: List<String>, val unknown: List<String>, val raw: String)
+
+    /**
+     * 遮断リストのアプリが Android 側で本当に止まっているか確かめる。
+     * 遮断リスト（chain3）自体が無効なら、全部「外れている」扱い。
+     */
+    fun verify(ctx: Context): Verify {
+        val list = blocked(ctx).filter { PKG_RE.matches(it) && it !in PROTECTED }
+        if (list.isEmpty()) return Verify(emptyList(), emptyList(), emptyList(), "")
+        val sb = StringBuilder("echo \"#chain \$(cmd connectivity get-chain3-enabled)\"")
+        for (p in list) sb.append("; echo \"@").append(p)
+            .append(" \$(cmd connectivity get-package-networking-enabled ").append(p).append(")\"")
+        val (_, out) = Sh.run(sb.toString())
+        val chainLine = out.lines().firstOrNull { it.startsWith("#chain") }?.lowercase() ?: ""
+        val chainOff = "disabled" in chainLine || "false" in chainLine
+        val ok = ArrayList<String>()
+        val bad = ArrayList<String>()
+        val unknown = ArrayList<String>()
+        for (p in list) {
+            val line = out.lines().firstOrNull { it.startsWith("@$p ") }
+                ?.removePrefix("@$p ")?.lowercase() ?: ""
+            val denied = "deny" in line || "false" in line || "disabled" in line
+            val allowed = "allow" in line || "true" in line || "enabled" in line
+            when {
+                chainOff -> bad.add(p)
+                denied && !allowed -> ok.add(p)
+                allowed && !denied -> bad.add(p)
+                else -> unknown.add(p)
+            }
+        }
+        return Verify(ok, bad, unknown, out)
+    }
+
     /** この端末で使えるか調べる。使えなければ理由を返す */
     fun check(): String? {
         val (code, out) = Sh.run("cmd connectivity get-chain3-enabled")
