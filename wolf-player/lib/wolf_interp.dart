@@ -2081,7 +2081,9 @@ class WolfRuntime {
         if (k >= 0) f = k;
       }
     }
-    final val = a.length > 4 ? a[4] : 0;
+    var val = a.length > 4 ? a[4] : 0;
+    // 0x01: 代入先を「変数の値」で指定（ポインタ）
+    if ((word & 0x01) != 0 && rd == 1) val = get(val, fr);
     // 特別な番号: データ -1 を読む = データ数、項目 -1 を読む = データ名、
     // データ -2 / 項目 -2 に書く = 初期化（読み込んだときの値に戻す）
     if (t >= 0 && t < db.types.length) {
