@@ -1816,7 +1816,14 @@ class WolfRuntime {
     final opt = word & 0xff, ops = (word >> 8) & 0xff;
     var aop = ops & 0x0f;
     final cop = ops >> 4;
-    if (a.length >= 7) return; // DB の直接指定（未対応）
+    // DB の直接指定: 代入先が 11xx000000 などで、a[4..6] にタイプ・データ・項目（変数可）
+    int? dbT, dbD, dbF;
+    if (a.length >= 7) {
+      if (tgt < 1000000000) return;
+      dbT = get(a[4], fr);
+      dbD = get(a[5], fr);
+      dbF = get(a[6], fr);
+    }
     var L = (opt & 0x04) != 0 ? l : get(l, fr);
     var R = (opt & 0x08) != 0 ? r : get(r, fr);
     if ((opt & 0x20) != 0) L = get(L, fr);
@@ -1831,6 +1838,13 @@ class WolfRuntime {
         val = (math.cos(L / 10 * math.pi / 180) * 1000).round();
       }
       aop = 0;
+    }
+    if (dbT != null) {
+      final kind = (tgt - 1000000000) ~/ 100000000;
+      final db = kind == 1 ? cdb : (kind == 3 ? sdb : udb);
+      final old = _toInt(dbGet(db, dbT, dbD!, dbF!));
+      dbSet(db, dbT, dbD, dbF, _assign(old, val, aop));
+      return;
     }
     final tg = (opt & 0x10) != 0 ? get(tgt, fr) : tgt;
     var end = tg;
