@@ -489,6 +489,12 @@ class Sim implements WolfHost {
           holdOk = true;
           await step();
           holdOk = false;
+        case 'Y':
+          // サブキー（C キー）
+          r.press(sub: true);
+          r.heldSub = true;
+          await step();
+          r.heldSub = false;
         case 'x':
           cancel();
           holdCancel = true;
