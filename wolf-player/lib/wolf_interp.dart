@@ -1967,6 +1967,9 @@ class WolfRuntime {
               break;
             }
           }
+        } else if (sub == 3) {
+          // タイルの通行（0 = 通れる）。ランダムダンジョンの敵・アイテム配置が使う
+          v = host.tilePassable(x, y) ? 0 : 1;
         } else if (sub == 0 || sub == 1) {
           v = -1;
           for (final e in actors.entries) {
@@ -2306,6 +2309,17 @@ class WolfRuntime {
       } else {
         pendingMap = (mp, x, y);
       }
+      return;
+    }
+    // イベントの位置設定（同じマップ内だけ）。-2 = このイベント
+    var id = who;
+    if (id >= 1000000) id = get(id, fr);
+    if (id == -2) id = fr.evid;
+    final ac = id >= 0 ? actors[id] : null;
+    if (ac != null) {
+      ac.x = x;
+      ac.y = y;
+      ac.ox = ac.oy = 0;
     }
   }
 }
