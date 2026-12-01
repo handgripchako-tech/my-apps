@@ -1372,8 +1372,9 @@ class WolfRuntime {
         if (j != null) fr.pc = _loopEnd(fr, j) + 1;
         return;
       case 176:
+        // ループの先頭へ戻る: 終わり（498）を通して回数ループの残り回数も減らす
         final j = _enclosingLoop(fr, i);
-        if (j != null) fr.pc = j + 1;
+        if (j != null) fr.pc = _loopEnd(fr, j);
         return;
       case 213:
         final name = st.isEmpty ? '' : st[0];
