@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.61"
+        const val VER = "1.62"
     }
 
     private var all: List<App> = emptyList()
@@ -1547,7 +1547,17 @@ class MainActivity : Activity() {
             ?: g.kind.player
 
     private fun gameRow(g: Game): Row {
-        val tag = ("[" + g.kind.tag + "]").padEnd(6)
+        // 起動するアプリを変えたゲームは、変えた先の札を出す（例: ウディタ → Winlator なら [WIN]）
+        val p = gamePlayer(g)
+        val t = if (p == g.kind.player) g.kind.tag else when (p) {
+            Player.TYRANOR -> "TYR"
+            Player.RGSS -> "RPG"
+            Player.WOLF -> "WLF"
+            Player.NP2 -> "98"
+            Player.MSX -> "MSX"
+            Player.WINLATOR -> "WIN"
+        }
+        val tag = ("[" + t + "]").padEnd(6)
         return Row(6, tag + gameTitle(g), game = g)
     }
 
