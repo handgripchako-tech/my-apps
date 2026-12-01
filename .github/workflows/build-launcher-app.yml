@@ -32,6 +32,17 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      # 古いゲームの真っ暗対策の部品 cnc-ddraw（MIT、https://github.com/FunkyFr3sh/cnc-ddraw）の公式配布物を同梱する
+      - name: cnc-ddraw を取ってくる
+        run: |
+          set -e
+          D=launcher-app/app/src/main/assets/cncddraw
+          mkdir -p "$D" /tmp/cnc
+          curl -fsSL -o /tmp/cnc/cnc.zip https://github.com/FunkyFr3sh/cnc-ddraw/releases/latest/download/cnc-ddraw.zip
+          unzip -o -q /tmp/cnc/cnc.zip -d /tmp/cnc/x
+          find /tmp/cnc/x -maxdepth 2 | head -30
+          cp "$(find /tmp/cnc/x -iname ddraw.dll | head -1)" "$D/ddraw.dll"
+          ls -la "$D"
       - name: Build APK
         working-directory: launcher-app
         run: gradle --no-daemon assembleRelease

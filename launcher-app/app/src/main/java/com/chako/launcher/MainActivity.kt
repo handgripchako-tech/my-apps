@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.65"
+        const val VER = "1.66"
     }
 
     private var all: List<App> = emptyList()
@@ -1640,7 +1640,7 @@ class MainActivity : Activity() {
 
     // ---------- Winlator のゲームごとの設定（空 = Winlator の標準のまま） ----------
 
-    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver")
+    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw")
 
     private fun winlatorOpts(g: Game): Map<String, String> =
         wlKeys.associateWith { prefs.getString("gwl:$it:" + g.path, "") ?: "" }.filterValues { it.isNotBlank() }
@@ -1660,6 +1660,7 @@ class MainActivity : Activity() {
             "解像度: " + show("screen_size"),
             "グラフィック: " + show("dxwrapper"),
             "ドライバー: " + show("graphics_driver"),
+            "cnc-ddraw（古いゲームの真っ暗対策）: " + (if (o["cncddraw"] == "1") "ON" else "OFF"),
             "全部 標準に戻す",
         )
         pcMenu("Winlator（${gameTitle(g)}）", items) { w ->
@@ -1689,6 +1690,13 @@ class MainActivity : Activity() {
                     pcMenu("ドライバー", c) { i -> setWl(g, "graphics_driver", if (i == 0) "" else c[i]); winlatorMenu(g) }
                 }
                 5 -> {
+                    setWl(g, "cncddraw", if (o["cncddraw"] == "1") "" else "1")
+                    // OFF にしたら、置いた ddraw.dll をすぐ片付ける
+                    if (o["cncddraw"] == "1") CncDdraw.apply(this, File(g.path).let { if (it.isDirectory) it else it.parentFile!! }, false)
+                    winlatorMenu(g)
+                }
+                6 -> {
+                    CncDdraw.apply(this, File(g.path).let { if (it.isDirectory) it else it.parentFile!! }, false)
                     wlKeys.forEach { setWl(g, it, "") }
                     android.widget.Toast.makeText(this, "標準に戻しました", android.widget.Toast.LENGTH_SHORT).show()
                 }

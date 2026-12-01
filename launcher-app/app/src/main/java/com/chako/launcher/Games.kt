@@ -161,6 +161,8 @@ object Launch {
                 val chosen = wl["exe"]?.let { File(dir, it) }?.takeIf { it.isFile }
                 val exe = chosen ?: (if (f.isFile && f.name.lowercase().endsWith(".exe")) f else Scanner.pickExe(dir))
                     ?: return "exe が見つかりません"
+                val cnc = wl["cncddraw"] == "1"
+                CncDdraw.apply(c, dir, cnc)?.let { return it }
                 Intent().setClassName(p.pkg, "com.winlator.ExternalLaunchActivity")
                     .putExtra("dir_path", dir.path)
                     .putExtra("exe_path", exe.name)
@@ -168,17 +170,23 @@ object Launch {
                     .putExtra("tz", "Asia/Tokyo")
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
                     .also { i ->
-                        wl.forEach { (k, v) -> if (v.isNotBlank() && k != "exe" && k != "dxwrapper") i.putExtra(k, v) }
+                        wl.forEach { (k, v) ->
+                            if (v.isNotBlank() && k !in setOf("exe", "dxwrapper", "cncddraw")) i.putExtra(k, v)
+                        }
+                        val ov = org.json.JSONObject()
                         // wined3d_gl / wined3d_gdi は wined3d ＋ 描き方（renderer）の指定にする（Tyranor と同じやり方）
                         when (val dx = wl["dxwrapper"] ?: "") {
                             "" -> Unit
                             "wined3d_gl", "wined3d_gdi" -> {
                                 i.putExtra("dxwrapper", "wined3d")
                                 val r = if (dx == "wined3d_gdi") "gdi" else "gl"
-                                i.putExtra("overrides", org.json.JSONObject().put("dxwrapperConfig", "renderer=$r").toString())
+                                ov.put("dxwrapperConfig", "renderer=$r")
                             }
                             else -> i.putExtra("dxwrapper", dx)
                         }
+                        // cnc-ddraw: ゲームのフォルダの ddraw.dll を Wine 内蔵より優先して使わせる
+                        if (cnc) ov.put("envVars", "WINEDLLOVERRIDES=ddraw=n,b")
+                        if (ov.length() > 0) i.putExtra("overrides", ov.toString())
                     }
             }
             Player.MSX -> {
@@ -199,6 +207,34 @@ object Launch {
             "${p.label} が直接起動に対応していません。${p.label} を新しい版に更新してください"
         } catch (e: Exception) {
             "起動できませんでした: ${e.message}"
+        }
+    }
+}
+
+/**
+ * cnc-ddraw（古い DirectDraw のゲームの真っ暗対策）をゲームのフォルダに置く／片付ける。
+ * 自分で置いた印に ddraw.chako を作り、元からあった ddraw.dll は上書きも削除もしない。
+ */
+object CncDdraw {
+    private const val MARK = "ddraw.chako"
+
+    /** 失敗したら理由、うまくいけば null */
+    fun apply(c: Context, dir: File, on: Boolean): String? {
+        val dll = File(dir, "ddraw.dll")
+        val mark = File(dir, MARK)
+        return try {
+            if (on) {
+                if (dll.exists() && !mark.exists()) return null  // 元からある ddraw.dll はそのまま使う
+                c.assets.open("cncddraw/ddraw.dll").use { inp -> dll.outputStream().use { inp.copyTo(it) } }
+                mark.writeText("ホーム（GAMES）が置いた cnc-ddraw。設定をOFFにすると消します\n")
+            } else if (mark.exists()) {
+                dll.delete()
+                File(dir, "ddraw.ini").delete()
+                mark.delete()
+            }
+            null
+        } catch (e: Exception) {
+            "cnc-ddraw を置けませんでした: ${e.message}"
         }
     }
 }
