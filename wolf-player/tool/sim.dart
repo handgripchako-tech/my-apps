@@ -113,7 +113,7 @@ class Sim implements WolfHost {
     if (t == null || m.tiles == null) return false;
     for (var l = m.layers - 1; l >= 0; l--) {
       final v = m.tile(l, x, y);
-      if (TileSet.isEmpty(v)) continue;
+      if (TileSet.isEmpty(v) || v == 0) continue;
       final f = t.flagOf(v);
       // カウンター（0x100）は下のレイヤーで決まる。本物では天板の上を歩ける（店のカウンターの角が出口）
       if ((f & 0x210) != 0) continue;

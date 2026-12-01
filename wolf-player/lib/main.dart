@@ -652,7 +652,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (t == null || m.tiles == null) return false;
     for (var l = m.layers - 1; l >= 0; l--) {
       final v = m.tile(l, x, y);
-      if (TileSet.isEmpty(v)) continue; // 1xxxxx は空
+      if (TileSet.isEmpty(v) || v == 0) continue; // 1xxxxx は空。チップ0（透明）も通行に関係しない（ランダムダンジョンが上のレイヤーに0を書く）
       final f = t.flagOf(v);
       // カウンター（0x100）は下のレイヤーで決まる。本物では天板の上を歩ける（店のカウンターの角が出口）
       if ((f & 0x210) != 0) continue;
