@@ -493,11 +493,11 @@ class MainActivity : Activity() {
             icon.setImageDrawable(iconCache.getOrPut(it.pkg) {
                 try { it.info.loadIcon(packageManager) } catch (_: Exception) { packageManager.defaultActivityIcon }
             })
-            val v = lastVerify
+            val ver = lastVerify
             val mark = when {
                 !isBlocked -> ""
-                v != null && it.pkg in v.bad -> "⚠ "
-                v != null && it.pkg in v.ok -> "⛔ "
+                ver != null && it.pkg in ver.bad -> "⚠ "
+                ver != null && it.pkg in ver.ok -> "⛔ "
                 else -> "⛔? "
             }
             name.text = mark + it.label + (if (prot) "（保護）" else "")
