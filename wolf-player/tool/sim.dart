@@ -339,8 +339,8 @@ class Sim implements WolfHost {
   /// イベント ev に向かって歩く。メッセージ・処理が始まったら止まる（戦闘の確認用）
   Future<void> chase(int ev) async {
     for (var guard = 0; guard < 3000; guard++) {
-      if (r.message != null || r.choices != null || r.busy) {
-        out('追跡: 処理が始まった（EV$ev）');
+      if (r.message != null || r.choices != null) {
+        out('追跡: メッセージが出た（EV$ev）');
         return;
       }
       final a = r.actors[ev];
@@ -352,6 +352,13 @@ class Sim implements WolfHost {
       if (h.moving) {
         await step();
         continue;
+      }
+      if ((h.x - a.x).abs() + (h.y - a.y).abs() == 1) {
+        out('追跡: EV$ev の隣（${h.x},${h.y}）');
+        holdDir = a.x > h.x ? 6 : a.x < h.x ? 4 : a.y > h.y ? 2 : 8;
+        await step();
+        holdDir = 0;
+        return;
       }
       final d = _nextDir(h.x, h.y, a.x, a.y);
       if (d == 0) {
