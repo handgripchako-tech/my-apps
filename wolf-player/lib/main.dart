@@ -1413,6 +1413,21 @@ class _MapPainter extends CustomPainter {
     final fm = RegExp(r'\\f\[(\d+)\]').firstMatch(raw);
     if (fm != null) size = double.tryParse(fm.group(1)!) ?? size;
     final center = raw.contains('<C>');
+    final style = TextStyle(fontSize: size * z, color: Color.fromRGBO(255, 255, 255, op), height: 1.25, shadows: const [Shadow(blurRadius: 2, color: Colors.black)]);
+    // \ax[n]: 続きを x=n の位置に描く（<R> があれば n で右寄せ）
+    if (raw.contains(r'\ax[') && !raw.contains('\n')) {
+      final parts = raw.split(RegExp(r'(?=\\ax\[)'));
+      final (bx, by) = _anchor(pc, 0, 0);
+      for (final seg in parts) {
+        var x = 0.0;
+        final m = RegExp(r'^\\ax\[(-?\d+)\]').firstMatch(seg);
+        if (m != null) x = double.parse(m.group(1)!) * z;
+        final tp = TextPainter(text: TextSpan(text: plainText(seg), style: style), textDirection: TextDirection.ltr)..layout();
+        if (seg.contains('<R>')) x -= tp.width;
+        tp.paint(canvas, Offset(bx + x, by));
+      }
+      return;
+    }
     final tp = TextPainter(
       text: TextSpan(
         text: plainText(raw),
