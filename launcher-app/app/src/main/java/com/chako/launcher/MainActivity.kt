@@ -88,6 +88,7 @@ class MainActivity : Activity() {
     private companion object {
         const val HIDDEN = "@hidden"
         const val GAMES = "@games"
+        const val REQ_GAME_TREE = 71
         const val DIAL = "@dial"
         const val FKEYS = 10
         const val C_WHITE = Color.WHITE
@@ -96,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.60"
+        const val VER = "1.61"
     }
 
     private var all: List<App> = emptyList()
@@ -1636,14 +1637,12 @@ class MainActivity : Activity() {
                     setGameRoots(r.filterIndexed { i, _ -> i != w })
                     rescanGames()
                 }
-                w == r.size -> pcInput("探す場所", "/storage/emulated/0/", "/storage/emulated/0/Games", "追加") { t ->
-                    val path = t.trim().trimEnd('/')
-                    if (path.isEmpty() || !File(path).isDirectory) {
-                        android.widget.Toast.makeText(this, "フォルダが見つかりません: $path", android.widget.Toast.LENGTH_LONG).show()
-                    } else {
-                        setGameRoots(r + path)
-                        rescanGames()
-                    }
+                // Android のフォルダ選択画面で選ぶ（文字で打たなくていい）
+                w == r.size -> try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_GAME_TREE)
+                } catch (e: Exception) {
+                    addGameRootByText()
                 }
                 else -> {
                     gameShowHidden = !gameShowHidden
@@ -1651,6 +1650,39 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun addGameRootByText() {
+        pcInput("探す場所", "/storage/emulated/0/", "/storage/emulated/0/Games", "追加") { t -> addGameRoot(t) }
+    }
+
+    private fun addGameRoot(t: String) {
+        val path = t.trim().trimEnd('/')
+        if (path.isEmpty() || !File(path).isDirectory) {
+            android.widget.Toast.makeText(this, "フォルダが見つかりません: $path", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        setGameRoots(gameRoots() + path)
+        rescanGames()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_GAME_TREE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        // 選んだフォルダ（content://…/tree/primary:Download/Games）を実際の場所にする
+        val path = try {
+            val id = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            val c = id.indexOf(':')
+            val vol = id.substring(0, c)
+            val rest = id.substring(c + 1)
+            val base = if (vol == "primary") "/storage/emulated/0" else "/storage/$vol"
+            if (rest.isEmpty()) base else "$base/$rest"
+        } catch (e: Exception) {
+            null
+        }
+        if (path == null) addGameRootByText() else addGameRoot(path)
     }
 
     private fun openFilePermission() {
