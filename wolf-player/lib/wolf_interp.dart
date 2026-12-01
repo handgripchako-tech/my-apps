@@ -871,6 +871,8 @@ class WolfRuntime {
     if (trace.length > 30) trace.removeAt(0);
   }
   void update() {
+    // 「イベント中の移動を許可」はそのイベントが終わるまで（お店のメニューで主人公が歩いてしまった）
+    if (heroFree && main.idle) heroFree = false;
     frameNo++;
     vars[9000028] = frameNo % 10000000; // 経過フレーム数
     if (msgAuto > 0 && message != null && --msgAuto == 0) closeMessage();
