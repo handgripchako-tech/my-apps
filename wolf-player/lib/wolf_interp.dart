@@ -2130,7 +2130,8 @@ class WolfRuntime {
     }
     // マップイベントの呼び出し
     final m = map;
-    if (m != null && tgt >= 0 && tgt < 500000) {
+    // -1 = このイベント（ダンジョンの出入口が自分のページ1を呼ぶ）
+    if (m != null && tgt >= -1 && tgt < 500000) {
       final id = tgt == -1 ? fr.evid : tgt;
       for (final e in m.events) {
         if (e.id == id) {
