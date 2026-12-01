@@ -53,6 +53,8 @@ String? findDataDir(Directory d) {
         Directory('${data.path}/BasicData').existsSync();
     if (hasWolf) return data.path;
   }
+  // 古いゲームは Data フォルダが無く、Game.exe の隣に Data.wolf だけがある（ムルムル遺伝症 廻 など）
+  if (File('${d.path}/Data.wolf').existsSync()) return d.path;
   return null;
 }
 
