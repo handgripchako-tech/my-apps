@@ -1569,7 +1569,11 @@ class WolfRuntime {
         return;
       case 211:
         final id = g(arg(0));
-        reserved.add(id >= 500000 ? id - 500000 : id);
+        if (id >= 600000 && id < 700000) {
+          if (fr.ceid >= 0) reserved.add(fr.ceid + (id - 600100));
+        } else {
+          reserved.add(id >= 500000 ? id - 500000 : id);
+        }
         return;
       case 201:
         // 動作指定だけは -1 = このイベント、-2 = 主人公、-3 以降 = 仲間（未対応）
@@ -2135,8 +2139,10 @@ class WolfRuntime {
       final name = sts.isEmpty ? '' : expand(sts.removeAt(0), fr);
       cid = commonByName[name];
     } else {
-      if (tgt >= 1000000 && !(tgt >= 500000 && tgt < 600000)) tgt = get(tgt, fr);
+      if (tgt >= 1000000) tgt = get(tgt, fr);
       if (tgt >= 500000 && tgt < 600000) cid = tgt - 500000;
+      // 600100 + k = 呼び出し元のコモンから k 番目（相対指定）
+      if (tgt >= 600000 && tgt < 700000 && fr.ceid >= 0) cid = fr.ceid + (tgt - 600100);
     }
     final ss = <String>[];
     var si = 0;
