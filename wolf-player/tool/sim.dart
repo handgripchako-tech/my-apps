@@ -81,7 +81,7 @@ class Sim implements WolfHost {
   @override
   int charInfo(int who, int field) {
     final a = who == -1 ? r.hero : r.actors[who];
-    if (field == 8 && who != -1) return a == null ? -1 : r.pageNo(who);
+    if (field == 8 && who != -1) return a == null ? -1 : math.max(0, r.pageNo(who));
     // 11 = 今のページ番号（1〜、無ければ 0）。敵のAIが「まだいるか」を見るのに使う
     if (field == 11 && who != -1) return a == null ? 0 : math.max(0, r.pageNo(who));
     if (a == null) return 0;
