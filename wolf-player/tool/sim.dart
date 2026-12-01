@@ -519,6 +519,9 @@ class Sim implements WolfHost {
               }
             }
           }
+        case 'Z':
+          // Z<種>: 乱数の種を決める（ランダムダンジョンを毎回同じにする）
+          r.rnd = math.Random(n);
         case 'Q':
           // Q<map>: そのマップに移るまで進める（メッセージは送る）。戦闘など長さが変わる場面の後に使う
           for (var i = 0; i < 40000 && r.mapId != n; i++) {

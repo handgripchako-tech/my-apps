@@ -197,7 +197,7 @@ class WolfRuntime {
     vars[9000012] = 0;
   }
 
-  final rnd = math.Random();
+  math.Random rnd = math.Random();
   final Map<int, int> vars = {};
   final Map<int, String> strs = {};
   final Map<String, int> mself = {}; // "map:ev:n"
