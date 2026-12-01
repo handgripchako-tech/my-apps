@@ -1943,6 +1943,16 @@ class WolfRuntime {
       if (m != null) {
         if (sub >= 5 && sub <= 7) {
           v = sub - 5 < m.layers ? m.tile(sub - 5, x, y) : 0;
+        } else if (sub == 4) {
+          // 4 = いちばん上の（空でない）チップ。ランダムダンジョンが見本の床・壁を読むのに使う（推定）
+          v = 0;
+          for (var l = m.layers - 1; l >= 0; l--) {
+            final t = m.tile(l, x, y);
+            if (!TileSet.isEmpty(t)) {
+              v = t;
+              break;
+            }
+          }
         } else if (sub == 0 || sub == 1) {
           v = -1;
           for (final e in actors.entries) {
