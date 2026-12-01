@@ -2185,11 +2185,13 @@ class WolfRuntime {
       return v;
     }
 
-    final time = op == 3 ? 0 : at(2, 0);
+    // op 3 は「ディレイリセット」（消去ではない）。ディレイは未対応なので何もしない
+    if (op == 3) return;
+    final time = at(2, 0);
     final ranged = ((opt >> 24) & 1) != 0;
-    if (op == 2 || op == 3) {
-      // 範囲指定: 消去は a[5]（op 3 は a[2]）が終わりの番号
-      final end = !ranged ? n : (op == 3 ? at(2, n) : at(5, n));
+    if (op == 2) {
+      // 範囲指定: 消去は a[5] が終わりの番号
+      final end = !ranged ? n : at(5, n);
       for (var k = n; k <= math.max(n, end); k++) {
         final p = pics[k];
         if (p == null) continue;
