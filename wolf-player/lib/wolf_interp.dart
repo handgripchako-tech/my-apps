@@ -1899,9 +1899,15 @@ class WolfRuntime {
         end = a[4];
       }
     }
+    // 「X *= A / B」は X * A / B、「X /= A / B」は X * B / A として計算する（切り捨て誤差を防ぐウディタの仕様）
+    final mulDiv = cop == 3 && (aop == 3 || aop == 4);
     for (var x = tg; x <= end; x++) {
       if (isStr(x)) {
         sets(x, '$val', fr);
+      } else if (mulDiv) {
+        final o = get(x, fr);
+        final (m, d) = aop == 3 ? (L, R) : (R, L);
+        set(x, d == 0 ? o : (o * m) ~/ d, fr);
       } else {
         set(x, _assign(get(x, fr), val, aop), fr);
       }
