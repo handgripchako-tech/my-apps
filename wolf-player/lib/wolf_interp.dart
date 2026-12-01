@@ -1113,6 +1113,16 @@ class WolfRuntime {
       dirEaten = true;
     }
     if (v != 0) {
+      // 受け取った押下は使い切る（同じフレームの次のキー入力待ちが同じ押下で抜けてしまい、値段入力がすぐ閉じた）
+      if (v == 10) {
+        _okEdge = false;
+      } else if (v == 11) {
+        _cancelEdge = false;
+      } else if (v == 12) {
+        _subEdge = false;
+      } else {
+        _dirEdge = 0;
+      }
       set(t.keyVar, v, fr);
       t.waiting = null;
     }
