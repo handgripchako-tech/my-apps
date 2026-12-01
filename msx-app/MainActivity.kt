@@ -165,8 +165,13 @@ class MainActivity : Activity() {
               if (!b64) return;
               var bin = atob(b64), a = new Uint8Array(bin.length);
               for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+              // 外から直接起動すると「タップで開始」を通らず、スマホ用の全画面（パッド付き）にならないので自分で切り替える
+              try { if (R.screen && R.screen.setFullscreen) R.screen.setFullscreen(true, true); } catch (e) {}
               try { R.fileLoader.loadFromContent(name, a, wmsx.FileLoader.OPEN_TYPE.AUTO, 0, true); }
               catch (e) { console.log('chako load error ' + e); }
+              setTimeout(function(){
+                try { if (R.screen && R.screen.setFullscreen) R.screen.setFullscreen(true, true); } catch (e) {}
+              }, 800);
             })(0);
         """.trimIndent(), null)
     }
