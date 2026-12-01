@@ -497,8 +497,10 @@ class Sim implements WolfHost {
             }
           }
         case 'T':
-          r.traceCe = n;
-          r.traceLeft = 4000;
+          // T152 または T152,50000（追う行数）
+          final tp = tok.substring(1).split(',');
+          r.traceCe = int.parse(tp[0]);
+          r.traceLeft = tp.length > 1 ? int.parse(tp[1]) : 4000;
           r.onTrace = (x) => out(x);
         case 'e':
           events();
