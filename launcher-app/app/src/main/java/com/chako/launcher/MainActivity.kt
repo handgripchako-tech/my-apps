@@ -81,10 +81,13 @@ class MainActivity : Activity() {
     private class App(val label: String, val pkg: String, val cn: ComponentName)
 
     // kind: 0=アプリ 1=ディレクトリ 2=.. 3=新規作成 4=隠しアプリ
-    private class Row(val kind: Int, val text: String, val app: App? = null, val dir: String? = null)
+    //       5=[GAMES] 6=ゲーム 7=再スキャン 8=探す場所 9=ファイル許可
+    private class Row(val kind: Int, val text: String, val app: App? = null, val dir: String? = null,
+                      val game: Game? = null)
 
     private companion object {
         const val HIDDEN = "@hidden"
+        const val GAMES = "@games"
         const val DIAL = "@dial"
         const val FKEYS = 10
         const val C_WHITE = Color.WHITE
@@ -93,7 +96,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.53"
+        const val VER = "1.60"
     }
 
     private var all: List<App> = emptyList()
@@ -359,6 +362,7 @@ class MainActivity : Activity() {
         super.onResume()
         ui.removeCallbacks(sysRun)
         ui.post(sysRun)
+        if (cur == GAMES) buildRows() // ファイルの許可から戻ったときなど
     }
 
     override fun onPause() {
@@ -389,7 +393,7 @@ class MainActivity : Activity() {
             tv.text = r.text
             val bmp = when (r.kind) {
                 0 -> r.app?.let { pixelIcon(it) }
-                1, 2 -> folderIcon
+                1, 2, 5 -> folderIcon
                 else -> null
             }
             if (bmp != null) {
@@ -399,9 +403,11 @@ class MainActivity : Activity() {
                 icon.visibility = View.INVISIBLE // 文字の位置をそろえる
             }
             val base = when (r.kind) {
-                1, 2 -> C_YELLOW
-                3 -> C_GREEN
-                4 -> C_CYAN
+                1, 2, 5 -> C_YELLOW
+                3, 7 -> C_GREEN
+                4, 8 -> C_CYAN
+                9 -> C_RED
+                6 -> if (r.game != null && !Launch.installed(this@MainActivity, gamePlayer(r.game))) C_CYAN else C_WHITE
                 else -> C_WHITE
             }
             tv.setTextColor(revColors(base))
@@ -929,7 +935,7 @@ class MainActivity : Activity() {
         val k = search.text.toString().trim()
         val hidden = hiddenSet()
         val folders = loadFolders()
-        if (cur != null && cur != HIDDEN && !folders.containsKey(cur!!)) cur = null
+        if (cur != null && cur != HIDDEN && cur != GAMES && !folders.containsKey(cur!!)) cur = null
         val c = cur
         val inFolder = folders.values.flatten().toSet()
         val out = ArrayList<Row>()
@@ -939,8 +945,13 @@ class MainActivity : Activity() {
         if (k.isNotEmpty()) {
             all.filter { it.pkg !in hidden && it.label.contains(k, ignoreCase = true) }
                 .forEach { out.add(appRow(it)) }
+            // ゲームも名前で探せる
+            val gh = gameHidden()
+            gameList().filter { it.path !in gh && gameTitle(it).contains(k, ignoreCase = true) }
+                .forEach { out.add(gameRow(it)) }
         } else when (c) {
             null -> {
+                out.add(Row(5, "[GAMES]", dir = GAMES))
                 folders.keys.sorted().forEach { out.add(Row(1, "[$it]", dir = it)) }
                 all.filter { it.pkg !in hidden && it.pkg !in inFolder }.forEach { out.add(appRow(it)) }
                 out.add(Row(3, "[+] 新規作成"))
@@ -950,6 +961,22 @@ class MainActivity : Activity() {
             HIDDEN -> {
                 out.add(Row(2, "[..]"))
                 all.filter { it.pkg in hidden }.forEach { out.add(appRow(it)) }
+            }
+            GAMES -> {
+                out.add(Row(2, "[..]"))
+                if (!Environment.isExternalStorageManager()) {
+                    out.add(Row(9, "[!] ファイルの許可が必要"))
+                } else {
+                    // 初めて開いたときは自動で探す
+                    if (!gameCache.exists() && !gameScanning) ui.post { rescanGames() }
+                    val gh = gameHidden()
+                    gameList().filter { gameShowHidden || it.path !in gh }
+                        .sortedWith(compareByDescending<Game> { prefs.getLong("glast:" + it.path, 0L) }
+                            .thenBy { gameTitle(it).lowercase() })
+                        .forEach { out.add(gameRow(it)) }
+                    out.add(Row(7, if (gameScanning) "[*] 探しています..." else "[*] 再スキャン"))
+                    out.add(Row(8, "[*] 探す場所" + if (gameShowHidden) "（隠しも表示中）" else ""))
+                }
             }
             else -> {
                 out.add(Row(2, "[..]"))
@@ -962,6 +989,7 @@ class MainActivity : Activity() {
         val name = when (cur) {
             null -> ""
             HIDDEN -> "HIDDEN"
+            GAMES -> "GAMES"
             else -> cur!!.uppercase()
         }
         prompt.text = "A:\\$name>"
@@ -979,9 +1007,13 @@ class MainActivity : Activity() {
         beep()
         when (r.kind) {
             0 -> r.app?.let { launch(it) }
-            1, 4 -> enter(r.dir)
+            1, 4, 5 -> enter(r.dir)
             2 -> enter(null)
             3 -> promptNewDir()
+            6 -> r.game?.let { playGame(it) }
+            7 -> rescanGames()
+            8 -> gameRootsMenu()
+            9 -> openFilePermission()
         }
     }
 
@@ -989,6 +1021,7 @@ class MainActivity : Activity() {
         when (r.kind) {
             0 -> r.app?.let { showAppMenu(it) }
             1 -> showDirMenu(r.dir ?: return)
+            6 -> r.game?.let { gameMenu(it) }
         }
     }
 
@@ -1111,6 +1144,10 @@ class MainActivity : Activity() {
         if (t.isEmpty()) return
         if (t.startsWith("?") || t.startsWith("？")) {
             ask(t.substring(1).trim())
+            return
+        }
+        if (t.equals("games", ignoreCase = true) || t.equals("cd games", ignoreCase = true)) {
+            enter(GAMES)
             return
         }
         val a = rows.firstOrNull { it.kind == 0 }?.app
@@ -1477,6 +1514,153 @@ class MainActivity : Activity() {
             m.remove(name)
             saveFolders(m)
             buildRows()
+        }
+    }
+
+    // ---------- GAMES（ゲームを探して、合う再生アプリで起動する） ----------
+
+    private val gameCache by lazy { File(filesDir, "games.tsv") }
+    private var games: List<Game>? = null
+    private var gameScanning = false
+    private var gameShowHidden = false
+
+    private fun gameList(): List<Game> {
+        games?.let { return it }
+        val l = try {
+            if (!gameCache.exists()) emptyList() else gameCache.readLines().mapNotNull {
+                val p = it.split('\t')
+                val k = if (p.size < 3) null else try { Kind.valueOf(p[0]) } catch (e: Exception) { null }
+                k?.let { kk -> Game(p[2], p[1], kk) }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        games = l
+        return l
+    }
+
+    private fun gameHidden(): MutableSet<String> = prefs.getStringSet("ghidden", emptySet())!!.toMutableSet()
+    private fun gameTitle(g: Game) = prefs.getString("gname:" + g.path, null) ?: g.title
+    private fun gamePlayer(g: Game): Player =
+        prefs.getString("gplayer:" + g.path, null)?.let { n -> Player.values().firstOrNull { it.name == n } }
+            ?: g.kind.player
+
+    private fun gameRow(g: Game): Row {
+        val tag = ("[" + g.kind.tag + "]").padEnd(6)
+        return Row(6, tag + gameTitle(g), game = g)
+    }
+
+    private fun gameRoots(): List<String> {
+        val s = prefs.getString("groots", null)
+            ?: return listOf(File(Environment.getExternalStorageDirectory(), "Download").path)
+        return s.split('\n').filter { it.isNotBlank() }
+    }
+
+    private fun setGameRoots(l: List<String>) =
+        prefs.edit().putString("groots", l.distinct().joinToString("\n")).apply()
+
+    private fun rescanGames() {
+        if (gameScanning) return
+        gameScanning = true
+        buildRows()
+        val r = gameRoots()
+        Thread {
+            val found = try { Scanner.scan(r) } catch (e: Throwable) { emptyList() }
+            try {
+                gameCache.writeText(found.joinToString("\n") { "${it.kind.name}\t${it.title}\t${it.path}" })
+            } catch (e: Exception) {
+            }
+            ui.post {
+                gameScanning = false
+                games = found
+                buildRows()
+                android.widget.Toast.makeText(this, "${found.size} 本見つかりました", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }.start()
+    }
+
+    private fun playGame(g: Game) {
+        val err = Launch.start(this, g, gamePlayer(g))
+        if (err != null) {
+            android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show()
+        } else {
+            prefs.edit().putLong("glast:" + g.path, System.currentTimeMillis()).apply()
+        }
+    }
+
+    private fun gameMenu(g: Game) {
+        val gh = gameHidden()
+        val isHidden = g.path in gh
+        val items = listOf(
+            "起動するアプリ: " + gamePlayer(g).label,
+            "名前を変える",
+            if (isHidden) "一覧に戻す" else "一覧から隠す",
+            "場所: " + g.path.removePrefix("/storage/emulated/0/"),
+        )
+        pcMenu(gameTitle(g), items) { w ->
+            when (w) {
+                0 -> {
+                    val ps = Player.values()
+                    pcMenu("起動するアプリ", ps.map {
+                        it.label + (if (it == g.kind.player) "（標準）" else "") +
+                            (if (Launch.installed(this, it)) "" else "（未インストール）")
+                    }) { i ->
+                        val e = prefs.edit()
+                        if (ps[i] == g.kind.player) e.remove("gplayer:" + g.path) else e.putString("gplayer:" + g.path, ps[i].name)
+                        e.apply()
+                        buildRows()
+                    }
+                }
+                1 -> pcInput("名前を変える", gameTitle(g), g.title, "決定") { t ->
+                    val e = prefs.edit()
+                    if (t.isBlank() || t.trim() == g.title) e.remove("gname:" + g.path) else e.putString("gname:" + g.path, t.trim())
+                    e.apply()
+                    buildRows()
+                }
+                2 -> {
+                    if (isHidden) gh.remove(g.path) else gh.add(g.path)
+                    prefs.edit().putStringSet("ghidden", gh).apply()
+                    buildRows()
+                }
+            }
+        }
+    }
+
+    private fun gameRootsMenu() {
+        val r = gameRoots()
+        val items = r.map { "[削除] " + it.removePrefix("/storage/emulated/0/") } +
+            listOf("[追加] 場所を足す", if (gameShowHidden) "隠したゲームを表示しない" else "隠したゲームも表示する")
+        pcMenu("探す場所", items) { w ->
+            when {
+                w < r.size -> {
+                    setGameRoots(r.filterIndexed { i, _ -> i != w })
+                    rescanGames()
+                }
+                w == r.size -> pcInput("探す場所", "/storage/emulated/0/", "/storage/emulated/0/Games", "追加") { t ->
+                    val path = t.trim().trimEnd('/')
+                    if (path.isEmpty() || !File(path).isDirectory) {
+                        android.widget.Toast.makeText(this, "フォルダが見つかりません: $path", android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        setGameRoots(r + path)
+                        rescanGames()
+                    }
+                }
+                else -> {
+                    gameShowHidden = !gameShowHidden
+                    buildRows()
+                }
+            }
+        }
+    }
+
+    private fun openFilePermission() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (e2: Exception) {
+            }
         }
     }
 

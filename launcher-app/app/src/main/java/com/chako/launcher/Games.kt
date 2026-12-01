@@ -1,0 +1,176 @@
+package com.chako.launcher
+
+// ゲームの見分けと起動（game-launcher の Engines.kt と同じ中身。直すときは両方そろえる）
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import java.io.File
+
+/** 起動先のアプリ（再生アプリ） */
+enum class Player(val label: String, val pkg: String, val color: Int) {
+    TYRANOR("Tyranor", "com.tyranor.next", 0xFF7B4FD6.toInt()),
+    RGSS("ツクールプレーヤー", "com.chako.rgss", 0xFFC0392B.toInt()),
+    WOLF("ウディタプレーヤー", "com.chako.wolf_player", 0xFF4B3B8F.toInt()),
+    NP2("PC-98", "com.chako.np2", 0xFF5B6770.toInt()),
+    MSX("MSX", "com.chako.msx_app", 0xFF2A6FDB.toInt()),
+    WINLATOR("Winlator", "com.winlator.cn", 0xFF1F8A70.toInt());
+}
+
+/** 見つけたゲームの種類（表示用）と、標準の起動先 */
+enum class Kind(val label: String, val player: Player, val tag: String) {
+    ARTEMIS("アルテミス", Player.TYRANOR, "ART"),
+    KIRIKIRI("吉里吉里", Player.TYRANOR, "KRK"),
+    NSCRIPTER("NScripter", Player.TYRANOR, "NSC"),
+    RPGMV("ツクールMV/MZ", Player.TYRANOR, "MV"),
+    RGSS("ツクールXP/VX/Ace", Player.RGSS, "RPG"),
+    WOLF("ウディタ", Player.WOLF, "WLF"),
+    PC98("PC-98", Player.NP2, "98"),
+    MSX("MSX", Player.MSX, "MSX"),
+    WINDOWS("Windows", Player.WINLATOR, "WIN");
+}
+
+data class Game(val path: String, val title: String, val kind: Kind)
+
+object Scanner {
+    private val pc98Ext = setOf("hdi", "fdi", "d88", "d98", "88d", "98d", "hdm", "nhd", "thd", "hdd")
+    private val msxExt = setOf("dsk", "rom", "mx1", "mx2", "cas")
+    private val skipDirs = setOf("android", "dcim", "pictures", "movies", "music", "notifications",
+        "ringtones", "alarms", "podcasts", "audiobooks", "recordings")
+
+    fun scan(roots: List<String>): List<Game> {
+        val out = ArrayList<Game>()
+        val seen = HashSet<String>()
+        for (r in roots) {
+            val d = File(r)
+            if (d.isDirectory) walk(d, 4, out, seen)
+        }
+        return out
+    }
+
+    private fun walk(dir: File, depth: Int, out: MutableList<Game>, seen: MutableSet<String>) {
+        val list = dir.listFiles() ?: return
+        val kind = detectDir(dir, list)
+        if (kind != null) {
+            if (seen.add(dir.path)) out.add(Game(dir.path, dir.name, kind))
+            return  // ゲームのフォルダの中はそれ以上探さない
+        }
+        // ディスクイメージは1つずつ並べる
+        for (f in list) {
+            if (!f.isFile) continue
+            val ext = f.extension.lowercase()
+            val k = when (ext) {
+                in pc98Ext -> Kind.PC98
+                in msxExt -> Kind.MSX
+                else -> null
+            } ?: continue
+            if (seen.add(f.path)) out.add(Game(f.path, f.nameWithoutExtension, k))
+        }
+        if (depth <= 0) return
+        for (f in list.sortedBy { it.name.lowercase() }) {
+            if (!f.isDirectory || f.name.startsWith(".")) continue
+            if (f.name.lowercase() in skipDirs) continue
+            walk(f, depth - 1, out, seen)
+        }
+    }
+
+    fun detectDir(dir: File, list: Array<File>): Kind? {
+        val names = list.associateBy { it.name.lowercase() }
+        fun has(n: String) = names.containsKey(n)
+        fun sub(n: String): Array<File>? = names[n]?.takeIf { it.isDirectory }?.listFiles()
+
+        // ウディタ: Data.wolf か Data/*.wolf か Data/BasicData
+        val data = sub("data")
+        if (has("data.wolf")) return Kind.WOLF
+        if (data != null && (data.any { it.name.lowercase().endsWith(".wolf") } ||
+                data.any { it.isDirectory && it.name.equals("BasicData", true) })) return Kind.WOLF
+        // ツクールXP/VX/Ace: Game.ini + 暗号アーカイブ か Data/*.rxdata 等
+        if (has("game.ini")) {
+            if (list.any { it.name.lowercase().let { n -> n.startsWith("game.rgss") } }) return Kind.RGSS
+            if (data != null && data.any {
+                    val n = it.name.lowercase()
+                    n.endsWith(".rxdata") || n.endsWith(".rvdata") || n.endsWith(".rvdata2")
+                }) return Kind.RGSS
+        }
+        // アルテミス: *.pfs（root.pfs、root.pfs.000 など）
+        if (list.any { val n = it.name.lowercase(); n.endsWith(".pfs") || n.contains(".pfs.") }) return Kind.ARTEMIS
+        // 吉里吉里: *.xp3
+        if (list.any { it.isFile && it.name.lowercase().endsWith(".xp3") }) return Kind.KIRIKIRI
+        // NScripter / ONScripter
+        if (has("0.txt") || has("00.txt") || has("nscript.dat") || has("nscr_sec.dat") || has("arc.nsa")) return Kind.NSCRIPTER
+        // ツクールMV/MZ
+        val www = sub("www")
+        if (www != null && www.any { it.name.equals("js", true) }) return Kind.RPGMV
+        val js = sub("js")
+        if (js != null && js.any { val n = it.name.lowercase(); n == "rmmz_core.js" || n == "rpg_core.js" }) return Kind.RPGMV
+        // その他の Windows ゲーム
+        if (list.any { it.isFile && it.name.lowercase().endsWith(".exe") && !isHelperExe(it.name) }) return Kind.WINDOWS
+        return null
+    }
+
+    fun isHelperExe(name: String): Boolean {
+        val n = name.lowercase()
+        return listOf("unins", "setup", "install", "config", "setting", "update", "crash", "dxsetup",
+            "vcredist", "directx", "launcher_cfg").any { n.contains(it) }
+    }
+
+    /** Windows ゲームで起動する exe を決める（Game.exe 優先、無ければ一番大きい exe） */
+    fun pickExe(dir: File): File? {
+        val exes = dir.listFiles()?.filter { it.isFile && it.name.lowercase().endsWith(".exe") } ?: return null
+        exes.firstOrNull { it.name.equals("Game.exe", true) }?.let { return it }
+        return exes.filterNot { isHelperExe(it.name) }.maxByOrNull { it.length() } ?: exes.maxByOrNull { it.length() }
+    }
+}
+
+object Launch {
+    fun installed(c: Context, p: Player): Boolean = try {
+        c.packageManager.getPackageInfo(p.pkg, 0); true
+    } catch (e: Exception) {
+        false
+    }
+
+    /** 起動できたら null、できなければ理由 */
+    fun start(c: Context, g: Game, p: Player): String? {
+        if (!installed(c, p)) return "${p.label} が入っていません"
+        val f = File(g.path)
+        val i: Intent = when (p) {
+            Player.TYRANOR -> Intent("com.chako.tyranor.PLAY").setPackage(p.pkg).putExtra("path", g.path)
+            Player.RGSS -> {
+                val ini = File(f, "Game.ini").takeIf { it.exists() }
+                    ?: f.listFiles()?.firstOrNull { it.name.equals("Game.ini", true) }
+                    ?: return "Game.ini が見つかりません"
+                Intent("com.chako.rgss.PLAY").setPackage(p.pkg).putExtra("path", ini.path)
+            }
+            Player.NP2 -> {
+                if (!f.isFile) return "PC-98 はディスクイメージ（.hdi など）を選んでください"
+                Intent("com.chako.np2.PLAY").setPackage(p.pkg).putExtra("path", g.path)
+            }
+            Player.WINLATOR -> {
+                val dir = if (f.isDirectory) f else f.parentFile ?: return "場所が不正です"
+                val exe = if (f.isFile && f.name.lowercase().endsWith(".exe")) f else Scanner.pickExe(dir)
+                    ?: return "exe が見つかりません"
+                Intent().setClassName(p.pkg, "com.winlator.ExternalLaunchActivity")
+                    .putExtra("dir_path", dir.path)
+                    .putExtra("exe_path", exe.name)
+                    .putExtra("lc_all", "ja_JP.UTF-8")
+                    .putExtra("tz", "Asia/Tokyo")
+                    .putExtra("launch_id", "gamelauncher:" + dir.path)
+            }
+            // MSX・ウディタはまだ直接起動の入口が無いので、アプリを開くだけ
+            Player.MSX, Player.WOLF -> c.packageManager.getLaunchIntentForPackage(p.pkg)
+                ?: return "${p.label} を開けません"
+        }
+        return try {
+            c.startActivity(i)
+            if (p == Player.MSX || p == Player.WOLF) {
+                Toast.makeText(c, "${p.label} を開きました。中でゲームを選んでください", Toast.LENGTH_LONG).show()
+            }
+            null
+        } catch (e: ActivityNotFoundException) {
+            "${p.label} が直接起動に対応していません。${p.label} を新しい版に更新してください"
+        } catch (e: Exception) {
+            "起動できませんでした: ${e.message}"
+        }
+    }
+}
