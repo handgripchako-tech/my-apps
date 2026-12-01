@@ -2051,9 +2051,8 @@ class WolfRuntime {
       }
       if (rd == 0 && (d == -2 || f == -2)) {
         if (d == -2) {
-          for (var k = 0; k < ty.count; k++) {
-            ty.resetAt(k, f == -2 ? -1 : f);
-          }
+          // データ -2 はタイプ全体の初期化（ダンジョン生成が作業用の表を空にするのに使う）
+          ty.resetAll();
         } else {
           ty.resetAt(d, -1);
         }

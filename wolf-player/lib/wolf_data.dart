@@ -266,6 +266,10 @@ class DbType {
   final List<int> defaults = [];
   DbType(this.name, this.fields, this.dataNames);
 
+  /// 項目数を超えた番号への読み書き（ランダムダンジョンが60×60を1行に詰めて使う）
+  final Map<int, Object> extra = {};
+  static int _xk(int row, int f) => row * 100000 + f;
+
   /// 行 row まで、初期値の行を足す（本物は表の外に書くと増える）
   void _grow(int row) {
     if (row < 0 || row >= 10000) return;
@@ -310,6 +314,7 @@ class DbType {
 
   /// 項目 f の値（数値なら int、文字列なら String、範囲外なら null）
   Object? getAt(int row, int f) {
+    if (f >= fieldIdx.length && f < 100000 && row >= 0 && row < 10000) return extra[_xk(row, f)] ?? 0;
     if (row >= ints.length && row < 10000) return _defaultAt(f);
     if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return null;
     final x = fieldIdx[f];
@@ -329,6 +334,18 @@ class DbType {
   void keepOriginal() {
     _oi = [for (final r in ints) [...r]];
     _os = [for (final r in strs) [...r]];
+  }
+
+  /// 全部を読み込んだときの状態に戻す（増えた行・はみ出た項目も消す）
+  void resetAll() {
+    extra.clear();
+    if (_oi == null) return;
+    ints
+      ..clear()
+      ..addAll([for (final r in _oi!) [...r]]);
+    strs
+      ..clear()
+      ..addAll([for (final r in _os!) [...r]]);
   }
 
   /// 行 row の項目 f（f<0 なら全部）を読み込んだときの値に戻す
@@ -361,6 +378,10 @@ class DbType {
   }
 
   void setAt(int row, int f, Object v) {
+    if (f >= fieldIdx.length && f < 100000 && row >= 0 && row < 10000) {
+      extra[_xk(row, f)] = v;
+      return;
+    }
     if (row >= ints.length && f >= 0 && f < fieldIdx.length) _grow(row);
     if (row < 0 || row >= ints.length || f < 0 || f >= fieldIdx.length) return;
     final x = fieldIdx[f];
