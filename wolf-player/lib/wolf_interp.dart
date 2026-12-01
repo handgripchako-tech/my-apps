@@ -759,6 +759,20 @@ class WolfRuntime {
   }
 
   /// イベントの今のページ番号（1から）。ない・消えている・どのページの条件も合わないときは -1
+  /// 今のページの影グラフィック番号（キャラ情報 8）。イベントが無ければ -1、ページが無ければ 0。
+  /// 悠遠物語のランダムダンジョンは影番号をイベントの種類の目印に使う
+  int shadowOf(int id) {
+    final m = map;
+    if (m == null) return -1;
+    for (final e in m.events) {
+      if (e.id != id) continue;
+      if (erased.contains(id)) return 0;
+      final p = pageOf(e);
+      return p == null ? 0 : p.shadow;
+    }
+    return -1;
+  }
+
   int pageNo(int id) {
     final m = map;
     if (m == null || erased.contains(id)) return -1;
