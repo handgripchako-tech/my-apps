@@ -245,7 +245,7 @@ class Sim implements WolfHost {
     r.heldOk = holdOk;
     r.heldCancel = holdCancel;
     final h = r.hero;
-    if (map != null && !h.moving && h.route == null && holdDir != 0 && (!r.busy || (r.heroFree && r.message == null && r.choices == null))) {
+    if (map != null && !h.moving && h.route == null && holdDir != 0 && (!r.busy || (r.heroCanMove && r.message == null && r.choices == null))) {
       final d = holdDir;
       h.dir = d;
       h.step = 0.125;

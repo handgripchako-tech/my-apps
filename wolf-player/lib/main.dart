@@ -764,7 +764,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     r.heldCancel = holdCancel;
     // 主人公の移動（イベント中は止める。移動は実行側が進める）
     final h = r.hero;
-    if (map != null && !h.moving && h.route == null && holdDir != null && (!r.busy || (r.heroFree && r.message == null && r.choices == null))) {
+    if (map != null && !h.moving && h.route == null && holdDir != null && (!r.busy || (r.heroCanMove && r.message == null && r.choices == null))) {
       final d = holdDir!;
       h.dir = d;
       h.step = dash ? 0.25 : 0.125;

@@ -233,6 +233,8 @@ class WolfRuntime {
   bool get scrolling => scrollX != scrollTX || scrollY != scrollTY;
   // イベント中でも主人公を動かせる（230/231）
   bool heroFree = false;
+  /// 移動許可中でも、キー入力待ちの間（メニュー操作など）は歩かせない
+  bool get heroCanMove => heroFree && main.waiting != 'key';
   // 予約されたコモン（211）
   final List<int> reserved = [];
 
@@ -871,8 +873,6 @@ class WolfRuntime {
     if (trace.length > 30) trace.removeAt(0);
   }
   void update() {
-    // 「イベント中の移動を許可」はそのイベントが終わるまで（お店のメニューで主人公が歩いてしまった）
-    if (heroFree && main.idle) heroFree = false;
     frameNo++;
     vars[9000028] = frameNo % 10000000; // 経過フレーム数
     if (msgAuto > 0 && message != null && --msgAuto == 0) closeMessage();
