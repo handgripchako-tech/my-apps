@@ -4,7 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.widget.ArrayAdapter
@@ -34,6 +37,8 @@ class GameListActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var sysBtn: Button
     private var filter = ""
+    // 外（ホームの GAMES）から渡されたディスク。一覧の代わりに、これをすぐ起動する
+    private var external: File? = null
 
     private fun disksDir() = File(filesDir, "disks").also { it.mkdirs() }
     // エミュ（別プロセス）の設定ファイル "np2" とは分ける。同じファイルを両方のプロセスで書くと、片方が古い内容で上書きして消してしまう
@@ -41,6 +46,18 @@ class GameListActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        intent.getStringExtra("path")?.let { p ->
+            if (!Environment.isExternalStorageManager()) {
+                Toast.makeText(this, "ディスクを読むために「すべてのファイルへのアクセス」を許可して、もう一度起動してください", Toast.LENGTH_LONG).show()
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                } catch (e: Exception) {
+                }
+                finish()
+                return
+            }
+            external = File(p).takeIf { it.isFile }
+        }
         val pad = (16 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -144,7 +161,8 @@ class GameListActivity : Activity() {
         Thread {
             val g = ArrayList<Game>()
             val d = ArrayList<DiskInfo>()
-            val files = (disksDir().listFiles() ?: emptyArray()).sortedBy { it.name.lowercase() }
+            val files = (disksDir().listFiles() ?: emptyArray()).sortedBy { it.name.lowercase() } +
+                listOfNotNull(external)
             for (f in files) {
                 val rd = DiskReader.open(f.absolutePath) ?: continue
                 try {
@@ -193,8 +211,48 @@ class GameListActivity : Activity() {
                 info.text = "${d.size}個のディスク（タップで起動／長押しで実行ファイルを選び直す）"
                 updateSysBtn()
                 applyFilter()
+                external?.let { startExternal(it) }
             }
         }.start()
+    }
+
+    /** 外から渡されたディスクを、一覧でタップしたときと同じように起動する */
+    private fun startExternal(f: File) {
+        val items = games.filter { it.disk == f }
+        val di = disks.firstOrNull { it.file == f }
+        if (di == null) {
+            Toast.makeText(this, "ディスクを読めませんでした: ${f.name}", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        if (items.isNotEmpty()) {
+            val gr = Group(f, items)
+            val last = lastGame(gr)
+            when {
+                last != null -> launch(last)
+                items.size == 1 -> launch(items[0])
+                else -> {
+                    pickGame(gr)
+                    return  // 選ぶ画面を出したまま
+                }
+            }
+            finish()
+            return
+        }
+        // 実行ファイルが見つからないディスク: システム入りならそのまま、無ければ起動用フロッピーと一緒に
+        if (di.hasSystem) {
+            startActivity(Intent(this, EmuActivity::class.java).putExtra("path", f.absolutePath))
+            finish()
+            return
+        }
+        val s = currentSystem()
+        val go = { sys: DiskInfo ->
+            startActivity(Intent(this, EmuActivity::class.java)
+                .putExtra("path", sys.file.absolutePath)
+                .putExtra("path2", f.absolutePath))
+            finish()
+        }
+        if (s != null) go(s) else chooseSystem { go(it) }
     }
 
     private fun applyFilter() {

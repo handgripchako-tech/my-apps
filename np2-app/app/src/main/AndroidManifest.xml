@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- ホームの GAMES から Download などのディスクを直接起動するため -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
@@ -15,23 +18,24 @@
             </intent-filter>
         </activity>
 
+        <!-- ホームの GAMES などから「path」付きで呼ぶと、そのディスクを
+             ゲーム一覧と同じやり方（必要なら起動用フロッピー＋実行ファイルの自動起動）で始める -->
         <activity
             android:name=".GameListActivity"
-            android:exported="false" />
-
-        <!-- エミュレータは別プロセスで動かし、終わるときにプロセスごと片付ける -->
-        <activity
-            android:name=".EmuActivity"
-            android:exported="true"
-            android:process=":emu"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|navigation"
-            android:launchMode="singleTask">
-            <!-- ゲームランチャーなど他のアプリから「path」付きで呼んで直接起動できる -->
+            android:exported="true">
             <intent-filter>
                 <action android:name="com.chako.np2.PLAY" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- エミュレータは別プロセスで動かし、終わるときにプロセスごと片付ける -->
+        <activity
+            android:name=".EmuActivity"
+            android:exported="false"
+            android:process=":emu"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|navigation"
+            android:launchMode="singleTask" />
     </application>
 </manifest>
