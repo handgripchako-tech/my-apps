@@ -45,6 +45,8 @@ class MainActivity : Activity() {
         val info: ApplicationInfo,
     ) {
         var frozen = !info.enabled // アプリごと停止中
+        var mah = 0.0  // 前回の充電からの推定電池消費（uid 単位）
+        var wake = 0   // 裏でスマホを起こした回数（uid 単位）
         var day = LongArray(4) // 今日の量（Stats.WRX など）
         var sp = LongArray(4)  // 今の速度（バイト/秒）
     }
@@ -67,7 +69,10 @@ class MainActivity : Activity() {
     private var lastStats: Map<Int, LongArray>? = null
     private var lastTime = 0L
     private var filter = 0 // 0=通信あり 1=遮断中 2=停止中 3=すべて
-    private var mode = 0 // 0=合算 1=Wi-Fi 2=モバイル
+    private var mode = 0 // 0=合算 1=Wi-Fi 2=モバイル 3=電池
+    private var battery: Battery.Result? = null
+    private var batteryTime = 0L
+    private var batteryLoading = false
     private var query = ""
     private var running = false
     private var checkedSupport = false
@@ -167,10 +172,11 @@ class MainActivity : Activity() {
 
         val modeRow = LinearLayout(this)
         modeRow.orientation = LinearLayout.HORIZONTAL
-        modeTabs = listOf("合算", "Wi-Fi", "モバイル").mapIndexed { i, s ->
+        modeTabs = listOf("合算", "Wi-Fi", "モバイル", "電池").mapIndexed { i, s ->
             btn(s) {
                 mode = i
                 getSharedPreferences("netwatch", MODE_PRIVATE).edit().putInt("mode", i).apply()
+                if (i == 3) loadBattery(force = true)
                 lastStats?.let { st -> applyStats(st, lastTime, keepSpeed = true) } ?: refreshList()
             }
         }
@@ -358,6 +364,28 @@ class MainActivity : Activity() {
                 .append(" | ").append(Stats.fmt(d[2])).append("/").append(Stats.fmt(d[3]))
                 .append(" | ").append(state).append("\n")
         }
+        val b = battery
+        if (b != null) {
+            sb.append("\n【電池】前回の充電から（電池で ").append(b.onBattery.ifEmpty { "?" })
+                .append("）推定合計 ").append(Battery.fmt(b.totalMah)).append("\n")
+            sb.append("書式: uid | アプリ | 推定消費 | 割合 | 起こした回数\n")
+            val uids = (b.mah.keys + b.wake.keys).distinct()
+                .sortedByDescending { b.mah[it] ?: 0.0 }
+            for ((i, u) in uids.withIndex()) {
+                if (i >= 60) break
+                val apps = all.filter { it.uid == u }
+                val name = when {
+                    apps.isEmpty() -> "（アプリ名なし）"
+                    apps.size == 1 -> apps[0].label + " / " + apps[0].pkg
+                    else -> apps[0].label + " ほか" + (apps.size - 1) + "個（uid共有）"
+                }
+                val m = b.mah[u] ?: 0.0
+                sb.append(u).append(" | ").append(name).append(" | ").append(Battery.fmt(m))
+                    .append(" | ").append(pct(m)).append(" | ").append(b.wake[u] ?: 0).append("\n")
+            }
+        } else {
+            sb.append("\n（電池の情報は「電池」ボタンを一度押すと一緒にコピーされます）\n")
+        }
         val cm = getSystemService(ClipboardManager::class.java)
         cm.setPrimaryClip(ClipData.newPlainText("netwatch", sb.toString()))
         toast("${list.size} 個をコピーしました。チャットに貼ってください")
@@ -398,7 +426,36 @@ class MainActivity : Activity() {
                 ui.post { applyStats(s, now) }
             }
         }
+        if (mode == 3) loadBattery(force = false)
         ui.postDelayed({ tick() }, 3000)
+    }
+
+    /** 電池の記録を読む（重いので1分に1回まで） */
+    private fun loadBattery(force: Boolean) {
+        if (batteryLoading) return
+        val now = System.currentTimeMillis()
+        if (!force && now - batteryTime < 60_000) return
+        if (!Sh.ready()) { if (force) toast("電池の記録を読むには Shizuku が必要です"); return }
+        batteryLoading = true
+        bg.execute {
+            val r = Battery.read()
+            ui.post {
+                batteryLoading = false
+                batteryTime = System.currentTimeMillis()
+                if (r == null) { toast("電池の記録を読めませんでした"); return@post }
+                battery = r
+                for (it in all) {
+                    it.mah = r.mah[it.uid] ?: 0.0
+                    it.wake = r.wake[it.uid] ?: 0
+                }
+                lastStats?.let { st -> applyStats(st, lastTime, keepSpeed = true) } ?: refreshList()
+            }
+        }
+    }
+
+    private fun pct(v: Double): String {
+        val tot = battery?.totalMah ?: 0.0
+        return if (tot > 0) String.format("%.1f%%", v * 100 / tot) else "-"
     }
 
     private val modeName get() = when (mode) { 1 -> "Wi-Fi"; 2 -> "モバイル"; else -> "合算" }
@@ -430,6 +487,11 @@ class MainActivity : Activity() {
         }
         val t = totalSpeed
         total.text = when (mode) {
+            3 -> battery.let { b ->
+                if (b == null) "電池の記録を読み込み中…"
+                else "前回の充電から（電池で ${b.onBattery.ifEmpty { "?" }}）推定 合計 ${Battery.fmt(b.totalMah)}\n" +
+                    "裏で起こした回数 合計 ${b.wake.values.sum()} 回　※1分ごとに更新"
+            }
             0 -> "今日 Wi-Fi ↓${Stats.fmt(sum[0])} ↑${Stats.fmt(sum[1])}　モバイル ↓${Stats.fmt(sum[2])} ↑${Stats.fmt(sum[3])}\n" +
                 "今 ↓${Stats.fmt(Stats.rx(t, 0))}/s ↑${Stats.fmt(Stats.tx(t, 0))}/s（目安）"
             else -> "今日（$modeName） ↓${Stats.fmt(Stats.rx(sum, mode))} ↑${Stats.fmt(Stats.tx(sum, mode))}　" +
@@ -444,18 +506,22 @@ class MainActivity : Activity() {
         blocked = Rules.blocked(this)
         var l = all.asSequence()
         l = when (filter) {
-            0 -> l.filter { it.rx() + it.tx() > 0 || it.pkg in blocked }
+            0 -> if (mode == 3) l.filter { it.mah > 0.0 || it.wake > 0 || it.pkg in blocked }
+                 else l.filter { it.rx() + it.tx() > 0 || it.pkg in blocked }
             1 -> l.filter { it.pkg in blocked }
             2 -> l.filter { it.frozen }
             else -> l
         }
         if (query.isNotEmpty()) l = l.filter { query in it.label.lowercase() || query in it.pkg.lowercase() }
-        shown = l.sortedWith(
+        shown = if (mode == 3) l.sortedWith(
+            compareByDescending<Item> { it.mah }.thenByDescending { it.wake }.thenBy { it.label }
+        ).toList() else l.sortedWith(
             compareByDescending<Item> { it.rxSp() + it.txSp() }
                 .thenByDescending { it.rx() + it.tx() }
                 .thenBy { it.label }
         ).toList()
         for ((i, t) in tabs.withIndex()) t.alpha = if (i == filter) 1f else 0.5f
+        tabs[0].text = if (mode == 3) "使用あり" else "通信あり"
         for ((i, t) in modeTabs.withIndex()) t.alpha = if (i == mode) 1f else 0.5f
         adapter.notifyDataSetChanged()
     }
@@ -581,10 +647,16 @@ class MainActivity : Activity() {
             val speed = if (it.rxSp() + it.txSp() > 0)
                 "　今 ↓${Stats.fmt(it.rxSp())}/s ↑${Stats.fmt(it.txSp())}/s" else ""
             val d = it.day
-            sub.text = if (mode == 0)
+            val shared = all.count { o -> o.uid == it.uid } > 1
+            sub.text = if (mode == 3)
+                "電池 ${Battery.fmt(it.mah)}（${pct(it.mah)}）　起こした回数 ${it.wake}" +
+                    (if (shared) "\n※ 同じ uid の ${all.count { o -> o.uid == it.uid }} 個の合計" else "")
+            else if (mode == 0)
                 "Wi-Fi ↓${Stats.fmt(d[0])} ↑${Stats.fmt(d[1])}　モバ ↓${Stats.fmt(d[2])} ↑${Stats.fmt(d[3])}$speed"
             else "今日 ↓${Stats.fmt(it.rx())} ↑${Stats.fmt(it.tx())}$speed"
-            sub.setTextColor(if (speed.isNotEmpty()) Color.parseColor("#80DEEA") else Color.GRAY)
+            sub.setTextColor(
+                if (mode == 3) (if (it.mah >= 50 || it.wake >= 100) Color.parseColor("#FFAB91") else Color.GRAY)
+                else if (speed.isNotEmpty()) Color.parseColor("#80DEEA") else Color.GRAY)
 
             sw.setOnCheckedChangeListener(null)
             sw.isChecked = !isBlocked
