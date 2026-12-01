@@ -1,0 +1,446 @@
+package com.chako.netwatch
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import rikka.shizuku.Shizuku
+import java.util.concurrent.Executors
+
+class MainActivity : Activity() {
+
+    /** 1アプリ（uid が同じアプリはまとめず、パッケージごと） */
+    class Item(
+        val pkg: String,
+        val label: String,
+        val uid: Int,
+        val system: Boolean,
+        val info: ApplicationInfo,
+    ) {
+        var rx = 0L
+        var tx = 0L
+        var rxSpeed = 0L // バイト/秒
+        var txSpeed = 0L
+    }
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val bg = Executors.newSingleThreadExecutor()
+    private val iconCache = HashMap<String, Drawable>()
+
+    private var all: List<Item> = emptyList()
+    private var shown: List<Item> = emptyList()
+    private var blocked: Set<String> = emptySet()
+    private var lastStats: Map<Int, LongArray>? = null
+    private var lastTime = 0L
+    private var filter = 0 // 0=通信あり 1=遮断中 2=すべて
+    private var query = ""
+    private var running = false
+    private var checkedSupport = false
+
+    private lateinit var status: TextView
+    private lateinit var total: TextView
+    private lateinit var actBtn: Button
+    private lateinit var tabs: List<Button>
+    private lateinit var adapter: Adapter
+    private var dp = 1f
+
+    private val permListener = Shizuku.OnRequestPermissionResultListener { _, _ -> onShizukuChanged() }
+    private val binderListener = Shizuku.OnBinderReceivedListener { onShizukuChanged() }
+    private val deadListener = Shizuku.OnBinderDeadListener { ui.post { updateStatus() } }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        dp = resources.displayMetrics.density
+        blocked = Rules.blocked(this)
+        buildUi()
+        Shizuku.addRequestPermissionResultListener(permListener)
+        Shizuku.addBinderReceivedListenerSticky(binderListener)
+        Shizuku.addBinderDeadListener(deadListener)
+        loadApps()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permListener)
+        Shizuku.removeBinderReceivedListener(binderListener)
+        Shizuku.removeBinderDeadListener(deadListener)
+        super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        running = true
+        updateStatus()
+        tick()
+    }
+
+    override fun onPause() {
+        running = false
+        super.onPause()
+    }
+
+    // ---------- 画面 ----------
+    private fun px(v: Int) = (v * dp).toInt()
+
+    private fun btn(text: String, onClick: () -> Unit): Button {
+        val b = Button(this)
+        b.text = text
+        b.isAllCaps = false
+        b.textSize = 13f
+        b.setOnClickListener { onClick() }
+        return b
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.BLACK)
+        root.fitsSystemWindows = true
+        root.setPadding(px(10), px(8), px(10), 0)
+
+        val title = TextView(this)
+        title.text = "通信監視"
+        title.textSize = 20f
+        title.setTextColor(Color.WHITE)
+        title.typeface = Typeface.DEFAULT_BOLD
+        root.addView(title)
+
+        status = TextView(this)
+        status.textSize = 13f
+        status.setPadding(0, px(4), 0, px(4))
+        root.addView(status)
+
+        total = TextView(this)
+        total.textSize = 13f
+        total.setTextColor(Color.parseColor("#B0BEC5"))
+        root.addView(total)
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        actBtn = btn("Shizuku を許可") { onAction() }
+        row.addView(actBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(btn("全部解除") { confirmClearAll() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(row)
+
+        val tabRow = LinearLayout(this)
+        tabRow.orientation = LinearLayout.HORIZONTAL
+        tabs = listOf("通信あり", "遮断中", "すべて").mapIndexed { i, s ->
+            btn(s) { filter = i; refreshList() }
+        }
+        for (t in tabs) tabRow.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(tabRow)
+
+        val search = EditText(this)
+        search.hint = "アプリ名で検索"
+        search.setSingleLine()
+        search.textSize = 14f
+        search.setTextColor(Color.WHITE)
+        search.setHintTextColor(Color.GRAY)
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                query = s?.toString()?.trim()?.lowercase() ?: ""
+                refreshList()
+            }
+        })
+        root.addView(search)
+
+        val list = ListView(this)
+        adapter = Adapter()
+        list.adapter = adapter
+        list.divider = null
+        list.setOnItemClickListener { _, _, pos, _ -> showDetail(shown[pos]) }
+        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        setContentView(root)
+    }
+
+    private fun updateStatus() {
+        val st = Sh.state()
+        val (msg, color) = when (st) {
+            Sh.State.NOT_RUNNING -> "● Shizuku が起動していません（Shizuku アプリで開始してください）" to "#FF8A80"
+            Sh.State.TOO_OLD -> "● Shizuku が古すぎます。更新してください" to "#FF8A80"
+            Sh.State.NO_PERMISSION -> "● Shizuku の許可がまだです" to "#FFE082"
+            Sh.State.READY -> "● Shizuku 接続中 — 遮断中 ${blocked.size} 個" to "#A5D6A7"
+        }
+        var m = msg
+        if (Build.VERSION.SDK_INT < 34) m += "\n※ Android 14 未満のため遮断は使えません"
+        if (!Stats.hasUsageAccess(this)) m += "\n※ 通信量を見るには「使用状況へのアクセス」が必要です"
+        status.text = m
+        status.setTextColor(Color.parseColor(color))
+        actBtn.text = when (st) {
+            Sh.State.NOT_RUNNING, Sh.State.TOO_OLD -> "Shizuku を開く"
+            Sh.State.NO_PERMISSION -> "Shizuku を許可"
+            Sh.State.READY -> if (Stats.hasUsageAccess(this)) "遮断を掛け直す" else "通信量の権限を許可"
+        }
+        for ((i, t) in tabs.withIndex()) t.alpha = if (i == filter) 1f else 0.5f
+    }
+
+    private fun onAction() {
+        when (Sh.state()) {
+            Sh.State.NOT_RUNNING, Sh.State.TOO_OLD -> {
+                val i = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                if (i != null) startActivity(i)
+                else startActivity(Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api")))
+            }
+            Sh.State.NO_PERMISSION -> Shizuku.requestPermission(1)
+            Sh.State.READY -> {
+                if (!Stats.hasUsageAccess(this)) {
+                    bg.execute {
+                        val ok = Stats.grantUsageAccess(this)
+                        ui.post {
+                            if (!ok) startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                            updateStatus()
+                        }
+                    }
+                } else {
+                    bg.execute {
+                        val (ok, out) = Rules.applyAll(this)
+                        ui.post { toast(if (ok) "掛け直しました" else "失敗: $out") }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onShizukuChanged() {
+        ui.post { updateStatus() }
+        if (!Sh.ready()) return
+        bg.execute {
+            if (!Stats.hasUsageAccess(this)) Stats.grantUsageAccess(this)
+            val problem = if (!checkedSupport) Rules.check() else null
+            checkedSupport = true
+            ui.post {
+                updateStatus()
+                if (problem != null) {
+                    AlertDialog.Builder(this).setTitle("遮断が使えません")
+                        .setMessage(problem).setPositiveButton("OK", null).show()
+                }
+            }
+        }
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    // ---------- データ ----------
+    private fun loadApps() {
+        bg.execute {
+            val pm = packageManager
+            val pkgs = if (Build.VERSION.SDK_INT >= 33)
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+            else @Suppress("DEPRECATION") pm.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+            val items = ArrayList<Item>()
+            for (p in pkgs) {
+                val ai = p.applicationInfo ?: continue
+                val perms = p.requestedPermissions ?: continue
+                if (Manifest.permission.INTERNET !in perms) continue
+                val label = try { ai.loadLabel(pm).toString() } catch (_: Exception) { p.packageName }
+                val sys = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                items.add(Item(p.packageName, label, ai.uid, sys, ai))
+            }
+            ui.post {
+                all = items
+                refreshList()
+            }
+        }
+    }
+
+    /** 3秒ごとに通信量を取り直して、差分から速度を出す */
+    private fun tick() {
+        if (!running) return
+        if (Stats.hasUsageAccess(this)) {
+            bg.execute {
+                val now = System.currentTimeMillis()
+                val s = Stats.today(this)
+                ui.post { applyStats(s, now) }
+            }
+        }
+        ui.postDelayed({ tick() }, 3000)
+    }
+
+    private fun applyStats(s: Map<Int, LongArray>, now: Long) {
+        val prev = lastStats
+        val sec = (now - lastTime) / 1000.0
+        var sumRx = 0L
+        var sumTx = 0L
+        var spRx = 0L
+        var spTx = 0L
+        for (a in s.values) { sumRx += a[0]; sumTx += a[1] }
+        // 同じ uid の速度は1回だけ数える
+        val uidSpeed = HashMap<Int, LongArray>()
+        if (prev != null && sec > 0.5) {
+            for ((uid, a) in s) {
+                val p = prev[uid] ?: LongArray(2)
+                val r = ((a[0] - p[0]).coerceAtLeast(0) / sec).toLong()
+                val t = ((a[1] - p[1]).coerceAtLeast(0) / sec).toLong()
+                uidSpeed[uid] = longArrayOf(r, t)
+                spRx += r; spTx += t
+            }
+        }
+        for (it in all) {
+            val a = s[it.uid]
+            it.rx = a?.get(0) ?: 0
+            it.tx = a?.get(1) ?: 0
+            val sp = uidSpeed[it.uid]
+            it.rxSpeed = sp?.get(0) ?: 0
+            it.txSpeed = sp?.get(1) ?: 0
+        }
+        lastStats = s
+        lastTime = now
+        total.text = "今日の合計 ↓${Stats.fmt(sumRx)} ↑${Stats.fmt(sumTx)}　今 ↓${Stats.fmt(spRx)}/s ↑${Stats.fmt(spTx)}/s（目安）"
+        refreshList()
+    }
+
+    private fun refreshList() {
+        blocked = Rules.blocked(this)
+        var l = all.asSequence()
+        l = when (filter) {
+            0 -> l.filter { it.rx + it.tx > 0 || it.pkg in blocked }
+            1 -> l.filter { it.pkg in blocked }
+            else -> l
+        }
+        if (query.isNotEmpty()) l = l.filter { query in it.label.lowercase() || query in it.pkg.lowercase() }
+        shown = l.sortedWith(
+            compareByDescending<Item> { it.rxSpeed + it.txSpeed }
+                .thenByDescending { it.rx + it.tx }
+                .thenBy { it.label }
+        ).toList()
+        for ((i, t) in tabs.withIndex()) t.alpha = if (i == filter) 1f else 0.5f
+        adapter.notifyDataSetChanged()
+    }
+
+    // ---------- 遮断 ----------
+    private fun toggle(item: Item, block: Boolean) {
+        if (block && item.pkg in Rules.PROTECTED) { toast("このアプリは止められません"); refreshList(); return }
+        if (!Sh.ready()) { toast("先に Shizuku を起動・許可してください"); refreshList(); return }
+        bg.execute {
+            val (ok, out) = Rules.set(this, item.pkg, block)
+            ui.post {
+                if (ok) toast(if (block) "「${item.label}」の通信を止めました" else "「${item.label}」の通信を戻しました")
+                else toast("失敗しました\n$out")
+                updateStatus()
+                refreshList()
+            }
+        }
+    }
+
+    private fun confirmClearAll() {
+        if (blocked.isEmpty()) { toast("遮断中のアプリはありません"); return }
+        if (!Sh.ready()) { toast("先に Shizuku を起動・許可してください"); return }
+        AlertDialog.Builder(this).setTitle("全部解除")
+            .setMessage("遮断中の ${blocked.size} 個をすべて通信できる状態に戻しますか？")
+            .setPositiveButton("戻す") { _, _ ->
+                bg.execute {
+                    val (ok, out) = Rules.clearAll(this)
+                    ui.post { toast(if (ok) "全部戻しました" else "失敗: $out"); updateStatus(); refreshList() }
+                }
+            }
+            .setNegativeButton("やめる", null).show()
+    }
+
+    private fun showDetail(it: Item) {
+        val same = all.filter { o -> o.uid == it.uid && o.pkg != it.pkg }.joinToString("\n") { o -> "・${o.label}" }
+        val msg = buildString {
+            append(it.pkg).append("\nuid ").append(it.uid)
+            if (it.system) append("（システムアプリ）")
+            append("\n\n今日 ↓").append(Stats.fmt(it.rx)).append(" ↑").append(Stats.fmt(it.tx))
+            append("\n今 ↓").append(Stats.fmt(it.rxSpeed)).append("/s ↑").append(Stats.fmt(it.txSpeed)).append("/s")
+            if (same.isNotEmpty()) append("\n\n同じ uid のアプリ（一緒に止まります）:\n").append(same)
+        }
+        AlertDialog.Builder(this).setTitle(it.label).setMessage(msg)
+            .setPositiveButton("閉じる", null)
+            .setNeutralButton("アプリ情報") { _, _ ->
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${it.pkg}")))
+            }.show()
+    }
+
+    // ---------- 一覧 ----------
+    private inner class Adapter : BaseAdapter() {
+        override fun getCount() = shown.size
+        override fun getItem(position: Int) = shown[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val v = convertView as? LinearLayout ?: makeRow()
+            val icon = v.getChildAt(0) as ImageView
+            val texts = v.getChildAt(1) as LinearLayout
+            val name = texts.getChildAt(0) as TextView
+            val sub = texts.getChildAt(1) as TextView
+            val sw = v.getChildAt(2) as Switch
+            val it = shown[position]
+            val isBlocked = it.pkg in blocked
+            val prot = it.pkg in Rules.PROTECTED
+
+            icon.setImageDrawable(iconCache.getOrPut(it.pkg) {
+                try { it.info.loadIcon(packageManager) } catch (_: Exception) { packageManager.defaultActivityIcon }
+            })
+            name.text = (if (isBlocked) "⛔ " else "") + it.label + (if (prot) "（保護）" else "")
+            name.setTextColor(if (isBlocked) Color.parseColor("#FF8A80") else Color.WHITE)
+            val speed = if (it.rxSpeed + it.txSpeed > 0)
+                "　今 ↓${Stats.fmt(it.rxSpeed)}/s ↑${Stats.fmt(it.txSpeed)}/s" else ""
+            sub.text = "今日 ↓${Stats.fmt(it.rx)} ↑${Stats.fmt(it.tx)}$speed"
+            sub.setTextColor(if (speed.isNotEmpty()) Color.parseColor("#80DEEA") else Color.GRAY)
+
+            sw.setOnCheckedChangeListener(null)
+            sw.isChecked = !isBlocked
+            sw.isEnabled = !prot
+            sw.setOnCheckedChangeListener { _, checked -> toggle(it, !checked) }
+            return v
+        }
+
+        private fun makeRow(): LinearLayout {
+            val row = LinearLayout(this@MainActivity)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, px(6), 0, px(6))
+            row.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+
+            val icon = ImageView(this@MainActivity)
+            row.addView(icon, LinearLayout.LayoutParams(px(40), px(40)))
+
+            val texts = LinearLayout(this@MainActivity)
+            texts.orientation = LinearLayout.VERTICAL
+            texts.setPadding(px(10), 0, px(6), 0)
+            val name = TextView(this@MainActivity)
+            name.textSize = 15f
+            name.setSingleLine()
+            val sub = TextView(this@MainActivity)
+            sub.textSize = 12f
+            texts.addView(name)
+            texts.addView(sub)
+            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            val sw = Switch(this@MainActivity)
+            sw.isFocusable = false
+            row.addView(sw)
+            return row
+        }
+    }
+}
