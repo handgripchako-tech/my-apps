@@ -231,7 +231,25 @@ class TileSet {
   /// 空のマス（1xxxxx）か
   static bool isEmpty(int v) => v >= 100000 && v < 200000;
 
+  /// 古い版（2.0x）の TileSetData.dat は暗号化されている。
+  /// 先頭10バイトのうち 0/3/9 番目を種に、1・2・5 バイトおきに乱数（MSVC の rand）の上位ビットで XOR
+  static Uint8List decryptIfNeeded(Uint8List d) {
+    if (d.length < 11 || (d[1] == 0x57 && d[4] == 0x4f) || (d[0] == 0 && d[1] == 0)) return d;
+    final o = Uint8List.fromList(d);
+    const steps = [1, 2, 5];
+    final seeds = [d[0], d[3], d[9]];
+    for (var k = 0; k < 3; k++) {
+      var st = seeds[k];
+      for (var j = 10; j < o.length; j += steps[k]) {
+        st = (st * 0x343FD + 0x269EC3) & 0xFFFFFFFF;
+        o[j] ^= (((st >> 16) & 0x7FFF) >> 12) & 0xFF;
+      }
+    }
+    return o;
+  }
+
   static List<TileSet> parseAll(Uint8List d) {
+    d = decryptIfNeeded(d);
     final r = Rd(d, 10, detectUtf8(d));
     r.b();
     final n = r.u();
