@@ -42,14 +42,16 @@ object Scanner {
         val seen = HashSet<String>()
         for (r in roots) {
             val d = File(r)
-            if (d.isDirectory) walk(d, 4, out, seen)
+            if (d.isDirectory) walk(d, 4, out, seen, true)
         }
         return out
     }
 
-    private fun walk(dir: File, depth: Int, out: MutableList<Game>, seen: MutableSet<String>) {
+    private fun walk(dir: File, depth: Int, out: MutableList<Game>, seen: MutableSet<String>, isRoot: Boolean = false) {
         val list = dir.listFiles() ?: return
-        val kind = detectDir(dir, list)
+        // 探す場所そのもの（Download など）はゲーム扱いしない。
+        // インストーラーの exe などが置いてあると、Download 全体が Windows のゲームに見えてしまうため
+        val kind = if (isRoot) null else detectDir(dir, list)
         if (kind != null) {
             if (seen.add(dir.path)) out.add(Game(dir.path, dir.name, kind))
             return  // ゲームのフォルダの中はそれ以上探さない
