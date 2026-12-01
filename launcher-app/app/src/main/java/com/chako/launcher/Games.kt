@@ -167,7 +167,19 @@ object Launch {
                     .putExtra("lc_all", "ja_JP.UTF-8")
                     .putExtra("tz", "Asia/Tokyo")
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
-                    .also { i -> wl.forEach { (k, v) -> if (v.isNotBlank() && k != "exe") i.putExtra(k, v) } }
+                    .also { i ->
+                        wl.forEach { (k, v) -> if (v.isNotBlank() && k != "exe" && k != "dxwrapper") i.putExtra(k, v) }
+                        // wined3d_gl / wined3d_gdi は wined3d ＋ 描き方（renderer）の指定にする（Tyranor と同じやり方）
+                        when (val dx = wl["dxwrapper"] ?: "") {
+                            "" -> Unit
+                            "wined3d_gl", "wined3d_gdi" -> {
+                                i.putExtra("dxwrapper", "wined3d")
+                                val r = if (dx == "wined3d_gdi") "gdi" else "gl"
+                                i.putExtra("overrides", org.json.JSONObject().put("dxwrapperConfig", "renderer=$r").toString())
+                            }
+                            else -> i.putExtra("dxwrapper", dx)
+                        }
+                    }
             }
             Player.MSX -> {
                 if (!f.isFile) return "MSX はディスク/ROM（.dsk など）を選んでください"

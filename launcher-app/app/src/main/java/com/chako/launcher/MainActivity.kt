@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.64"
+        const val VER = "1.65"
     }
 
     private var all: List<App> = emptyList()
@@ -1679,8 +1679,8 @@ class MainActivity : Activity() {
                     pcMenu("解像度", c) { i -> setWl(g, "screen_size", if (i == 0) "" else c[i]); winlatorMenu(g) }
                 }
                 3 -> {
-                    val c = listOf("標準", "dxvk", "wined3d")
-                    pcMenu("グラフィック（3Dは dxvk、古い2Dは wined3d が合うことが多い）", c) { i ->
+                    val c = listOf("標準", "dxvk", "wined3d", "wined3d_gl", "wined3d_gdi")
+                    pcMenu("グラフィック（3Dは dxvk、古い2Dは wined3d、真っ暗なら wined3d_gdi）", c) { i ->
                         setWl(g, "dxwrapper", if (i == 0) "" else c[i]); winlatorMenu(g)
                     }
                 }
