@@ -458,6 +458,7 @@ class Sim implements WolfHost {
   void snapshot() {
     final h = r.hero;
     out('-- 様子: マップ${r.mapId} 主人公(${h.x},${h.y}) 向き${h.dir} busy=${r.busy}${r.status}');
+    out('   主人公の絵: g=${h.graphic} hg=${r.heroGraphic} s9900010=${r.strs[9900010]} op=${h.opacity}');
     final m = map;
     if (m != null) {
       for (final e in m.events) {
