@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.66"
+        const val VER = "1.67"
     }
 
     private var all: List<App> = emptyList()
@@ -1655,12 +1655,13 @@ class MainActivity : Activity() {
         val o = winlatorOpts(g)
         fun show(k: String) = o[k] ?: "標準"
         val items = listOf(
-            "起動する exe: " + (o["exe"] ?: "自動（" + (Scanner.pickExe(File(g.path))?.name ?: "なし") + "）"),
+            "exe: " + (o["exe"] ?: "自動（" + (Scanner.pickExe(File(g.path))?.name ?: "なし") + "）"),
             "コンテナ: " + show("container_name"),
             "解像度: " + show("screen_size"),
             "グラフィック: " + show("dxwrapper"),
             "ドライバー: " + show("graphics_driver"),
-            "cnc-ddraw（古いゲームの真っ暗対策）: " + (if (o["cncddraw"] == "1") "ON" else "OFF"),
+            // 一覧は1行で切れるので、ON/OFF を先に出す
+            "cnc-ddraw: " + (if (o["cncddraw"] == "1") "ON" else "OFF") + "（真っ暗対策）",
             "全部 標準に戻す",
         )
         pcMenu("Winlator（${gameTitle(g)}）", items) { w ->
