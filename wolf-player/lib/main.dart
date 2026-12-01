@@ -449,6 +449,8 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     final a = rt?.actors[who];
     // 8 = 今のページ番号（イベントが無ければ -1。世界地図はこれで一覧の終わりを見る）
     if (field == 8) return a == null ? -1 : rt!.pageNo(who);
+    // 11 = 今のページ番号（1〜、無ければ 0）。敵のAIが「まだいるか」を見るのに使う
+    if (field == 11) return a == null ? 0 : math.max(0, rt!.pageNo(who));
     if (a == null) return 0;
     switch (field) {
       case 0:

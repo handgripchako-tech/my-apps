@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 // 画面なしでプレーヤーの中身（wolf_interp.dart）を動かして、流れをログに出す道具。
 //
 //   dart run tool/sim.dart <Dataフォルダ> "<操作>"
@@ -81,6 +82,8 @@ class Sim implements WolfHost {
   int charInfo(int who, int field) {
     final a = who == -1 ? r.hero : r.actors[who];
     if (field == 8 && who != -1) return a == null ? -1 : r.pageNo(who);
+    // 11 = 今のページ番号（1〜、無ければ 0）。敵のAIが「まだいるか」を見るのに使う
+    if (field == 11 && who != -1) return a == null ? 0 : math.max(0, r.pageNo(who));
     if (a == null) return 0;
     switch (field) {
       case 0:
