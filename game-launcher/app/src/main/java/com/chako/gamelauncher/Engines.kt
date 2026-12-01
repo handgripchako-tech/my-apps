@@ -131,7 +131,8 @@ object Launch {
     }
 
     /** 起動できたら null、できなければ理由 */
-    fun start(c: Context, g: Game, p: Player): String? {
+    /** wl: Winlator に渡す、ゲームごとの上書き（container_name / screen_size / dxwrapper など。空なら渡さない） */
+    fun start(c: Context, g: Game, p: Player, wl: Map<String, String> = emptyMap()): String? {
         if (!installed(c, p)) return "${p.label} が入っていません"
         val f = File(g.path)
         val i: Intent = when (p) {
@@ -156,6 +157,7 @@ object Launch {
                     .putExtra("lc_all", "ja_JP.UTF-8")
                     .putExtra("tz", "Asia/Tokyo")
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
+                    .also { i -> wl.forEach { (k, v) -> if (v.isNotBlank()) i.putExtra(k, v) } }
             }
             Player.MSX -> {
                 if (!f.isFile) return "MSX はディスク/ROM（.dsk など）を選んでください"
