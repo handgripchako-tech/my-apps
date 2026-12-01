@@ -42,11 +42,14 @@ class MainActivity : Activity() {
         val system: Boolean,
         val info: ApplicationInfo,
     ) {
-        var rx = 0L
-        var tx = 0L
-        var rxSpeed = 0L // バイト/秒
-        var txSpeed = 0L
+        var day = LongArray(4) // 今日の量（Stats.WRX など）
+        var sp = LongArray(4)  // 今の速度（バイト/秒）
     }
+
+    private fun Item.rx() = Stats.rx(day, mode)
+    private fun Item.tx() = Stats.tx(day, mode)
+    private fun Item.rxSp() = Stats.rx(sp, mode)
+    private fun Item.txSp() = Stats.tx(sp, mode)
 
     private val ui = Handler(Looper.getMainLooper())
     private val bg = Executors.newSingleThreadExecutor()
@@ -58,6 +61,7 @@ class MainActivity : Activity() {
     private var lastStats: Map<Int, LongArray>? = null
     private var lastTime = 0L
     private var filter = 0 // 0=通信あり 1=遮断中 2=すべて
+    private var mode = 0 // 0=合算 1=Wi-Fi 2=モバイル
     private var query = ""
     private var running = false
     private var checkedSupport = false
@@ -66,6 +70,7 @@ class MainActivity : Activity() {
     private lateinit var total: TextView
     private lateinit var actBtn: Button
     private lateinit var tabs: List<Button>
+    private lateinit var modeTabs: List<Button>
     private lateinit var adapter: Adapter
     private var dp = 1f
 
@@ -77,6 +82,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         dp = resources.displayMetrics.density
         blocked = Rules.blocked(this)
+        mode = getSharedPreferences("netwatch", MODE_PRIVATE).getInt("mode", 0)
         buildUi()
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListenerSticky(binderListener)
@@ -146,6 +152,18 @@ class MainActivity : Activity() {
         row.addView(btn("全部解除") { confirmClearAll() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(row)
+
+        val modeRow = LinearLayout(this)
+        modeRow.orientation = LinearLayout.HORIZONTAL
+        modeTabs = listOf("合算", "Wi-Fi", "モバイル").mapIndexed { i, s ->
+            btn(s) {
+                mode = i
+                getSharedPreferences("netwatch", MODE_PRIVATE).edit().putInt("mode", i).apply()
+                lastStats?.let { st -> applyStats(st, lastTime, keepSpeed = true) } ?: refreshList()
+            }
+        }
+        for (t in modeTabs) modeRow.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(modeRow)
 
         val tabRow = LinearLayout(this)
         tabRow.orientation = LinearLayout.HORIZONTAL
@@ -285,54 +303,61 @@ class MainActivity : Activity() {
         ui.postDelayed({ tick() }, 3000)
     }
 
-    private fun applyStats(s: Map<Int, LongArray>, now: Long) {
+    private val modeName get() = when (mode) { 1 -> "Wi-Fi"; 2 -> "モバイル"; else -> "合算" }
+
+    /** keepSpeed=true は表示モードの切り替えだけ（速度は取り直さない） */
+    private fun applyStats(s: Map<Int, LongArray>, now: Long, keepSpeed: Boolean = false) {
         val prev = lastStats
         val sec = (now - lastTime) / 1000.0
-        var sumRx = 0L
-        var sumTx = 0L
-        var spRx = 0L
-        var spTx = 0L
-        for (a in s.values) { sumRx += a[0]; sumTx += a[1] }
-        // 同じ uid の速度は1回だけ数える
-        val uidSpeed = HashMap<Int, LongArray>()
-        if (prev != null && sec > 0.5) {
-            for ((uid, a) in s) {
-                val p = prev[uid] ?: LongArray(2)
-                val r = ((a[0] - p[0]).coerceAtLeast(0) / sec).toLong()
-                val t = ((a[1] - p[1]).coerceAtLeast(0) / sec).toLong()
-                uidSpeed[uid] = longArrayOf(r, t)
-                spRx += r; spTx += t
+        val sum = LongArray(4)
+        for (a in s.values) for (k in 0..3) sum[k] += a[k]
+        if (!keepSpeed) {
+            // uid ごとの速度（同じ uid は1回だけ数える）
+            val uidSpeed = HashMap<Int, LongArray>()
+            if (prev != null && sec > 0.5) {
+                for ((uid, a) in s) {
+                    val p = prev[uid] ?: LongArray(4)
+                    uidSpeed[uid] = LongArray(4) { k -> ((a[k] - p[k]).coerceAtLeast(0) / sec).toLong() }
+                }
             }
+            val tot = LongArray(4)
+            for (v in uidSpeed.values) for (k in 0..3) tot[k] += v[k]
+            totalSpeed = tot
+            for (it in all) {
+                it.day = s[it.uid] ?: LongArray(4)
+                it.sp = uidSpeed[it.uid] ?: LongArray(4)
+            }
+            lastStats = s
+            lastTime = now
         }
-        for (it in all) {
-            val a = s[it.uid]
-            it.rx = a?.get(0) ?: 0
-            it.tx = a?.get(1) ?: 0
-            val sp = uidSpeed[it.uid]
-            it.rxSpeed = sp?.get(0) ?: 0
-            it.txSpeed = sp?.get(1) ?: 0
+        val t = totalSpeed
+        total.text = when (mode) {
+            0 -> "今日 Wi-Fi ↓${Stats.fmt(sum[0])} ↑${Stats.fmt(sum[1])}　モバイル ↓${Stats.fmt(sum[2])} ↑${Stats.fmt(sum[3])}\n" +
+                "今 ↓${Stats.fmt(Stats.rx(t, 0))}/s ↑${Stats.fmt(Stats.tx(t, 0))}/s（目安）"
+            else -> "今日（$modeName） ↓${Stats.fmt(Stats.rx(sum, mode))} ↑${Stats.fmt(Stats.tx(sum, mode))}　" +
+                "今 ↓${Stats.fmt(Stats.rx(t, mode))}/s ↑${Stats.fmt(Stats.tx(t, mode))}/s（目安）"
         }
-        lastStats = s
-        lastTime = now
-        total.text = "今日の合計 ↓${Stats.fmt(sumRx)} ↑${Stats.fmt(sumTx)}　今 ↓${Stats.fmt(spRx)}/s ↑${Stats.fmt(spTx)}/s（目安）"
         refreshList()
     }
+
+    private var totalSpeed = LongArray(4)
 
     private fun refreshList() {
         blocked = Rules.blocked(this)
         var l = all.asSequence()
         l = when (filter) {
-            0 -> l.filter { it.rx + it.tx > 0 || it.pkg in blocked }
+            0 -> l.filter { it.rx() + it.tx() > 0 || it.pkg in blocked }
             1 -> l.filter { it.pkg in blocked }
             else -> l
         }
         if (query.isNotEmpty()) l = l.filter { query in it.label.lowercase() || query in it.pkg.lowercase() }
         shown = l.sortedWith(
-            compareByDescending<Item> { it.rxSpeed + it.txSpeed }
-                .thenByDescending { it.rx + it.tx }
+            compareByDescending<Item> { it.rxSp() + it.txSp() }
+                .thenByDescending { it.rx() + it.tx() }
                 .thenBy { it.label }
         ).toList()
         for ((i, t) in tabs.withIndex()) t.alpha = if (i == filter) 1f else 0.5f
+        for ((i, t) in modeTabs.withIndex()) t.alpha = if (i == mode) 1f else 0.5f
         adapter.notifyDataSetChanged()
     }
 
@@ -370,8 +395,12 @@ class MainActivity : Activity() {
         val msg = buildString {
             append(it.pkg).append("\nuid ").append(it.uid)
             if (it.system) append("（システムアプリ）")
-            append("\n\n今日 ↓").append(Stats.fmt(it.rx)).append(" ↑").append(Stats.fmt(it.tx))
-            append("\n今 ↓").append(Stats.fmt(it.rxSpeed)).append("/s ↑").append(Stats.fmt(it.txSpeed)).append("/s")
+            val d = it.day
+            val p = it.sp
+            append("\n\n今日 Wi-Fi ↓").append(Stats.fmt(d[0])).append(" ↑").append(Stats.fmt(d[1]))
+            append("\n今日 モバイル ↓").append(Stats.fmt(d[2])).append(" ↑").append(Stats.fmt(d[3]))
+            append("\n今 Wi-Fi ↓").append(Stats.fmt(p[0])).append("/s ↑").append(Stats.fmt(p[1])).append("/s")
+            append("\n今 モバイル ↓").append(Stats.fmt(p[2])).append("/s ↑").append(Stats.fmt(p[3])).append("/s")
             if (same.isNotEmpty()) append("\n\n同じ uid のアプリ（一緒に止まります）:\n").append(same)
         }
         AlertDialog.Builder(this).setTitle(it.label).setMessage(msg)
@@ -403,9 +432,12 @@ class MainActivity : Activity() {
             })
             name.text = (if (isBlocked) "⛔ " else "") + it.label + (if (prot) "（保護）" else "")
             name.setTextColor(if (isBlocked) Color.parseColor("#FF8A80") else Color.WHITE)
-            val speed = if (it.rxSpeed + it.txSpeed > 0)
-                "　今 ↓${Stats.fmt(it.rxSpeed)}/s ↑${Stats.fmt(it.txSpeed)}/s" else ""
-            sub.text = "今日 ↓${Stats.fmt(it.rx)} ↑${Stats.fmt(it.tx)}$speed"
+            val speed = if (it.rxSp() + it.txSp() > 0)
+                "　今 ↓${Stats.fmt(it.rxSp())}/s ↑${Stats.fmt(it.txSp())}/s" else ""
+            val d = it.day
+            sub.text = if (mode == 0)
+                "Wi-Fi ↓${Stats.fmt(d[0])} ↑${Stats.fmt(d[1])}　モバ ↓${Stats.fmt(d[2])} ↑${Stats.fmt(d[3])}$speed"
+            else "今日 ↓${Stats.fmt(it.rx())} ↑${Stats.fmt(it.tx())}$speed"
             sub.setTextColor(if (speed.isNotEmpty()) Color.parseColor("#80DEEA") else Color.GRAY)
 
             sw.setOnCheckedChangeListener(null)

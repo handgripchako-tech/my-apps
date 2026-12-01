@@ -33,6 +33,17 @@ object Stats {
         return c.timeInMillis
     }
 
+    // today() の配列の並び
+    const val WRX = 0 // Wi-Fi 受信
+    const val WTX = 1 // Wi-Fi 送信
+    const val MRX = 2 // モバイル 受信
+    const val MTX = 3 // モバイル 送信
+
+    /** 表示モード（0=合算 1=Wi-Fi 2=モバイル）での受信・送信 */
+    fun rx(a: LongArray, mode: Int) = when (mode) { 1 -> a[WRX]; 2 -> a[MRX]; else -> a[WRX] + a[MRX] }
+    fun tx(a: LongArray, mode: Int) = when (mode) { 1 -> a[WTX]; 2 -> a[MTX]; else -> a[WTX] + a[MTX] }
+
+    /** uid → [Wi-Fi受信, Wi-Fi送信, モバイル受信, モバイル送信] */
     fun today(ctx: Context): Map<Int, LongArray> {
         val nsm = ctx.getSystemService(NetworkStatsManager::class.java)
         val acc = HashMap<Int, LongArray>()
@@ -40,14 +51,15 @@ object Stats {
         val end = System.currentTimeMillis() + 60_000L
         @Suppress("DEPRECATION")
         for (type in intArrayOf(ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE)) {
+            val off = if (type == ConnectivityManager.TYPE_WIFI) WRX else MRX
             try {
                 val st = nsm.querySummary(type, null, start, end)
                 val b = NetworkStats.Bucket()
                 while (st.hasNextBucket()) {
                     st.getNextBucket(b)
-                    val a = acc.getOrPut(b.uid) { LongArray(2) }
-                    a[0] += b.rxBytes
-                    a[1] += b.txBytes
+                    val a = acc.getOrPut(b.uid) { LongArray(4) }
+                    a[off] += b.rxBytes
+                    a[off + 1] += b.txBytes
                 }
                 st.close()
             } catch (_: Exception) {
