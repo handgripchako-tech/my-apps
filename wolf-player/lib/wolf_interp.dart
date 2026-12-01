@@ -1390,7 +1390,12 @@ class WolfRuntime {
       case 173:
         if (arg(0) == -2 || arg(0) == fr.evid) {
           if (fr.evid >= 0) erased.add(fr.evid);
-          t.frames.clear();
+          // そのイベントの処理だけ終える（コモンから呼ばれたマップイベントが自分を消しても、呼んだ側は続く）
+          var k = t.frames.length - 1;
+          while (k > 0 && !(t.frames[k].ceid < 0 && t.frames[k].evid == fr.evid)) {
+            k--;
+          }
+          t.frames.removeRange(k, t.frames.length);
         } else if (arg(0) >= 0) {
           erased.add(g(arg(0)));
         }
