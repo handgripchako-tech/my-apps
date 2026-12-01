@@ -23,6 +23,18 @@ mf = main / "AndroidManifest.xml"
 s = mf.read_text(encoding="utf-8")
 s = re.sub(r'android:label="[^"]*"', 'android:label="MSX"', s, count=1)
 
+# 3.5) ホームの GAMES などから「path」付きで直接起動できるようにする
+if "MANAGE_EXTERNAL_STORAGE" not in s:
+    s = s.replace("<application", '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <application', 1)
+if "com.chako.msx.PLAY" not in s:
+    s = s.replace("</activity>", '    <intent-filter>\n'
+                  '                <action android:name="com.chako.msx.PLAY" />\n'
+                  '                <category android:name="android.intent.category.DEFAULT" />\n'
+                  '            </intent-filter>\n        </activity>', 1)
+if 'android:launchMode="singleTop"' in s:
+    s = s.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"', 1)
+print("direct launch: com.chako.msx.PLAY")
+
 # 4) 横向き固定（左右どちらの向きでも可）
 if "screenOrientation" not in s:
     s = s.replace("<activity", '<activity android:screenOrientation="sensorLandscape"', 1)

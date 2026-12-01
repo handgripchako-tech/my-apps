@@ -11,6 +11,10 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.os.Environment
+import android.provider.Settings
+import android.util.Base64
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -25,6 +29,10 @@ class MainActivity : Activity() {
     private var customView: View? = null
     private var customCb: WebChromeClient.CustomViewCallback? = null
     private var lastBack = 0L
+
+    // ホームの GAMES などから「path」付きで呼ばれたときに入れるディスク/ROM
+    @Volatile private var pendingName: String? = null
+    @Volatile private var pendingData: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +57,12 @@ class MainActivity : Activity() {
         s.allowFileAccess = true
         s.allowContentAccess = true
         s.mediaPlaybackRequiresUserGesture = false
-        web.webViewClient = WebViewClient()
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (pendingData != null) injectLoader()
+            }
+        }
+        web.addJavascriptInterface(Bridge(), "ChakoMsx")
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
                 w: WebView?,
@@ -99,7 +112,63 @@ class MainActivity : Activity() {
             )
         )
         setContentView(root)
+        readPath(intent)
         web.loadUrl("file:///android_asset/msx.html")
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null && readPath(intent)) injectLoader()
+    }
+
+    /** intent の「path」のファイルを読んで、WebMSX に渡す準備をする */
+    private fun readPath(i: Intent): Boolean {
+        val path = i.getStringExtra("path") ?: i.data?.takeIf { it.scheme == "file" }?.path ?: return false
+        if (!Environment.isExternalStorageManager()) {
+            Toast.makeText(this, "ファイルを読むために「すべてのファイルへのアクセス」を許可してください", Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+            }
+            return false
+        }
+        return try {
+            val f = java.io.File(path)
+            pendingData = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+            pendingName = f.name
+            true
+        } catch (e: Exception) {
+            Toast.makeText(this, "読めませんでした: ${e.message}", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    inner class Bridge {
+        @JavascriptInterface fun name(): String = pendingName ?: ""
+        @JavascriptInterface fun take(): String {
+            val d = pendingData ?: ""
+            pendingData = null
+            return d
+        }
+    }
+
+    /** WebMSX の準備ができるのを待って、ファイルを入れて電源を入れる */
+    private fun injectLoader() {
+        web.evaluateJavascript("""
+            (function chakoLoad(n){
+              var R = window.WMSX && WMSX.room;
+              if (!R || !R.fileLoader || R.isLoading || !window.wmsx || !wmsx.FileLoader) {
+                if (n < 150) setTimeout(function(){ chakoLoad(n+1); }, 200);
+                return;
+              }
+              var name = ChakoMsx.name(), b64 = ChakoMsx.take();
+              if (!b64) return;
+              var bin = atob(b64), a = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+              try { R.fileLoader.loadFromContent(name, a, wmsx.FileLoader.OPEN_TYPE.AUTO, 0, true); }
+              catch (e) { console.log('chako load error ' + e); }
+            })(0);
+        """.trimIndent(), null)
     }
 
     private fun hideCustom() {

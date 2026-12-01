@@ -155,13 +155,17 @@ object Launch {
                     .putExtra("tz", "Asia/Tokyo")
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
             }
-            // MSX・ウディタはまだ直接起動の入口が無いので、アプリを開くだけ
-            Player.MSX, Player.WOLF -> c.packageManager.getLaunchIntentForPackage(p.pkg)
+            Player.MSX -> {
+                if (!f.isFile) return "MSX はディスク/ROM（.dsk など）を選んでください"
+                Intent("com.chako.msx.PLAY").setPackage(p.pkg).putExtra("path", g.path)
+            }
+            // ウディタはまだ直接起動の入口が無いので、アプリを開くだけ
+            Player.WOLF -> c.packageManager.getLaunchIntentForPackage(p.pkg)
                 ?: return "${p.label} を開けません"
         }
         return try {
             c.startActivity(i)
-            if (p == Player.MSX || p == Player.WOLF) {
+            if (p == Player.WOLF) {
                 Toast.makeText(c, "${p.label} を開きました。中でゲームを選んでください", Toast.LENGTH_LONG).show()
             }
             null
