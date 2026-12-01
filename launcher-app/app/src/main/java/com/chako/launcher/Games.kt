@@ -227,6 +227,15 @@ object CncDdraw {
                 if (dll.exists() && !mark.exists()) return null  // 元からある ddraw.dll はそのまま使う
                 c.assets.open("cncddraw/ddraw.dll").use { inp -> dll.outputStream().use { inp.copyTo(it) } }
                 mark.writeText("ホーム（GAMES）が置いた cnc-ddraw。設定をOFFにすると消します\n")
+                // 描き方は CPU（gdi）にする。標準の auto だと Wine 上の Direct3D/OpenGL を通って止まることがある
+                val ini = File(dir, "ddraw.ini")
+                if (ini.exists()) {
+                    val t = ini.readText()
+                    val r = Regex("(?m)^renderer=.*$")
+                    ini.writeText(if (r.containsMatchIn(t)) t.replace(r, "renderer=gdi") else t.replaceFirst("[ddraw]", "[ddraw]\nrenderer=gdi"))
+                } else {
+                    ini.writeText("[ddraw]\nrenderer=gdi\nmaintas=true\n")
+                }
             } else if (mark.exists()) {
                 dll.delete()
                 File(dir, "ddraw.ini").delete()
