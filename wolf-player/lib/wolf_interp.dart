@@ -2211,10 +2211,11 @@ class WolfRuntime {
     final blend = (opt >> 8) & 0x0f;
     if (op == 0) {
       var name = st.isEmpty ? '' : st[0];
-      if (typ == 0x10) name = a.length > 11 ? gets(a[11], fr) : '';
+      if (typ == 0x10 || typ == 0x40) name = a.length > 11 ? gets(a[11], fr) : '';
+      // 0x40 = ウィンドウ（画像を文字列変数で指定）。描き方は 0x30 と同じ
       final p = WPic(
         typ == 0x20 || typ == 0x30 ? '' : expand(name, fr).replaceAll('\\', '/'),
-        typ,
+        typ == 0x40 ? 0x30 : typ,
         at(7, 0).toDouble(),
         at(8, 0).toDouble(),
         at(6, 255).toDouble(),
