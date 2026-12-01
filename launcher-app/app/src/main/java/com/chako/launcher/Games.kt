@@ -184,8 +184,8 @@ object Launch {
                             }
                             else -> i.putExtra("dxwrapper", dx)
                         }
-                        // cnc-ddraw: ゲームのフォルダの ddraw.dll を Wine 内蔵より優先して使わせる
-                        if (cnc) ov.put("envVars", "WINEDLLOVERRIDES=ddraw=n,b")
+                        // cnc-ddraw: ddraw.dll を置くだけ。Wine 内蔵より優先させる設定（WINEDLLOVERRIDES=ddraw=n,b）は
+                        // winlator-cn のコンテナの環境変数に自分で足す（ここで envVars を渡すとコンテナの環境変数が丸ごと置き換わるため）
                         if (ov.length() > 0) i.putExtra("overrides", ov.toString())
                     }
             }
