@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.63"
+        const val VER = "1.64"
     }
 
     private var all: List<App> = emptyList()
@@ -1640,7 +1640,7 @@ class MainActivity : Activity() {
 
     // ---------- Winlator のゲームごとの設定（空 = Winlator の標準のまま） ----------
 
-    private val wlKeys = listOf("container_name", "screen_size", "dxwrapper", "graphics_driver")
+    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver")
 
     private fun winlatorOpts(g: Game): Map<String, String> =
         wlKeys.associateWith { prefs.getString("gwl:$it:" + g.path, "") ?: "" }.filterValues { it.isNotBlank() }
@@ -1655,6 +1655,7 @@ class MainActivity : Activity() {
         val o = winlatorOpts(g)
         fun show(k: String) = o[k] ?: "標準"
         val items = listOf(
+            "起動する exe: " + (o["exe"] ?: "自動（" + (Scanner.pickExe(File(g.path))?.name ?: "なし") + "）"),
             "コンテナ: " + show("container_name"),
             "解像度: " + show("screen_size"),
             "グラフィック: " + show("dxwrapper"),
@@ -1663,24 +1664,31 @@ class MainActivity : Activity() {
         )
         pcMenu("Winlator（${gameTitle(g)}）", items) { w ->
             when (w) {
-                0 -> pcInput("コンテナの名前（空で標準）", o["container_name"] ?: "", "Winlator のコンテナ名", "決定") {
+                0 -> {
+                    val exes = (File(g.path).listFiles() ?: emptyArray())
+                        .filter { it.isFile && it.name.lowercase().endsWith(".exe") }
+                        .sortedByDescending { it.length() }
+                    val c = listOf("自動で選ぶ") + exes.map { it.name + "  (" + it.length() / 1024 + " KB)" }
+                    pcMenu("起動する exe", c) { i -> setWl(g, "exe", if (i == 0) "" else exes[i - 1].name); winlatorMenu(g) }
+                }
+                1 -> pcInput("コンテナの名前（空で標準）", o["container_name"] ?: "", "Winlator のコンテナ名", "決定") {
                     setWl(g, "container_name", it); winlatorMenu(g)
                 }
-                1 -> {
+                2 -> {
                     val c = listOf("標準", "640x480", "800x600", "1024x768", "1280x720", "1280x960", "1600x900", "1920x1080")
                     pcMenu("解像度", c) { i -> setWl(g, "screen_size", if (i == 0) "" else c[i]); winlatorMenu(g) }
                 }
-                2 -> {
+                3 -> {
                     val c = listOf("標準", "dxvk", "wined3d")
                     pcMenu("グラフィック（3Dは dxvk、古い2Dは wined3d が合うことが多い）", c) { i ->
                         setWl(g, "dxwrapper", if (i == 0) "" else c[i]); winlatorMenu(g)
                     }
                 }
-                3 -> {
+                4 -> {
                     val c = listOf("標準", "turnip", "turnip,zink", "virgl")
                     pcMenu("ドライバー", c) { i -> setWl(g, "graphics_driver", if (i == 0) "" else c[i]); winlatorMenu(g) }
                 }
-                4 -> {
+                5 -> {
                     wlKeys.forEach { setWl(g, it, "") }
                     android.widget.Toast.makeText(this, "標準に戻しました", android.widget.Toast.LENGTH_SHORT).show()
                 }

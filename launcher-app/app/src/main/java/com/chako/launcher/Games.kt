@@ -55,7 +55,7 @@ object Scanner {
         // インストーラーの exe などが置いてあると、Download 全体が Windows のゲームに見えてしまうため
         val kind = if (isRoot) null else detectDir(dir, list)
         if (kind != null) {
-            if (seen.add(dir.path)) out.add(Game(dir.path, dir.name, kind))
+            if (seen.add(dir.path)) out.add(Game(dir.path, titleFor(dir), kind))
             return  // ゲームのフォルダの中はそれ以上探さない
         }
         // ディスクイメージは1つずつ並べる
@@ -76,6 +76,12 @@ object Scanner {
             walk(f, depth - 1, out, seen)
         }
     }
+
+    // 「屋上の百合霊さん/Files/xxx.exe」のように、ゲームの中身が汎用の名前のフォルダに入っているときは親の名前を使う
+    private val genericNames = setOf("files", "bin", "game", "program", "exe", "system", "data", "x86", "x64", "win32", "win64", "app")
+
+    private fun titleFor(dir: File): String =
+        if (dir.name.lowercase() in genericNames) dir.parentFile?.name ?: dir.name else dir.name
 
     fun detectDir(dir: File, list: Array<File>): Kind? {
         val names = list.associateBy { it.name.lowercase() }
@@ -151,7 +157,9 @@ object Launch {
             }
             Player.WINLATOR -> {
                 val dir = if (f.isDirectory) f else f.parentFile ?: return "場所が不正です"
-                val exe = if (f.isFile && f.name.lowercase().endsWith(".exe")) f else Scanner.pickExe(dir)
+                // 長押しで選んだ exe があればそれ、無ければ自動で選ぶ
+                val chosen = wl["exe"]?.let { File(dir, it) }?.takeIf { it.isFile }
+                val exe = chosen ?: (if (f.isFile && f.name.lowercase().endsWith(".exe")) f else Scanner.pickExe(dir))
                     ?: return "exe が見つかりません"
                 Intent().setClassName(p.pkg, "com.winlator.ExternalLaunchActivity")
                     .putExtra("dir_path", dir.path)
@@ -159,7 +167,7 @@ object Launch {
                     .putExtra("lc_all", "ja_JP.UTF-8")
                     .putExtra("tz", "Asia/Tokyo")
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
-                    .also { i -> wl.forEach { (k, v) -> if (v.isNotBlank()) i.putExtra(k, v) } }
+                    .also { i -> wl.forEach { (k, v) -> if (v.isNotBlank() && k != "exe") i.putExtra(k, v) } }
             }
             Player.MSX -> {
                 if (!f.isFile) return "MSX はディスク/ROM（.dsk など）を選んでください"
