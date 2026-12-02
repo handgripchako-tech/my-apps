@@ -1663,7 +1663,7 @@ class MainActivity : Activity() {
             "ドライバー: " + show("graphics_driver"),
             // 一覧は1行で切れるので、ON/OFF を先に出す
             "cnc-ddraw: " + (if (o["cncddraw"] == "1") "ON" else "OFF") + "（真っ暗対策）",
-            "画面に合わせる: " + (when (o["fit"]) { "0" -> "OFF"; "2" -> "引き伸ばし"; else -> "ON" }) + "（見切れ対策）",
+            "画面に合わせる: " + (when (o["fit"]) { "0" -> "OFF"; "2" -> "拡大"; else -> "ON" }) + "（見切れ対策）",
             "起動オプション: " + (o["args"] ?: "なし"),
             "全部 標準に戻す",
         )

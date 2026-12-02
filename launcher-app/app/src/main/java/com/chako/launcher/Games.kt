@@ -213,7 +213,7 @@ object Launch {
                         // winlator-cn のコンテナの環境変数に自分で足す（ここで envVars を渡すとコンテナの環境変数が丸ごと置き換わるため）
                         // 窓を画面に合わせる（比率は保つ。大きすぎて見切れるゲーム対策）。標準は ON
                         if (wl["fit"] != "0") ov.put("forceFullscreen", "1")
-                        if (wl["fit"] == "2") ov.put("toggleFullscreen", "1")
+                        if (wl["fit"] == "2") ov.put("zoomFit", "1")
                         // exe に渡す追加の起動オプション（NW.js ゲームの黒画面対策の --disable-gpu など）
                         val isNw = File(dir, "nw.pak").exists() || File(dir, "nw.exe").exists() || File(dir, "icudtl.dat").exists()
                         (if (wl.containsKey("args")) wl["args"] else if (isNw) "--in-process-gpu --use-angle=d3d9" else null)

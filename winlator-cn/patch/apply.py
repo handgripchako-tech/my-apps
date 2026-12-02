@@ -42,3 +42,55 @@ sub2("renderer/GLRenderer.java",
      " && width < xServer.screenInfo.width && height < xServer.screenInfo.height;",
      ";")
 print("ok")
+
+# ---- 窓の大きさに合わせて表示を拡大する（zoomFit）: X の画面より小さい窓を、スマホの画面いっぱい（比率は保つ）に出す ----
+def subj(path, old, new):
+    t = open(base + path, encoding="utf-8").read()
+    assert old in t, (path, old)
+    open(base + path, "w", encoding="utf-8").write(t.replace(old, new, 1))
+
+subj("renderer/ViewTransformation.java", "    public void update(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {\n        aspect = Math.min((float)outerWidth / innerWidth, (float)outerHeight / innerHeight);",
+     "    public static volatile boolean focusOn = false;\n    public static volatile int focusX, focusY, focusW, focusH;\n\n"
+     "    public void update(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {\n"
+     "        if (focusOn && focusW > 0 && focusH > 0) {\n"
+     "            aspect = Math.min((float)outerWidth / focusW, (float)outerHeight / focusH);\n"
+     "            viewWidth = (int)Math.ceil(innerWidth * aspect);\n"
+     "            viewHeight = (int)Math.ceil(innerHeight * aspect);\n"
+     "            viewOffsetX = (int)((outerWidth - focusW * aspect) * 0.5f - focusX * aspect);\n"
+     "            viewOffsetY = (int)((outerHeight - focusH * aspect) * 0.5f - focusY * aspect);\n"
+     "            sceneScaleX = 1.0f; sceneScaleY = 1.0f; sceneOffsetX = 0; sceneOffsetY = 0;\n"
+     "            return;\n        }\n"
+     "        aspect = Math.min((float)outerWidth / innerWidth, (float)outerHeight / innerHeight);")
+
+subj("renderer/GLRenderer.java", "    private boolean forceWindowsFullscreen;",
+     "    private boolean forceWindowsFullscreen;\n    private boolean zoomFit = false;\n    public static volatile Runnable onFocusChanged;\n    private int candX, candY, candW, candH;\n"
+     "    public void setZoomFit(boolean v) { zoomFit = v; }\n")
+subj("renderer/GLRenderer.java", "            renderableWindows.clear();\n",
+     "            renderableWindows.clear();\n            candW = 0; candH = 0;\n")
+subj("renderer/GLRenderer.java", "            collectRenderableWindows(xServer.windowManager.rootWindow, xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());\n",
+     "            collectRenderableWindows(xServer.windowManager.rootWindow, xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());\n            if (zoomFit) updateZoomFocus();\n")
+subj("renderer/GLRenderer.java", "    private void collectRenderableWindows(Window window, int x, int y) {",
+     "    private void updateZoomFocus() {\n"
+     "        boolean on = candW > 0 && candH > 0;\n"
+     "        if (on == ViewTransformation.focusOn && (!on || (ViewTransformation.focusX == candX && ViewTransformation.focusY == candY && ViewTransformation.focusW == candW && ViewTransformation.focusH == candH))) return;\n"
+     "        ViewTransformation.focusX = candX; ViewTransformation.focusY = candY; ViewTransformation.focusW = candW; ViewTransformation.focusH = candH;\n"
+     "        ViewTransformation.focusOn = on;\n"
+     "        viewTransformation.update(surfaceWidth, surfaceHeight, xServer.screenInfo.width, xServer.screenInfo.height);\n"
+     "        viewportNeedsUpdate = true;\n"
+     "        Runnable r = onFocusChanged; if (r != null) r.run();\n"
+     "    }\n\n"
+     "    private void collectRenderableWindows(Window window, int x, int y) {")
+subj("renderer/GLRenderer.java", "                    fullscreenTransformation.update(xServer.screenInfo, window.getWidth(), window.getHeight());\n",
+     "                    fullscreenTransformation.update(xServer.screenInfo, window.getWidth(), window.getHeight());\n"
+     "                    if ((int)fullscreenTransformation.width * fullscreenTransformation.height > candW * candH) { candX = fullscreenTransformation.x; candY = fullscreenTransformation.y; candW = fullscreenTransformation.width; candH = fullscreenTransformation.height; }\n")
+subj("renderer/GLRenderer.java", "            else GLES20.glViewport(viewTransformation.viewOffsetX, viewTransformation.viewOffsetY, viewTransformation.viewWidth, viewTransformation.viewHeight);",
+     "            else GLES20.glViewport(viewTransformation.viewOffsetX, ViewTransformation.focusOn ? surfaceHeight - (viewTransformation.viewOffsetY + viewTransformation.viewHeight) : viewTransformation.viewOffsetY, viewTransformation.viewWidth, viewTransformation.viewHeight);")
+
+subj("container/LaunchArgs.java", '        "execArgs", "forceFullscreen", "toggleFullscreen"\n    ));\n\n    private static final',
+     '        "execArgs", "forceFullscreen", "toggleFullscreen", "zoomFit"\n    ));\n\n    private static final')
+subj("container/LaunchArgs.java", '        "forceFullscreen", "toggleFullscreen"\n    ));', '        "forceFullscreen", "toggleFullscreen", "zoomFit"\n    ));')
+subj("container/LaunchArgs.java", '            case "forceFullscreen":\n            case "toggleFullscreen":', '            case "forceFullscreen":\n            case "toggleFullscreen":\n            case "zoomFit":')
+subj("XServerDisplayActivity.java", '        final boolean startFullscreen =',
+     '        renderer.setZoomFit(launchArgs != null && launchArgs.getExtra("zoomFit", "0").equals("1"));\n'
+     '        GLRenderer.onFocusChanged = () -> runOnUiThread(() -> { if (touchpadView != null) touchpadView.toggleFullscreen(); });\n'
+     '        final boolean startFullscreen =')
