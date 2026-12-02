@@ -15,6 +15,7 @@ enum class Player(val label: String, val pkg: String, val color: Int) {
     WOLF("ウディタプレーヤー", "com.chako.wolf_player", 0xFF4B3B8F.toInt()),
     NP2("PC-98", "com.chako.np2", 0xFF5B6770.toInt()),
     MSX("MSX", "com.chako.msx_app", 0xFF2A6FDB.toInt()),
+    PSP("PSP", "jp.chako.psp", 0xFF1D3F72.toInt()),
     WINLATOR("Winlator", "com.winlator.cn", 0xFF1F8A70.toInt());
 }
 
@@ -28,6 +29,7 @@ enum class Kind(val label: String, val player: Player, val tag: String) {
     WOLF("ウディタ", Player.WOLF, "WLF"),
     PC98("PC-98", Player.NP2, "98"),
     MSX("MSX", Player.MSX, "MSX"),
+    PSP("PSP", Player.PSP, "PSP"),
     WINDOWS("Windows", Player.WINLATOR, "WIN");
 }
 
@@ -36,6 +38,27 @@ data class Game(val path: String, val title: String, val kind: Kind)
 object Scanner {
     private val pc98Ext = setOf("hdi", "fdi", "d88", "d98", "88d", "98d", "hdm", "nhd", "thd", "hdd")
     private val msxExt = setOf("dsk", "rom", "mx1", "mx2", "cas")
+    private val pspExt = setOf("cso", "pbp", "chd")
+
+    /** .iso が PSP のものか（ルートに PSP_GAME フォルダがあるか）を、ディスクの先頭を少し読んで調べる */
+    fun isPspIso(f: File): Boolean = try {
+        java.io.RandomAccessFile(f, "r").use { r ->
+            if (r.length() < 0x9000) return false
+            val pvd = ByteArray(2048)
+            r.seek(0x8000); r.readFully(pvd)
+            if (String(pvd, 1, 5, Charsets.ISO_8859_1) != "CD001") return false
+            // ルートディレクトリの記録（PVD の 156 バイト目から）。先頭位置と大きさは小さい順のバイト並び
+            fun le32(o: Int) = (pvd[o].toInt() and 255) or ((pvd[o + 1].toInt() and 255) shl 8) or
+                ((pvd[o + 2].toInt() and 255) shl 16) or ((pvd[o + 3].toInt() and 255) shl 24)
+            val lba = le32(156 + 2).toLong()
+            val len = le32(156 + 10).coerceIn(1, 16384)
+            val buf = ByteArray(len)
+            r.seek(lba * 2048); r.readFully(buf)
+            String(buf, Charsets.ISO_8859_1).contains("PSP_GAME")
+        }
+    } catch (e: Exception) {
+        false
+    }
     private val skipDirs = setOf("android", "dcim", "pictures", "movies", "music", "notifications",
         "ringtones", "alarms", "podcasts", "audiobooks", "recordings")
 
@@ -65,6 +88,8 @@ object Scanner {
             val k = when (ext) {
                 in pc98Ext -> Kind.PC98
                 in msxExt -> Kind.MSX
+                in pspExt -> Kind.PSP
+                "iso" -> if (isPspIso(f)) Kind.PSP else null
                 else -> null
             } ?: continue
             if (seen.add(f.path)) out.add(Game(f.path, f.nameWithoutExtension, k))
@@ -194,6 +219,14 @@ object Launch {
             Player.MSX -> {
                 if (!f.isFile) return "MSX はディスク/ROM（.dsk など）を選んでください"
                 Intent("com.chako.msx.PLAY").setPackage(p.pkg).putExtra("path", g.path)
+            }
+            Player.PSP -> {
+                if (!f.isFile) return "PSP は ISO / CSO / PBP のファイルを選んでください"
+                // ファイルの場所（file://）を他のアプリへ渡すと Android が拒否するので、その検査を切る
+                try { android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder().build()) } catch (e: Throwable) {}
+                Intent(Intent.ACTION_VIEW)
+                    .setClassName(p.pkg, "org.ppsspp.ppsspp.PpssppActivity")
+                    .setData(android.net.Uri.fromFile(f))
             }
             // ウディタはまだ直接起動の入口が無いので、アプリを開くだけ
             Player.WOLF -> c.packageManager.getLaunchIntentForPackage(p.pkg)

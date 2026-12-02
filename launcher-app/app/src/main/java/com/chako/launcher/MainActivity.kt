@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.70"
+        const val VER = "1.71"
     }
 
     private var all: List<App> = emptyList()
@@ -1555,6 +1555,7 @@ class MainActivity : Activity() {
             Player.WOLF -> "WLF"
             Player.NP2 -> "98"
             Player.MSX -> "MSX"
+            Player.PSP -> "PSP"
             Player.WINLATOR -> "WIN"
         }
         val tag = ("[" + t + "]").padEnd(6)
