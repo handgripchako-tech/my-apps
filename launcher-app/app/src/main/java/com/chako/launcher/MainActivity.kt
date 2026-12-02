@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.74"
+        const val VER = "1.75"
     }
 
     private var all: List<App> = emptyList()
@@ -1706,7 +1706,7 @@ class MainActivity : Activity() {
                 7 -> {
                     val c = listOf("なし", "--in-process-gpu", "--in-process-gpu --disable-gpu-compositing",
                         "--in-process-gpu --use-angle=swiftshader", "--in-process-gpu --use-angle=gl",
-                        "--in-process-gpu --use-angle=d3d9", "--in-process-gpu --disable-gpu-rasterization --disable-zero-copy",
+                        "--in-process-gpu --use-angle=d3d9", "--in-process-gpu --use-angle=d3d9 --force-device-scale-factor=1", "--in-process-gpu --disable-gpu-rasterization --disable-zero-copy",
                         "--in-process-gpu --disable-gpu-compositing --disable-d3d11", "自分で入力")
                     pcMenu("起動オプション（NW.js＝姫恋などの黒画面は WebGL 関係）", c) { i ->
                         when (i) {
