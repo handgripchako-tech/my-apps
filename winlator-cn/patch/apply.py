@@ -8,7 +8,7 @@ def sub(path, old, new):
 # Drawable.drawImage: 深さと描画した/しなかったを記録
 sub("Drawable.java",
     "        if (this.data == null) return;\n\n        if (depth == 1) {",
-    "        XDebug.log(\"drawImage drawable=\" + id + \" \" + this.width + \"x\" + this.height + \" put=\" + width + \"x\" + height + \" depth=\" + depth + \" visDepth=\" + (visual == null ? -1 : visual.depth) + (this.data == null ? \" DATA_NULL\" : \"\") + ((depth == 1 || depth == 24 || depth == 32) ? \"\" : \" SKIPPED\"));\n        if (this.data == null) return;\n\n        if (depth == 1) {")
+    "        XDebug.log(\"drawImage drawable=\" + id + \" \" + this.width + \"x\" + this.height + \" put=\" + width + \"x\" + height + \" depth=\" + depth + \" visDepth=\" + (visual == null ? -1 : visual.depth) + (this.data == null ? \" DATA_NULL\" : \"\") + ((depth == 1 || depth == 24 || depth == 32) ? \"\" : \" SKIPPED\"));\n        if (this.data == null) {\n            // DirectDraw のムービー後、CopyArea で窓の描画データが外されたまま戻らず、GDI の描画が全部捨てられる不具合の対策：窓用のデータと絵を作り直す\n            if (visual == null) return;\n            synchronized (renderLock) {\n                if (this.data == null) {\n                    this.texture = new Texture(this);\n                    this.data = ByteBuffer.allocateDirect(this.width * this.height * 4).order(ByteOrder.LITTLE_ENDIAN);\n                    XDebug.log(\"RESTORED drawable=\" + id);\n                }\n            }\n        }\n\n        if (depth == 1) {")
 # 共有メモリ経由で描画先を差し替える経路
 sub("extensions/MITSHMExtension.java",
     "        if (drawable.isUseSharedData()) {",
