@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.72"
+        const val VER = "1.73"
     }
 
     private var all: List<App> = emptyList()
@@ -1704,9 +1704,10 @@ class MainActivity : Activity() {
                     winlatorMenu(g)
                 }
                 7 -> {
-                    val c = listOf("なし", "--disable-gpu", "--disable-gpu --disable-software-rasterizer",
-                        "--use-gl=swiftshader", "--in-process-gpu", "自分で入力")
-                    pcMenu("起動オプション（NW.js＝姫恋などの黒画面は --disable-gpu）", c) { i ->
+                    val c = listOf("なし", "--in-process-gpu", "--disable-3d-apis",
+                        "--in-process-gpu --disable-3d-apis", "--use-angle=gl", "--use-gl=desktop",
+                        "--disable-gpu", "自分で入力")
+                    pcMenu("起動オプション（NW.js＝姫恋などの黒画面は WebGL 関係）", c) { i ->
                         when (i) {
                             0 -> { setWl(g, "args", ""); winlatorMenu(g) }
                             c.size - 1 -> pcInput("起動オプション", o["args"] ?: "", "例: --disable-gpu", "決定") {
