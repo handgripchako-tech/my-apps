@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.75"
+        const val VER = "1.76"
     }
 
     private var all: List<App> = emptyList()
@@ -1663,7 +1663,7 @@ class MainActivity : Activity() {
             "ドライバー: " + show("graphics_driver"),
             // 一覧は1行で切れるので、ON/OFF を先に出す
             "cnc-ddraw: " + (if (o["cncddraw"] == "1") "ON" else "OFF") + "（真っ暗対策）",
-            "画面に合わせる: " + (if (o["fit"] == "0") "OFF" else "ON") + "（見切れ対策）",
+            "画面に合わせる: " + (when (o["fit"]) { "0" -> "OFF"; "2" -> "引き伸ばし"; else -> "ON" }) + "（見切れ対策）",
             "起動オプション: " + (o["args"] ?: "なし"),
             "全部 標準に戻す",
         )
@@ -1700,7 +1700,7 @@ class MainActivity : Activity() {
                     winlatorMenu(g)
                 }
                 6 -> {
-                    setWl(g, "fit", if (o["fit"] == "0") "" else "0")
+                    setWl(g, "fit", when (o["fit"]) { null, "" -> "2"; "2" -> "0"; else -> "" })
                     winlatorMenu(g)
                 }
                 7 -> {
