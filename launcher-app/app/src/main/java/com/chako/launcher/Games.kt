@@ -196,7 +196,7 @@ object Launch {
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
                     .also { i ->
                         wl.forEach { (k, v) ->
-                            if (v.isNotBlank() && k !in setOf("exe", "dxwrapper", "cncddraw", "fit")) i.putExtra(k, v)
+                            if (v.isNotBlank() && k !in setOf("exe", "dxwrapper", "cncddraw", "fit", "args")) i.putExtra(k, v)
                         }
                         val ov = org.json.JSONObject()
                         // wined3d_gl / wined3d_gdi は wined3d ＋ 描き方（renderer）の指定にする（Tyranor と同じやり方）
@@ -213,6 +213,8 @@ object Launch {
                         // winlator-cn のコンテナの環境変数に自分で足す（ここで envVars を渡すとコンテナの環境変数が丸ごと置き換わるため）
                         // 窓を画面に合わせる（比率は保つ。大きすぎて見切れるゲーム対策）。標準は ON
                         if (wl["fit"] != "0") ov.put("forceFullscreen", "1")
+                        // exe に渡す追加の起動オプション（NW.js ゲームの黒画面対策の --disable-gpu など）
+                        wl["args"]?.takeIf { it.isNotBlank() }?.let { ov.put("execArgs", it) }
                         if (ov.length() > 0) i.putExtra("overrides", ov.toString())
                     }
             }

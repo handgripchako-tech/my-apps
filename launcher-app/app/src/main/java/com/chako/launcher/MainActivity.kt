@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.71"
+        const val VER = "1.72"
     }
 
     private var all: List<App> = emptyList()
@@ -1641,7 +1641,7 @@ class MainActivity : Activity() {
 
     // ---------- Winlator のゲームごとの設定（空 = Winlator の標準のまま） ----------
 
-    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw", "fit")
+    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw", "fit", "args")
 
     private fun winlatorOpts(g: Game): Map<String, String> =
         wlKeys.associateWith { prefs.getString("gwl:$it:" + g.path, "") ?: "" }.filterValues { it.isNotBlank() }
@@ -1664,6 +1664,7 @@ class MainActivity : Activity() {
             // 一覧は1行で切れるので、ON/OFF を先に出す
             "cnc-ddraw: " + (if (o["cncddraw"] == "1") "ON" else "OFF") + "（真っ暗対策）",
             "画面に合わせる: " + (if (o["fit"] == "0") "OFF" else "ON") + "（見切れ対策）",
+            "起動オプション: " + (o["args"] ?: "なし"),
             "全部 標準に戻す",
         )
         pcMenu("Winlator（${gameTitle(g)}）", items) { w ->
@@ -1703,6 +1704,19 @@ class MainActivity : Activity() {
                     winlatorMenu(g)
                 }
                 7 -> {
+                    val c = listOf("なし", "--disable-gpu", "--disable-gpu --disable-software-rasterizer",
+                        "--use-gl=swiftshader", "--in-process-gpu", "自分で入力")
+                    pcMenu("起動オプション（NW.js＝姫恋などの黒画面は --disable-gpu）", c) { i ->
+                        when (i) {
+                            0 -> { setWl(g, "args", ""); winlatorMenu(g) }
+                            c.size - 1 -> pcInput("起動オプション", o["args"] ?: "", "例: --disable-gpu", "決定") {
+                                setWl(g, "args", it); winlatorMenu(g)
+                            }
+                            else -> { setWl(g, "args", c[i]); winlatorMenu(g) }
+                        }
+                    }
+                }
+                8 -> {
                     CncDdraw.apply(this, File(g.path).let { if (it.isDirectory) it else it.parentFile!! }, false)
                     wlKeys.forEach { setWl(g, it, "") }
                     android.widget.Toast.makeText(this, "標準に戻しました", android.widget.Toast.LENGTH_SHORT).show()
