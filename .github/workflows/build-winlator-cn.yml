@@ -37,6 +37,12 @@ jobs:
           sed -i "s/applicationId 'com.winlator'/applicationId 'com.winlator.cn'/" app/build.gradle
           grep -q "applicationId 'com.winlator.cn'" app/build.gradle
 
+      - name: 診断ログを入れる（XServer が受けた描画命令を Download/winlator-xdebug.txt に書く）
+        run: |
+          set -e
+          cp winlator-cn/patch/XDebug.java upstream/app/src/main/java/com/winlator/xserver/
+          python3 -I winlator-cn/patch/apply.py upstream
+
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key
         with:
