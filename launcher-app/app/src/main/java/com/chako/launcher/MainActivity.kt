@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.69"
+        const val VER = "1.70"
     }
 
     private var all: List<App> = emptyList()
@@ -1640,7 +1640,7 @@ class MainActivity : Activity() {
 
     // ---------- Winlator のゲームごとの設定（空 = Winlator の標準のまま） ----------
 
-    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw")
+    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw", "fit")
 
     private fun winlatorOpts(g: Game): Map<String, String> =
         wlKeys.associateWith { prefs.getString("gwl:$it:" + g.path, "") ?: "" }.filterValues { it.isNotBlank() }
@@ -1662,6 +1662,7 @@ class MainActivity : Activity() {
             "ドライバー: " + show("graphics_driver"),
             // 一覧は1行で切れるので、ON/OFF を先に出す
             "cnc-ddraw: " + (if (o["cncddraw"] == "1") "ON" else "OFF") + "（真っ暗対策）",
+            "画面に合わせる: " + (if (o["fit"] == "0") "OFF" else "ON") + "（見切れ対策）",
             "全部 標準に戻す",
         )
         pcMenu("Winlator（${gameTitle(g)}）", items) { w ->
@@ -1697,6 +1698,10 @@ class MainActivity : Activity() {
                     winlatorMenu(g)
                 }
                 6 -> {
+                    setWl(g, "fit", if (o["fit"] == "0") "" else "0")
+                    winlatorMenu(g)
+                }
+                7 -> {
                     CncDdraw.apply(this, File(g.path).let { if (it.isDirectory) it else it.parentFile!! }, false)
                     wlKeys.forEach { setWl(g, it, "") }
                     android.widget.Toast.makeText(this, "標準に戻しました", android.widget.Toast.LENGTH_SHORT).show()

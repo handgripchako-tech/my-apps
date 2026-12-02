@@ -34,4 +34,8 @@ sub2("core/WineUtils.java", "    private static void setupSystemFonts(WineRegist
 sub2("XServerDisplayActivity.java", "    private void setupWineSystemFiles() {",
      "    private void setupWineSystemFiles() {\n        WineUtils.installJapaneseFonts(this);")
 
+# 窓が画面より大きいときも、比率を保って画面に収める（forceFullscreen の対象に含める）
+sub2("renderer/GLRenderer.java",
+     " && width < xServer.screenInfo.width && height < xServer.screenInfo.height;",
+     ";")
 print("ok")
