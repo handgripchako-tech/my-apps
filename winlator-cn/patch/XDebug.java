@@ -9,7 +9,10 @@ public class XDebug {
     private static final Map<String, Integer> counts = new TreeMap<>();
     private static long last = 0;
 
+    private static final boolean ON = new java.io.File("/storage/emulated/0/Download/winlator-xdebug.on").exists();
+
     public static synchronized void log(String key) {
+        if (!ON) return;
         Integer c = counts.get(key);
         counts.put(key, c == null ? 1 : c + 1);
         long now = System.currentTimeMillis();

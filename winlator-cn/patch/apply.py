@@ -19,4 +19,19 @@ sub("requests/DrawRequests.java",
     "        XDebug.log(\"putImage drawable=\" + drawableId + \" format=\" + format + \" depth=\" + depth + \" \" + width + \"x\" + height);\n        switch (format) {\n            case BITMAP:")
 for f in ("extensions/MITSHMExtension.java", "requests/DrawRequests.java"):
     sub(f, "\nimport ", "\nimport com.winlator.xserver.XDebug;\nimport ")
+
+# ---- 日本語フォント（IPAex ゴシック／明朝）を起動のたびに確認して入れる ----
+import os
+base = sys.argv[1] + "/app/src/main/java/com/winlator/"
+def sub2(path, old, new):
+    t = open(base + path, encoding="utf-8").read()
+    assert old in t, (path, old)
+    open(base + path, "w", encoding="utf-8").write(t.replace(old, new, 1))
+
+snippet = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jpfonts.java.txt"), encoding="utf-8").read()
+sub2("core/WineUtils.java", "    private static void setupSystemFonts(WineRegistryEditor registryEditor) {",
+     snippet + "    private static void setupSystemFonts(WineRegistryEditor registryEditor) {")
+sub2("XServerDisplayActivity.java", "    private void setupWineSystemFiles() {",
+     "    private void setupWineSystemFiles() {\n        WineUtils.installJapaneseFonts(this);")
+
 print("ok")

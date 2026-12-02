@@ -43,6 +43,16 @@ jobs:
           cp winlator-cn/patch/XDebug.java upstream/app/src/main/java/com/winlator/xserver/
           python3 -I winlator-cn/patch/apply.py upstream
 
+      - name: 日本語フォント（IPAex ゴシック・明朝）を同梱する
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-ipaexfont-gothic fonts-ipaexfont-mincho
+          mkdir -p upstream/app/src/main/assets/fonts_ja
+          cp "$(find /usr/share/fonts -name ipaexg.ttf | head -1)" upstream/app/src/main/assets/fonts_ja/ipaexg.ttf
+          cp "$(find /usr/share/fonts -name ipaexm.ttf | head -1)" upstream/app/src/main/assets/fonts_ja/ipaexm.ttf
+          ls -la upstream/app/src/main/assets/fonts_ja
+
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key
         with:

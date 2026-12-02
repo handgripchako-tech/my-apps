@@ -1,0 +1,36 @@
+    public static void installJapaneseFonts(Context context) {
+        try {
+            File rootDir = RootFS.find(context).getRootDir();
+            File fontsDir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows/Fonts");
+            if (!fontsDir.isDirectory()) fontsDir.mkdirs();
+            for (String name : new String[]{"ipaexg.ttf", "ipaexm.ttf"}) {
+                if (!new File(fontsDir, name).isFile()) FileUtils.copy(context, "fonts_ja/"+name, fontsDir);
+            }
+
+            File userConfigDir = new File(rootDir, RootFS.USER_CONFIG_PATH);
+            if (!userConfigDir.isDirectory()) userConfigDir.mkdirs();
+            File flag = new File(userConfigDir, "jpfonts.added");
+            if (flag.isFile()) return;
+
+            File systemRegFile = new File(rootDir, RootFS.WINEPREFIX+"/system.reg");
+            try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+                final String[][] jpFonts = {
+                    {"IPAexGothic (TrueType)", "ipaexg.ttf"},
+                    {"IPAexMincho (TrueType)", "ipaexm.ttf"}
+                };
+                registryEditor.setStringValues("Software\\Microsoft\\Windows\\CurrentVersion\\Fonts", jpFonts);
+                registryEditor.setStringValues("Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", jpFonts);
+
+                final String key = "Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes";
+                final String[] gothic = {"MS Gothic", "MS PGothic", "MS UI Gothic", "Meiryo",
+                    "ＭＳ ゴシック", "ＭＳ Ｐゴシック", "メイリオ"};
+                final String[] mincho = {"MS Mincho", "MS PMincho",
+                    "ＭＳ 明朝", "ＭＳ Ｐ明朝"};
+                for (String n : gothic) registryEditor.setStringValue(key, n, "IPAexGothic");
+                for (String n : mincho) registryEditor.setStringValue(key, n, "IPAexMincho");
+            }
+            FileUtils.writeString(flag, String.valueOf(System.currentTimeMillis()));
+        }
+        catch (Throwable e) {}
+    }
+
