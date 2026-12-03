@@ -371,8 +371,8 @@ object Thumbs {
 
     /** 16:9 に切り出して小さくし、決まった色だけで描き直す（細かい点で階調を出す） */
     fun toPc98(src: File, style: Int): android.graphics.Bitmap? {
-        val w = if (style == 1) 128 else 96
-        val h = if (style == 1) 72 else 54
+        val w = when (style) { 1 -> 256; 2 -> 160; else -> 320 }
+        val h = when (style) { 1 -> 144; 2 -> 90; else -> 180 }
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(src.path, o)
         if (o.outWidth <= 0 || o.outHeight <= 0) return null
