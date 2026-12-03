@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.76"
+        const val VER = "1.77"
     }
 
     private var all: List<App> = emptyList()
@@ -1641,7 +1641,7 @@ class MainActivity : Activity() {
 
     // ---------- Winlator のゲームごとの設定（空 = Winlator の標準のまま） ----------
 
-    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw", "fit", "args")
+    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw", "fit", "args", "box64")
 
     private fun winlatorOpts(g: Game): Map<String, String> =
         wlKeys.associateWith { prefs.getString("gwl:$it:" + g.path, "") ?: "" }.filterValues { it.isNotBlank() }
@@ -1665,6 +1665,7 @@ class MainActivity : Activity() {
             "cnc-ddraw: " + (if (o["cncddraw"] == "1") "ON" else "OFF") + "（真っ暗対策）",
             "画面に合わせる: " + (when (o["fit"]) { "0" -> "OFF"; "2" -> "拡大"; else -> "ON" }) + "（見切れ対策）",
             "起動オプション: " + (o["args"] ?: "なし"),
+            "Box64 の版: " + show("box64") + "（軽さが変わる）",
             "全部 標準に戻す",
         )
         pcMenu("Winlator（${gameTitle(g)}）", items) { w ->
@@ -1719,6 +1720,16 @@ class MainActivity : Activity() {
                     }
                 }
                 8 -> {
+                    val c = listOf("標準", "0.3.6.0", "0.3.8", "0.4.2", "0.4.5", "自分で入力")
+                    pcMenu("Box64 の版（コンテナの設定を書き換えます）", c) { i ->
+                        when (i) {
+                            0 -> { setWl(g, "box64", ""); winlatorMenu(g) }
+                            c.size - 1 -> pcInput("Box64 の版", o["box64"] ?: "", "例: 0.4.2", "決定") { setWl(g, "box64", it); winlatorMenu(g) }
+                            else -> { setWl(g, "box64", c[i]); winlatorMenu(g) }
+                        }
+                    }
+                }
+                9 -> {
                     CncDdraw.apply(this, File(g.path).let { if (it.isDirectory) it else it.parentFile!! }, false)
                     wlKeys.forEach { setWl(g, it, "") }
                     android.widget.Toast.makeText(this, "標準に戻しました", android.widget.Toast.LENGTH_SHORT).show()

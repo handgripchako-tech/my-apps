@@ -196,7 +196,7 @@ object Launch {
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
                     .also { i ->
                         wl.forEach { (k, v) ->
-                            if (v.isNotBlank() && k !in setOf("exe", "dxwrapper", "cncddraw", "fit", "args")) i.putExtra(k, v)
+                            if (v.isNotBlank() && k !in setOf("exe", "dxwrapper", "cncddraw", "fit", "args", "box64")) i.putExtra(k, v)
                         }
                         val ov = org.json.JSONObject()
                         // wined3d_gl / wined3d_gdi は wined3d ＋ 描き方（renderer）の指定にする（Tyranor と同じやり方）
@@ -218,6 +218,7 @@ object Launch {
                         val isNw = File(dir, "nw.pak").exists() || File(dir, "nw.exe").exists() || File(dir, "icudtl.dat").exists()
                         (if (wl.containsKey("args")) wl["args"] else if (isNw) "--in-process-gpu --use-angle=d3d9" else null)
                             ?.takeIf { it.isNotBlank() }?.let { ov.put("execArgs", it) }
+                        wl["box64"]?.takeIf { it.isNotBlank() }?.let { ov.put("box64Version", it) }
                         if (ov.length() > 0) i.putExtra("overrides", ov.toString())
                     }
             }
