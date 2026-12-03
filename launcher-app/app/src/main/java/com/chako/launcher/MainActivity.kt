@@ -98,7 +98,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.81"
+        const val VER = "1.82"
     }
 
     private var all: List<App> = emptyList()
@@ -440,7 +440,7 @@ class MainActivity : Activity() {
                     val src = over ?: Thumbs.auto(g.path)
                     if (src != null) {
                         val key = java.security.MessageDigest.getInstance("MD5")
-                            .digest((src.path + src.lastModified() + "s2" + thumbStyle()).toByteArray()).joinToString("") { "%02x".format(it) }
+                            .digest((src.path + src.lastModified() + "s3" + thumbStyle()).toByteArray()).joinToString("") { "%02x".format(it) }
                         val cf = File(thumbDir, "$key.png")
                         val bmp = if (cf.exists()) android.graphics.BitmapFactory.decodeFile(cf.path) else
                             Thumbs.toPc98(src, thumbStyle())?.also { b -> try { cf.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) { } }
