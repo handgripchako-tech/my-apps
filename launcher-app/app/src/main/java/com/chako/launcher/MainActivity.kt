@@ -98,7 +98,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.78"
+        const val VER = "1.79"
     }
 
     private var all: List<App> = emptyList()
@@ -384,7 +384,10 @@ class MainActivity : Activity() {
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
         override fun getItemId(position: Int) = position.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(position: Int) = if (rows[position].kind == 6) 1 else 0
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            if (rows[position].kind == 6) return thumbCell(rows[position], position, convertView)
             val cell = (convertView as? LinearLayout) ?: makeRowCell()
             cell.minimumHeight = rowH()
             val icon = cell.getChildAt(0) as ImageView
@@ -415,6 +418,82 @@ class MainActivity : Activity() {
             tv.setTextColor(revColors(base))
             return cell
         }
+    }
+
+    // ---------- ゲームのサムネ（16:9・4096色＋ディザ。PC-98 風） ----------
+
+    private val thumbMem = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+    private val thumbBusy = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val thumbPool = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private var thumbRefresh = false
+    private val thumbDir by lazy { File(filesDir, "thumbs").apply { mkdirs() } }
+    private val placeholders = HashMap<String, Bitmap>()
+
+    private fun thumbOf(g: Game): Bitmap? {
+        thumbMem[g.path]?.let { return it }
+        if (thumbBusy.add(g.path)) {
+            thumbPool.execute {
+                try {
+                    val over = prefs.getString("gthumb:" + g.path, null)?.let { File(it) }?.takeIf { it.isFile }
+                    val src = over ?: Thumbs.auto(g.path)
+                    if (src != null) {
+                        val key = java.security.MessageDigest.getInstance("MD5")
+                            .digest((src.path + src.lastModified()).toByteArray()).joinToString("") { "%02x".format(it) }
+                        val cf = File(thumbDir, "$key.png")
+                        val bmp = if (cf.exists()) android.graphics.BitmapFactory.decodeFile(cf.path) else
+                            Thumbs.toPc98(src)?.also { b -> try { cf.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) { } }
+                        if (bmp != null) thumbMem[g.path] = bmp
+                    }
+                } catch (e: Throwable) {
+                } finally {
+                    thumbBusy.remove(g.path)
+                    if (!thumbRefresh) {
+                        thumbRefresh = true
+                        ui.postDelayed({ thumbRefresh = false; adapter.notifyDataSetChanged() }, 300)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /** 画像が無いゲームの代わり（黒地に種類の札） */
+    private fun placeholder(tag: String): Bitmap = placeholders.getOrPut(tag) {
+        val b = Bitmap.createBitmap(128, 72, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b)
+        c.drawColor(Color.BLACK)
+        val p = android.graphics.Paint().apply { color = C_CYAN; isAntiAlias = false; textSize = 28f; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
+        c.drawText(tag, 64f, 46f, p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 2f
+        c.drawRect(2f, 2f, 126f, 70f, p)
+        b
+    }
+
+    private fun thumbCell(r: Row, position: Int, convertView: View?): View {
+        val cell = (convertView as? LinearLayout) ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            isSoundEffectsEnabled = false
+            addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_XY },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80)))
+            addView(TextView(this@MainActivity).apply {
+                dot(15f)
+                includeFontPadding = false
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
+        }
+        val g = r.game!!
+        if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = pressBg()
+        val img = cell.getChildAt(0) as ImageView
+        val tv = cell.getChildAt(1) as TextView
+        val colW = if (::list.isInitialized && list.width > 0) list.width / 2 else dp(170)
+        img.layoutParams.height = ((colW - dp(12)) * 9 / 16).coerceAtLeast(dp(40))
+        img.setImageDrawable(pixelDrawable(thumbOf(g) ?: placeholder(gameTag(g))))
+        tv.text = gameTitle(g)
+        val base = if (!Launch.installed(this, gamePlayer(g))) C_CYAN else C_WHITE
+        tv.setTextColor(revColors(base))
+        return cell
     }
 
     // ---------- ドット絵アイコン（16x16・原色8色） ----------
@@ -1624,10 +1703,23 @@ class MainActivity : Activity() {
             "名前を変える",
             if (isHidden) "一覧に戻す" else "一覧から隠す",
             "場所: " + g.path.removePrefix("/storage/emulated/0/"),
+            "サムネ画像を選ぶ",
         ) + (if (gamePlayer(g) == Player.WINLATOR) listOf("Winlator の設定（このゲームだけ）") else emptyList())
         pcMenu(gameTitle(g), items) { w ->
             when (w) {
-                4 -> winlatorMenu(g)
+                5 -> winlatorMenu(g)
+                4 -> {
+                    val c = Thumbs.candidates(g.path)
+                    val base = File(g.path).let { if (it.isDirectory) it else it.parentFile!! }.path
+                    pcMenu("サムネ画像（自動: " + (Thumbs.auto(g.path)?.name ?: "なし") + "）",
+                        listOf("自動に戻す") + c.map { it.path.removePrefix(base).trimStart('/') }) { i ->
+                        val e = prefs.edit()
+                        if (i == 0) e.remove("gthumb:" + g.path) else e.putString("gthumb:" + g.path, c[i - 1].path)
+                        e.apply()
+                        thumbMem.remove(g.path)
+                        buildRows()
+                    }
+                }
                 0 -> {
                     val ps = Player.values()
                     pcMenu("起動するアプリ", ps.map {

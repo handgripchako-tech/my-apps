@@ -288,3 +288,77 @@ object CncDdraw {
         }
     }
 }
+
+/** ゲームのサムネ用の画像を探す・PC-98 風（4096色＋ディザ）に変換する */
+object Thumbs {
+    private val ext = setOf("png", "jpg", "jpeg", "bmp", "webp")
+    private val keys = listOf("title", "cover", "logo", "key", "visual", "package", "thumb", "banner", "main", "icon")
+
+    private fun isImage(f: File) = f.isFile && f.extension.lowercase() in ext && f.length() in 4096L..16_000_000L
+
+    /** ゲームのフォルダ（ファイルのゲームは同じ名前の画像だけ）から画像の候補を集める */
+    fun candidates(path: String, limit: Int = 80): List<File> {
+        val p = File(path)
+        if (!p.isDirectory) {
+            val base = p.nameWithoutExtension
+            return ext.map { File(p.parentFile, "$base.$it") }.filter { isImage(it) }
+        }
+        val out = ArrayList<File>()
+        var visited = 0
+        fun walk(d: File, depth: Int) {
+            if (out.size >= limit || visited > 600) return
+            val l = d.listFiles() ?: return
+            for (f in l.sortedBy { it.name.lowercase() }) {
+                visited++
+                if (f.isFile && isImage(f)) out.add(f)
+                if (out.size >= limit || visited > 600) return
+            }
+            if (depth >= 3) return
+            for (f in l.sortedBy { it.name.lowercase() }) if (f.isDirectory && !f.name.startsWith(".")) walk(f, depth + 1)
+        }
+        walk(p, 0)
+        return out
+    }
+
+    /** いちばん「タイトル絵らしい」画像を選ぶ（名前に title・cover などがあるもの、そのあと大きいもの） */
+    fun auto(path: String): File? {
+        val c = candidates(path)
+        if (c.isEmpty()) return null
+        fun score(f: File): Int {
+            val n = f.nameWithoutExtension.lowercase()
+            val i = keys.indexOfFirst { n.contains(it) }
+            return if (i < 0) 100 else i
+        }
+        return c.minWithOrNull(compareBy<File> { score(it) }.thenByDescending { minOf(it.length(), 3_000_000L) })
+    }
+
+    private val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
+
+    /** 16:9 に切り出して縮め、赤・緑・青を 16 段階（4096色）にして、細かい点で階調を出す */
+    fun toPc98(src: File, w: Int = 128, h: Int = 72): android.graphics.Bitmap? {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(src.path, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null
+        var s = 1
+        while (o.outWidth / (s * 2) >= w * 2 && o.outHeight / (s * 2) >= h * 2) s *= 2
+        val b = android.graphics.BitmapFactory.decodeFile(src.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+        // 中央を 16:9 に切り出す
+        val ar = w.toFloat() / h
+        var cw = b.width
+        var ch = (cw / ar).toInt()
+        if (ch > b.height) { ch = b.height; cw = (ch * ar).toInt() }
+        val crop = android.graphics.Bitmap.createBitmap(b, (b.width - cw) / 2, (b.height - ch) / 2, cw, ch)
+        val sm = android.graphics.Bitmap.createScaledBitmap(crop, w, h, true)
+        val px = IntArray(w * h)
+        sm.getPixels(px, 0, w, 0, 0, w, h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val c = px[y * w + x]
+            val t = (bayer[(y and 3) * 4 + (x and 3)] + 0.5f) / 16f
+            fun q(v: Int): Int = minOf(15, (v * 15 / 255f + t).toInt()) * 17
+            px[y * w + x] = (0xFF shl 24) or (q((c shr 16) and 0xFF) shl 16) or (q((c shr 8) and 0xFF) shl 8) or q(c and 0xFF)
+        }
+        val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, w, 0, 0, w, h)
+        return out
+    }
+}
