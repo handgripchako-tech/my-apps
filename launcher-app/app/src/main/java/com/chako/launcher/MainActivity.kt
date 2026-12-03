@@ -98,7 +98,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.79"
+        const val VER = "1.80"
     }
 
     private var all: List<App> = emptyList()
@@ -429,6 +429,8 @@ class MainActivity : Activity() {
     private val thumbDir by lazy { File(filesDir, "thumbs").apply { mkdirs() } }
     private val placeholders = HashMap<String, Bitmap>()
 
+    private fun thumbStyle() = prefs.getInt("thumbstyle", 0).coerceIn(0, Thumbs.styleNames.size - 1)
+
     private fun thumbOf(g: Game): Bitmap? {
         thumbMem[g.path]?.let { return it }
         if (thumbBusy.add(g.path)) {
@@ -438,10 +440,10 @@ class MainActivity : Activity() {
                     val src = over ?: Thumbs.auto(g.path)
                     if (src != null) {
                         val key = java.security.MessageDigest.getInstance("MD5")
-                            .digest((src.path + src.lastModified()).toByteArray()).joinToString("") { "%02x".format(it) }
+                            .digest((src.path + src.lastModified() + "s" + thumbStyle()).toByteArray()).joinToString("") { "%02x".format(it) }
                         val cf = File(thumbDir, "$key.png")
                         val bmp = if (cf.exists()) android.graphics.BitmapFactory.decodeFile(cf.path) else
-                            Thumbs.toPc98(src)?.also { b -> try { cf.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) { } }
+                            Thumbs.toPc98(src, thumbStyle())?.also { b -> try { cf.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) { } }
                         if (bmp != null) thumbMem[g.path] = bmp
                     }
                 } catch (e: Throwable) {
@@ -1849,9 +1851,15 @@ class MainActivity : Activity() {
     private fun gameRootsMenu() {
         val r = gameRoots()
         val items = r.map { "[削除] " + it.removePrefix("/storage/emulated/0/") } +
-            listOf("[追加] 場所を足す", if (gameShowHidden) "隠したゲームを表示しない" else "隠したゲームも表示する")
+            listOf("[追加] 場所を足す", if (gameShowHidden) "隠したゲームを表示しない" else "隠したゲームも表示する",
+                "サムネの見た目: " + Thumbs.styleNames[thumbStyle()])
         pcMenu("探す場所", items) { w ->
             when {
+                w == r.size + 2 -> pcMenu("サムネの見た目", Thumbs.styleNames) { i ->
+                    prefs.edit().putInt("thumbstyle", i).apply()
+                    thumbMem.clear()
+                    buildRows()
+                }
                 w < r.size -> {
                     setGameRoots(r.filterIndexed { i, _ -> i != w })
                     rescanGames()

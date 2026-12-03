@@ -334,15 +334,51 @@ object Thumbs {
 
     private val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
-    /** 16:9 に切り出して縮め、赤・緑・青を 16 段階（4096色）にして、細かい点で階調を出す */
-    fun toPc98(src: File, w: Int = 128, h: Int = 72): android.graphics.Bitmap? {
+    /** 見た目: 0 = 16色（PC-98 風）, 1 = 4096色, 2 = 8色（ホームのアイコンと同じ原色） */
+    val styleNames = listOf("16色（PC-98風）", "4096色", "8色（原色）")
+
+    private val primary8 = intArrayOf(
+        0x000000, 0x0000FF, 0xFF0000, 0xFF00FF, 0x00FF00, 0x00FFFF, 0xFFFF00, 0xFFFFFF
+    )
+
+    /** 12bit（4096色）の色から、色の多い所を割っていって n 色の代表色を決める */
+    private fun medianCut(colors: IntArray, n: Int): IntArray {
+        var boxes = listOf(colors.toList())
+        while (boxes.size < n) {
+            val idx = boxes.indices.filter { boxes[it].size > 1 }.maxByOrNull { i ->
+                val b = boxes[i]
+                maxOf(b.maxOf { (it shr 16) and 255 } - b.minOf { (it shr 16) and 255 },
+                    b.maxOf { (it shr 8) and 255 } - b.minOf { (it shr 8) and 255 },
+                    b.maxOf { it and 255 } - b.minOf { it and 255 }) * 1000 + b.size
+            } ?: break
+            val b = boxes[idx]
+            val rr = b.maxOf { (it shr 16) and 255 } - b.minOf { (it shr 16) and 255 }
+            val gg = b.maxOf { (it shr 8) and 255 } - b.minOf { (it shr 8) and 255 }
+            val bb = b.maxOf { it and 255 } - b.minOf { it and 255 }
+            val sh = if (rr >= gg && rr >= bb) 16 else if (gg >= bb) 8 else 0
+            val s = b.sortedBy { (it shr sh) and 255 }
+            val h = s.size / 2
+            boxes = boxes.filterIndexed { i, _ -> i != idx } + listOf(s.subList(0, h), s.subList(h, s.size))
+        }
+        return boxes.map { b ->
+            val r = b.sumOf { (it shr 16) and 255 } / b.size
+            val gr = b.sumOf { (it shr 8) and 255 } / b.size
+            val bl = b.sumOf { it and 255 } / b.size
+            // 12bit（4096色）に丸める
+            ((r / 17 * 17) shl 16) or ((gr / 17 * 17) shl 8) or (bl / 17 * 17)
+        }.toIntArray()
+    }
+
+    /** 16:9 に切り出して小さくし、決まった色だけで描き直す（細かい点で階調を出す） */
+    fun toPc98(src: File, style: Int): android.graphics.Bitmap? {
+        val w = if (style == 1) 128 else 96
+        val h = if (style == 1) 72 else 54
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(src.path, o)
         if (o.outWidth <= 0 || o.outHeight <= 0) return null
         var s = 1
         while (o.outWidth / (s * 2) >= w * 2 && o.outHeight / (s * 2) >= h * 2) s *= 2
         val b = android.graphics.BitmapFactory.decodeFile(src.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
-        // 中央を 16:9 に切り出す
         val ar = w.toFloat() / h
         var cw = b.width
         var ch = (cw / ar).toInt()
@@ -351,11 +387,36 @@ object Thumbs {
         val sm = android.graphics.Bitmap.createScaledBitmap(crop, w, h, true)
         val px = IntArray(w * h)
         sm.getPixels(px, 0, w, 0, 0, w, h)
-        for (y in 0 until h) for (x in 0 until w) {
-            val c = px[y * w + x]
-            val t = (bayer[(y and 3) * 4 + (x and 3)] + 0.5f) / 16f
-            fun q(v: Int): Int = minOf(15, (v * 15 / 255f + t).toInt()) * 17
-            px[y * w + x] = (0xFF shl 24) or (q((c shr 16) and 0xFF) shl 16) or (q((c shr 8) and 0xFF) shl 8) or q(c and 0xFF)
+        if (style == 1) {
+            for (y in 0 until h) for (x in 0 until w) {
+                val c = px[y * w + x]
+                val t = (bayer[(y and 3) * 4 + (x and 3)] + 0.5f) / 16f
+                fun q(v: Int): Int = minOf(15, (v * 15 / 255f + t).toInt()) * 17
+                px[y * w + x] = (0xFF shl 24) or (q((c shr 16) and 0xFF) shl 16) or (q((c shr 8) and 0xFF) shl 8) or q(c and 0xFF)
+            }
+        } else {
+            val pal = if (style == 2) primary8 else medianCut(IntArray(px.size) { i ->
+                val c = px[i]
+                ((((c shr 16) and 255) / 17 * 17) shl 16) or ((((c shr 8) and 255) / 17 * 17) shl 8) or ((c and 255) / 17 * 17)
+            }, 16)
+            val spread = if (style == 2) 110f else 56f
+            for (y in 0 until h) for (x in 0 until w) {
+                val c = px[y * w + x]
+                val d = ((bayer[(y and 3) * 4 + (x and 3)] + 0.5f) / 16f - 0.5f) * spread
+                val r = (((c shr 16) and 255) + d).coerceIn(0f, 255f)
+                val gg = (((c shr 8) and 255) + d).coerceIn(0f, 255f)
+                val bl = ((c and 255) + d).coerceIn(0f, 255f)
+                var best = 0
+                var bd = Float.MAX_VALUE
+                for (k in pal.indices) {
+                    val pr = (pal[k] shr 16) and 255
+                    val pg = (pal[k] shr 8) and 255
+                    val pb = pal[k] and 255
+                    val dd = (r - pr) * (r - pr) + (gg - pg) * (gg - pg) + (bl - pb) * (bl - pb)
+                    if (dd < bd) { bd = dd; best = k }
+                }
+                px[y * w + x] = (0xFF shl 24) or pal[best]
+            }
         }
         val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         out.setPixels(px, 0, w, 0, 0, w, h)
