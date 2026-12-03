@@ -335,7 +335,7 @@ object Thumbs {
     private val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
     /** 見た目: 0 = 16色（PC-98 風）, 1 = 4096色, 2 = 8色（ホームのアイコンと同じ原色） */
-    val styleNames = listOf("16色（PC-98風）", "4096色", "8色（原色）")
+    val styleNames = listOf("16色（PC-98風）", "4096色", "8色（原色）", "16色（ベタ塗り風）", "8色（ベタ塗り風）")
 
     private val primary8 = intArrayOf(
         0x000000, 0x0000FF, 0xFF0000, 0xFF00FF, 0x00FF00, 0x00FFFF, 0xFFFF00, 0xFFFFFF
@@ -369,6 +369,37 @@ object Thumbs {
         }.toIntArray()
     }
 
+    /** 色の境目を残して、なだらかな所を平らにする（アニメ塗りに近づける） */
+    private fun flatten(src: IntArray, w: Int, h: Int, passes: Int): IntArray {
+        var cur = src
+        val r = 2
+        val inv = 1f / (2f * 30f * 30f)
+        repeat(passes) {
+            val out = IntArray(w * h)
+            for (y in 0 until h) for (x in 0 until w) {
+                val c = cur[y * w + x]
+                val cr = (c shr 16) and 255; val cg = (c shr 8) and 255; val cb = c and 255
+                var sr = 0f; var sg = 0f; var sb = 0f; var sw = 0f
+                for (dy in -r..r) {
+                    val yy = y + dy
+                    if (yy < 0 || yy >= h) continue
+                    for (dx in -r..r) {
+                        val xx = x + dx
+                        if (xx < 0 || xx >= w) continue
+                        val q = cur[yy * w + xx]
+                        val qr = (q shr 16) and 255; val qg = (q shr 8) and 255; val qb = q and 255
+                        val d = ((qr - cr) * (qr - cr) + (qg - cg) * (qg - cg) + (qb - cb) * (qb - cb)).toFloat()
+                        val wt = Math.exp((-d * inv).toDouble()).toFloat()
+                        sr += qr * wt; sg += qg * wt; sb += qb * wt; sw += wt
+                    }
+                }
+                out[y * w + x] = (0xFF shl 24) or ((sr / sw).toInt() shl 16) or ((sg / sw).toInt() shl 8) or (sb / sw).toInt()
+            }
+            cur = out
+        }
+        return cur
+    }
+
     /** 16:9 に切り出して小さくし、決まった色だけで描き直す（細かい点で階調を出す） */
     fun toPc98(src: File, style: Int): android.graphics.Bitmap? {
         val w = when (style) { 1 -> 256; 2 -> 160; else -> 320 }
@@ -385,8 +416,9 @@ object Thumbs {
         if (ch > b.height) { ch = b.height; cw = (ch * ar).toInt() }
         val crop = android.graphics.Bitmap.createBitmap(b, (b.width - cw) / 2, (b.height - ch) / 2, cw, ch)
         val sm = android.graphics.Bitmap.createScaledBitmap(crop, w, h, true)
-        val px = IntArray(w * h)
+        var px = IntArray(w * h)
         sm.getPixels(px, 0, w, 0, 0, w, h)
+        if (style >= 3) px = flatten(px, w, h, 2)
         if (style == 1) {
             for (y in 0 until h) for (x in 0 until w) {
                 val c = px[y * w + x]
@@ -395,11 +427,11 @@ object Thumbs {
                 px[y * w + x] = (0xFF shl 24) or (q((c shr 16) and 0xFF) shl 16) or (q((c shr 8) and 0xFF) shl 8) or q(c and 0xFF)
             }
         } else {
-            val pal = if (style == 2) primary8 else medianCut(IntArray(px.size) { i ->
+            val pal = if (style == 2 || style == 4) primary8 else medianCut(IntArray(px.size) { i ->
                 val c = px[i]
                 ((((c shr 16) and 255) / 17 * 17) shl 16) or ((((c shr 8) and 255) / 17 * 17) shl 8) or ((c and 255) / 17 * 17)
             }, 16)
-            val spread = if (style == 2) 110f else 56f
+            val spread = when (style) { 2 -> 110f; 3 -> 26f; 4 -> 50f; else -> 56f }
             for (y in 0 until h) for (x in 0 until w) {
                 val c = px[y * w + x]
                 val d = ((bayer[(y and 3) * 4 + (x and 3)] + 0.5f) / 16f - 0.5f) * spread
