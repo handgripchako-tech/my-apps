@@ -98,7 +98,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.82"
+        const val VER = "1.83"
     }
 
     private var all: List<App> = emptyList()
@@ -440,7 +440,7 @@ class MainActivity : Activity() {
                     val src = over ?: Thumbs.auto(g.path)
                     if (src != null) {
                         val key = java.security.MessageDigest.getInstance("MD5")
-                            .digest((src.path + src.lastModified() + "s3" + thumbStyle()).toByteArray()).joinToString("") { "%02x".format(it) }
+                            .digest((src.path + src.lastModified() + "s4" + thumbStyle()).toByteArray()).joinToString("") { "%02x".format(it) }
                         val cf = File(thumbDir, "$key.png")
                         val bmp = if (cf.exists()) android.graphics.BitmapFactory.decodeFile(cf.path) else
                             Thumbs.toPc98(src, thumbStyle())?.also { b -> try { cf.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) { } }
@@ -489,7 +489,7 @@ class MainActivity : Activity() {
         if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = pressBg()
         val img = cell.getChildAt(0) as ImageView
         val tv = cell.getChildAt(1) as TextView
-        val colW = if (::list.isInitialized && list.width > 0) list.width / 2 else dp(170)
+        val colW = if (::list.isInitialized && list.width > 0) list.width / list.numColumns else dp(170)
         img.layoutParams.height = ((colW - dp(12)) * 9 / 16).coerceAtLeast(dp(40))
         img.setImageDrawable(pixelDrawable(thumbOf(g) ?: placeholder(gameTag(g))))
         tv.text = gameTitle(g)
@@ -1079,6 +1079,7 @@ class MainActivity : Activity() {
             }
         }
         rows = out
+        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) 3 else 2
         adapter.notifyDataSetChanged()
         val name = when (cur) {
             null -> ""
