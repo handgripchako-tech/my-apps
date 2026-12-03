@@ -99,4 +99,7 @@ subj("XServerDisplayActivity.java", '        final boolean startFullscreen =',
 subj("renderer/GLRenderer.java", "    public void setZoomFit(boolean v) { zoomFit = v; }",
      "    public void setZoomFit(boolean v) { zoomFit = v; com.winlator.xserver.XDebug.log(\"zoomFit=\" + v); }")
 subj("renderer/GLRenderer.java", "        boolean on = candW > 0 && candH > 0;\n",
-     "        boolean on = candW > 0 && candH > 0;\n        com.winlator.xserver.XDebug.log(\"zoomCand on=\" + on + \" rect=\" + candX + \",\" + candY + \" \" + candW + \"x\" + candH + \" surface=\" + surfaceWidth + \"x\" + surfaceHeight + \" screen=\" + xServer.screenInfo.width + \"x\" + xServer.screenInfo.height);\n")
+     "        boolean on = candW > 0 && candH > 0;\n        String zs = \"on=\" + on + \" rect=\" + candX + \",\" + candY + \" \" + candW + \"x\" + candH;\n        if (!zs.equals(zoomLast)) { zoomLast = zs; com.winlator.xserver.XDebug.log(\"zoom#\" + String.format(\"%03d\", zoomSeq++) + \" \" + zs); }\n")
+subj("renderer/GLRenderer.java", "    private int candX, candY, candW, candH;\n", "    private int candX, candY, candW, candH;\n    private String zoomLast = \"\";\n    private int zoomSeq = 0;\n")
+subj("renderer/GLRenderer.java", "            viewportNeedsUpdate = false;\n        }\n\n        GLES20.glClear",
+     "            com.winlator.xserver.XDebug.log(\"viewport off=\" + viewTransformation.viewOffsetX + \",\" + viewTransformation.viewOffsetY + \" size=\" + viewTransformation.viewWidth + \"x\" + viewTransformation.viewHeight + \" focusOn=\" + ViewTransformation.focusOn + \" fullscreen=\" + fullscreen);\n            viewportNeedsUpdate = false;\n        }\n\n        GLES20.glClear")
