@@ -88,6 +88,7 @@ class MainActivity : Activity() {
     private companion object {
         const val HIDDEN = "@hidden"
         const val GAMES = "@games"
+        const val GAMEP = "@games:"
         const val REQ_GAME_TREE = 71
         const val DIAL = "@dial"
         const val FKEYS = 10
@@ -97,7 +98,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.77"
+        const val VER = "1.78"
     }
 
     private var all: List<App> = emptyList()
@@ -598,6 +599,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             search.text.isNotEmpty() -> search.setText("")
+            cur != null && cur!!.startsWith(GAMEP) -> enter(GAMES)
             cur != null -> enter(null)
             else -> resetView()
         }
@@ -936,7 +938,7 @@ class MainActivity : Activity() {
         val k = search.text.toString().trim()
         val hidden = hiddenSet()
         val folders = loadFolders()
-        if (cur != null && cur != HIDDEN && cur != GAMES && !folders.containsKey(cur!!)) cur = null
+        if (cur != null && cur != HIDDEN && cur != GAMES && !cur!!.startsWith(GAMEP) && !folders.containsKey(cur!!)) cur = null
         val c = cur
         val inFolder = folders.values.flatten().toSet()
         val out = ArrayList<Row>()
@@ -971,15 +973,25 @@ class MainActivity : Activity() {
                     // 初めて開いたときは自動で探す
                     if (!gameCache.exists() && !gameScanning) ui.post { rescanGames() }
                     val gh = gameHidden()
-                    gameList().filter { gameShowHidden || it.path !in gh }
-                        .sortedWith(compareByDescending<Game> { prefs.getLong("glast:" + it.path, 0L) }
-                            .thenBy { gameTitle(it).lowercase() })
-                        .forEach { out.add(gameRow(it)) }
+                    val vis = gameList().filter { gameShowHidden || it.path !in gh }
+                    // 種類ごとのフォルダ（札の名前ごと）。中に入るとその種類のゲームだけが並ぶ
+                    vis.groupBy { gameTag(it) }.toSortedMap().forEach { (t, l) ->
+                        out.add(Row(5, "[$t] ${l.size}本", dir = GAMEP + t))
+                    }
+                    if (vis.isNotEmpty()) out.add(Row(5, "[全部] ${vis.size}本", dir = GAMEP + "*"))
                     out.add(Row(7, if (gameScanning) "[*] 探しています..." else "[*] 再スキャン"))
                     out.add(Row(8, "[*] 探す場所" + if (gameShowHidden) "（隠しも表示中）" else ""))
                 }
             }
-            else -> {
+            else -> if (c.startsWith(GAMEP)) {
+                out.add(Row(5, "[..]", dir = GAMES))
+                val want = c.removePrefix(GAMEP)
+                val gh = gameHidden()
+                gameList().filter { (gameShowHidden || it.path !in gh) && (want == "*" || gameTag(it) == want) }
+                    .sortedWith(compareByDescending<Game> { prefs.getLong("glast:" + it.path, 0L) }
+                        .thenBy { gameTitle(it).lowercase() })
+                    .forEach { out.add(gameRow(it)) }
+            } else {
                 out.add(Row(2, "[..]"))
                 val pk = folders[c] ?: emptyList<String>()
                 all.filter { it.pkg in pk && it.pkg !in hidden }.forEach { out.add(appRow(it)) }
@@ -991,7 +1003,7 @@ class MainActivity : Activity() {
             null -> ""
             HIDDEN -> "HIDDEN"
             GAMES -> "GAMES"
-            else -> cur!!.uppercase()
+            else -> if (cur!!.startsWith(GAMEP)) "GAMES\\" + cur!!.removePrefix(GAMEP).let { if (it == "*") "ALL" else it } else cur!!.uppercase()
         }
         prompt.text = "A:\\$name>"
     }
@@ -1546,10 +1558,10 @@ class MainActivity : Activity() {
         prefs.getString("gplayer:" + g.path, null)?.let { n -> Player.values().firstOrNull { it.name == n } }
             ?: g.kind.player
 
-    private fun gameRow(g: Game): Row {
+    private fun gameTag(g: Game): String {
         // 起動するアプリを変えたゲームは、変えた先の札を出す（例: ウディタ → Winlator なら [WIN]）
         val p = gamePlayer(g)
-        val t = if (p == g.kind.player) g.kind.tag else when (p) {
+        return if (p == g.kind.player) g.kind.tag else when (p) {
             Player.TYRANOR -> "TYR"
             Player.RGSS -> "RPG"
             Player.WOLF -> "WLF"
@@ -1558,6 +1570,10 @@ class MainActivity : Activity() {
             Player.PSP -> "PSP"
             Player.WINLATOR -> "WIN"
         }
+    }
+
+    private fun gameRow(g: Game): Row {
+        val t = gameTag(g)
         val tag = ("[" + t + "]").padEnd(6)
         return Row(6, tag + gameTitle(g), game = g)
     }
