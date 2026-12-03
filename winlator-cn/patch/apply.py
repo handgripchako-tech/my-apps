@@ -94,3 +94,9 @@ subj("XServerDisplayActivity.java", '        final boolean startFullscreen =',
      '        renderer.setZoomFit(launchArgs != null && launchArgs.getExtra("zoomFit", "0").equals("1"));\n'
      '        GLRenderer.onFocusChanged = () -> runOnUiThread(() -> { if (touchpadView != null) touchpadView.toggleFullscreen(); });\n'
      '        final boolean startFullscreen =')
+
+# 拡大の判定をログに出す（診断用）
+subj("renderer/GLRenderer.java", "    public void setZoomFit(boolean v) { zoomFit = v; }",
+     "    public void setZoomFit(boolean v) { zoomFit = v; com.winlator.xserver.XDebug.log(\"zoomFit=\" + v); }")
+subj("renderer/GLRenderer.java", "        boolean on = candW > 0 && candH > 0;\n",
+     "        boolean on = candW > 0 && candH > 0;\n        com.winlator.xserver.XDebug.log(\"zoomCand on=\" + on + \" rect=\" + candX + \",\" + candY + \" \" + candW + \"x\" + candH + \" surface=\" + surfaceWidth + \"x\" + surfaceHeight + \" screen=\" + xServer.screenInfo.width + \"x\" + xServer.screenInfo.height);\n")
