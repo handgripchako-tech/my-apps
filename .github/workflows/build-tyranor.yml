@@ -62,6 +62,24 @@ jobs:
           open(p, 'w', encoding='utf-8').write(s)
           PY
           grep -q 'com.chako.tyranor.PLAY' app/src/main/AndroidManifest.xml
+          # Artemis のステージ解像度の選択肢を増やす（自分用）
+          python3 - <<'PY'
+          base = 'app/src/main/java/com/tyranor/next/'
+          extra = ["1152x648", "1024x576", "800x450", "800x600", "1024x768", "1200x900", "1280x960"]
+          p = base + 'core/settings/EngineSettingsStore.kt'
+          s = open(p, encoding='utf-8').read()
+          old = '        ART_RESOLUTION_960_540,\n    )'
+          assert s.count(old) == 1
+          s = s.replace(old, '        ART_RESOLUTION_960_540,\n' + ''.join('        "%s",\n' % e for e in extra) + '    )')
+          open(p, 'w', encoding='utf-8').write(s)
+          p = base + 'ui/settings/EngineSettingsText.kt'
+          s = open(p, encoding='utf-8').read()
+          old = '    EngineSettingsStore.ART_RESOLUTION_960_540 to "960 × 540",\n)'
+          assert s.count(old) == 1
+          s = s.replace(old, '    EngineSettingsStore.ART_RESOLUTION_960_540 to "960 × 540",\n' + ''.join('    "%s" to "%s",\n' % (e, e.replace('x', ' × ')) for e in extra) + ')')
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          grep -q '"1200x900"' app/src/main/java/com/tyranor/next/ui/settings/EngineSettingsText.kt
 
       - name: 署名鍵を復元
         uses: ./.github/actions/restore-key
