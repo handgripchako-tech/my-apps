@@ -9,6 +9,7 @@ import 'package:audio_service/audio_service.dart' as asv;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -37,6 +38,9 @@ GalleryAudioHandler? audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 先読みした画像を捨てないよう、メモリのキャッシュを広げる（標準は100MB）
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 480 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = 120;
   MediaKit.ensureInitialized();
   gPlayer = Player();
   gController = VideoController(gPlayer);
@@ -2580,11 +2584,38 @@ class _ViewerPageState extends State<ViewerPage> {
     return CachedNetworkImageProvider(url(i, 'm'));
   }
 
+  // 先読み。いまのページ(from-1)の周りを、近い順に2本ずつ読む。
+  // ・先は8ページ分をディスクへ、近い数ページはデコードまで済ませる
+  // ・ページが変わったら古い予約は捨てる（連続でめくっても渋滞しない）
+  int pfGen = 0;
   void preload(int from) {
     final c = count ?? 0;
-    for (var k = from; k < from + 3 && k < c; k++) {
-      precacheImage(provider(k), context, onError: (_, __) {});
+    final center = from - 1;
+    final gen = ++pfGen;
+    final q = <int>[];
+    for (final k in [1, -1, 2, 3, 4, -2, 5, 6, 7, 8]) {
+      final n = center + k;
+      if (n >= 0 && n < c) q.add(n);
     }
+    final local = widget.book != null;
+    Future<void> worker() async {
+      while (q.isNotEmpty && gen == pfGen && mounted) {
+        final n = q.removeAt(0);
+        final near = (n - center).abs() <= (local ? 3 : 4);
+        if (local && !near) continue;
+        try {
+          if (!local) {
+            await DefaultCacheManager().getSingleFile(url(n, 'm'));
+          }
+          if (near && gen == pfGen && mounted) {
+            await precacheImage(provider(n), context, onError: (_, __) {});
+          }
+        } catch (_) {}
+      }
+    }
+
+    worker();
+    worker();
   }
 
   // d>0 で次のページ、d<0 で前のページ（アニメーション無しで即切り替え）
