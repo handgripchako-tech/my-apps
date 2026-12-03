@@ -98,7 +98,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.84"
+        const val VER = "1.85"
     }
 
     private var all: List<App> = emptyList()

@@ -418,7 +418,26 @@ object Thumbs {
         val sm = android.graphics.Bitmap.createScaledBitmap(crop, w, h, true)
         var px = IntArray(w * h)
         sm.getPixels(px, 0, w, 0, 0, w, h)
-        if (style >= 3) px = flatten(px, w, h, 2)
+        var edge: BooleanArray? = null
+        if (style >= 3) {
+            px = flatten(px, w, h, 2)
+            // 影は濃く、光は白に寄せる（中間色を減らす）
+            for (i in px.indices) {
+                val c = px[i]
+                fun cv(v: Int): Int { val x = v / 255f; val y = x * x * (3f - 2f * x); return ((x * 0.4f + y * 0.6f) * 255f).toInt().coerceIn(0, 255) }
+                px[i] = (0xFF shl 24) or (cv((c shr 16) and 255) shl 16) or (cv((c shr 8) and 255) shl 8) or cv(c and 255)
+            }
+            // 色の境目の暗い側に、1ピクセルの輪郭を置く
+            val lum = IntArray(w * h) { i -> val c = px[i]; (((c shr 16) and 255) * 3 + ((c shr 8) and 255) * 6 + (c and 255)) / 10 }
+            val e = BooleanArray(w * h)
+            for (y in 0 until h) for (x in 0 until w) {
+                val l = lum[y * w + x]
+                val nb = intArrayOf(if (x + 1 < w) lum[y * w + x + 1] else l, if (y + 1 < h) lum[(y + 1) * w + x] else l,
+                    if (x > 0) lum[y * w + x - 1] else l, if (y > 0) lum[(y - 1) * w + x] else l)
+                if (nb.any { it - l > 70 }) e[y * w + x] = true
+            }
+            edge = e
+        }
         if (style == 1) {
             for (y in 0 until h) for (x in 0 until w) {
                 val c = px[y * w + x]
@@ -431,10 +450,10 @@ object Thumbs {
                 val c = px[i]
                 ((((c shr 16) and 255) / 17 * 17) shl 16) or ((((c shr 8) and 255) / 17 * 17) shl 8) or ((c and 255) / 17 * 17)
             }, 16)
-            val spread = when (style) { 2 -> 110f; 3 -> 26f; 4 -> 50f; else -> 56f }
+            val spread = when (style) { 2 -> 110f; 3 -> 40f; 4 -> 70f; else -> 56f }
             for (y in 0 until h) for (x in 0 until w) {
                 val c = px[y * w + x]
-                val d = ((bayer[(y and 3) * 4 + (x and 3)] + 0.5f) / 16f - 0.5f) * spread
+                val d = (if (style >= 3) (intArrayOf(0, 2, 3, 1)[(y and 1) * 2 + (x and 1)] + 0.5f) / 4f - 0.5f else (bayer[(y and 3) * 4 + (x and 3)] + 0.5f) / 16f - 0.5f) * spread
                 val r = (((c shr 16) and 255) + d).coerceIn(0f, 255f)
                 val gg = (((c shr 8) and 255) + d).coerceIn(0f, 255f)
                 val bl = ((c and 255) + d).coerceIn(0f, 255f)
@@ -447,7 +466,7 @@ object Thumbs {
                     val dd = (r - pr) * (r - pr) + (gg - pg) * (gg - pg) + (bl - pb) * (bl - pb)
                     if (dd < bd) { bd = dd; best = k }
                 }
-                px[y * w + x] = (0xFF shl 24) or pal[best]
+                px[y * w + x] = (0xFF shl 24) or (if (edge != null && edge[y * w + x]) pal.minByOrNull { ((it shr 16) and 255) * 3 + ((it shr 8) and 255) * 6 + (it and 255) }!! else pal[best])
             }
         }
         val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
