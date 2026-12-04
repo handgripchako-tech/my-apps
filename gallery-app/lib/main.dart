@@ -665,6 +665,10 @@ Future<void> saveAsMp3(BuildContext context, List<Entry> list) async {
 class GalleryAudioHandler extends asv.BaseAudioHandler with asv.SeekHandler {
   final Player player;
   List<String> titles = [];
+  // 一時停止・再生終了から一定時間たったら常駐を解いて通知も消す（電池対策）
+  Timer? _idleTimer;
+  bool _idleStopped = false;
+  static const _idleLimit = Duration(minutes: 10);
 
   GalleryAudioHandler(this.player) {
     player.stream.playing.listen((_) => sync());
@@ -692,6 +696,20 @@ class GalleryAudioHandler extends asv.BaseAudioHandler with asv.SeekHandler {
 
   void sync() {
     final playing = player.state.playing;
+    if (playing) {
+      _idleStopped = false;
+      _idleTimer?.cancel();
+      _idleTimer = null;
+    } else {
+      if (_idleStopped) return; // 常駐を解いたあとは通知を出し直さない
+      _idleTimer ??= Timer(_idleLimit, () {
+        _idleTimer = null;
+        if (!player.state.playing) {
+          _idleStopped = true;
+          super.stop();
+        }
+      });
+    }
     playbackState.add(asv.PlaybackState(
       controls: [
         asv.MediaControl.skipToPrevious,
@@ -729,6 +747,8 @@ class GalleryAudioHandler extends asv.BaseAudioHandler with asv.SeekHandler {
 
   @override
   Future<void> stop() async {
+    _idleTimer?.cancel();
+    _idleTimer = null;
     await player.pause();
     await super.stop();
   }
