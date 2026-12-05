@@ -357,6 +357,42 @@ class Api {
     }
   }
 
+  /// 事前変換ストック（サーバーの hot_music に入れて変換された曲）の一覧
+  Future<Map<String, dynamic>> stockList() async {
+    final j = await _get(_u('stock_list'), sec: 15);
+    return (j as Map).cast<String, dynamic>();
+  }
+
+  Future<bool> downloadStock(String n, File dst) async {
+    final tmp = File('${dst.path}.part');
+    try {
+      final res = await c
+          .send(http.Request('GET', _u('stock_file', {'n': n})))
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode != 200) {
+        await res.stream.drain<void>();
+        return false;
+      }
+      final sink = tmp.openWrite();
+      try {
+        await sink.addStream(res.stream.timeout(const Duration(minutes: 2)));
+      } finally {
+        await sink.close();
+      }
+      if (await tmp.length() < 1024) {
+        await tmp.delete();
+        return false;
+      }
+      await tmp.rename(dst.path);
+      return true;
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      return false;
+    }
+  }
+
   Future<void> measureList(String plId) async {
     try {
       await _get(_u('measure', {'pl': plId}), sec: 10);
@@ -1047,6 +1083,42 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     final dst = File('${pd.path}/$fn');
     if (!await dst.exists()) await File(src).copy(dst.path);
     return it;
+  }
+
+  /// ストックの曲をスマホにコピーして、いまのリストに追加する（音量は変換時に測定済み）
+  Future<void> addStock(List<Map<String, dynamic>> sel) async {
+    final pd = off.phoneDir;
+    if (pd == null) {
+      toast('保存場所を用意できません');
+      return;
+    }
+    final items = <Item>[];
+    var fail = 0;
+    for (final e in sel) {
+      final n = e['n'].toString();
+      final dot = n.lastIndexOf('.');
+      final fn = '${_hash('stock|$n')}${dot > 0 ? n.substring(dot) : ''}';
+      final lu = e['l'];
+      final it = Item(
+          u: _uid(),
+          p: 'local:$fn',
+          m: null,
+          t: e['t'].toString(),
+          l: (lu is num && lu != 0) ? lu.toDouble() : null,
+          f: 'stock:$n');
+      if (findDup(it) != null) {
+        items.add(it); // もうリストにある曲は addItems で弾かれる
+        continue;
+      }
+      final dst = File('${pd.path}/$fn');
+      if (!await dst.exists() && !await api.downloadStock(n, dst)) {
+        fail++;
+        continue;
+      }
+      items.add(it);
+    }
+    if (items.isNotEmpty) addItems(items);
+    if (fail > 0) toast('$fail曲は取り込めませんでした');
   }
 
   Future<void> reload() async {
@@ -2195,6 +2267,96 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  // サーバーの hot_music に入れて変換済みの曲（ストック）から選んで取り込む
+  Future<void> _menuStock() async {
+    Map<String, dynamic> j;
+    try {
+      j = await h.api.stockList();
+    } catch (_) {
+      toast('サーバーに接続できません');
+      return;
+    }
+    final all = [
+      for (final e in (j['items'] as List? ?? const [])) (e as Map).cast<String, dynamic>()
+    ];
+    final wait = (j['wait'] as num?)?.toInt() ?? 0;
+    if (!mounted) return;
+    if (all.isEmpty) {
+      toast(wait > 0
+          ? '変換中です（残り$wait曲）。しばらくしてからもう一度開いてください'
+          : 'ストックは空です（サーバーの hot_music に曲を入れてください）');
+      return;
+    }
+    final sel = <String>{};
+    final r = await showDialog<List<Map<String, dynamic>>>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          backgroundColor: kBg,
+          shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
+          title: Text('[ ストックから追加 ]${wait > 0 ? '\n変換待ち$wait曲' : ''}', style: kTitle),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 360,
+            child: ListView(
+              children: [
+                for (final e in all)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    activeColor: kGreen,
+                    checkColor: Colors.black,
+                    value: sel.contains(e['n'].toString()),
+                    onChanged: (v) => set(() {
+                      final n = e['n'].toString();
+                      if (v == true) {
+                        sel.add(n);
+                      } else {
+                        sel.remove(n);
+                      }
+                    }),
+                    title: Text(e['t'].toString(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: kTxt, fontSize: 14, fontFamily: kMono)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => set(() {
+                if (sel.length == all.length) {
+                  sel.clear();
+                } else {
+                  sel.addAll(all.map((e) => e['n'].toString()));
+                }
+              }),
+              child: const Text('全選択', style: TextStyle(color: kMut, fontFamily: kMono)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('閉じる', style: TextStyle(color: kMut, fontFamily: kMono)),
+            ),
+            TextButton(
+              onPressed: sel.isEmpty
+                  ? null
+                  : () => Navigator.pop(
+                      c, [for (final e in all) if (sel.contains(e['n'].toString())) e]),
+              child: Text('取り込む(${sel.length})',
+                  style: const TextStyle(
+                      color: kGreen, fontFamily: kMono, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || r == null || r.isEmpty) return;
+    toast('${r.length}曲を取り込んでいます…');
+    await h.addStock(r);
+  }
+
   // 曲を長押し: 別のリストへ移動／コピー
   Future<void> _menuItem(Item it) async {
     final others = h.S.pls.where((p) => p.id != h.curPl.id).toList();
@@ -2252,6 +2414,7 @@ class _HomePageState extends State<HomePage> {
         children: [
           mi(c, 'PC-98の曲（PMD・WM・PAI・ファルコム・MIDI）を追加', 'pmd'),
           mi(c, 'スマホ内のファイルを追加', 'phone'),
+          mi(c, 'ストックから追加（サーバーで変換済み）', 'stock'),
           mi(c, 'MIDIの音色（SoundFont）', 'sf'),
           mi(c, '重複チェック（同じ曲を消す）', 'dup'),
           mi(c, '名前を変更', 'ren'),
@@ -2269,6 +2432,8 @@ class _HomePageState extends State<HomePage> {
       if (r != null) h.renamePl(r);
     } else if (a == 'phone') {
       h.addPhoneFiles();
+    } else if (a == 'stock') {
+      _menuStock();
     } else if (a == 'pmd') {
       h.addPmdFiles();
     } else if (a == 'sf') {
