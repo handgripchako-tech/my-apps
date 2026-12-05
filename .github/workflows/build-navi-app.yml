@@ -1,0 +1,125 @@
+name: build-navi-app
+
+on:
+  push:
+    paths:
+      - 'navi-app/**'
+      - '.github/workflows/build-navi-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_RELEASE }}
+          path: navi-app/release.jks
+
+      - name: 道路データ（graph.bin）のキャッシュ
+        id: gcache
+        uses: actions/cache@v4
+        with:
+          path: navi-app/assets/graph.bin
+          key: graph-${{ hashFiles('navi-app/tools/build_graph.py') }}
+
+      - name: 道路データを作る（OpenStreetMap）
+        if: steps.gcache.outputs.cache-hit != 'true'
+        working-directory: navi-app
+        run: |
+          mkdir -p assets
+          python3 tools/build_graph.py assets/graph.bin
+          ls -l assets/graph.bin
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project
+        working-directory: navi-app
+        run: |
+          # lib と pubspec は自作のものを守り、android/ だけ新しく作る
+          rm -rf /tmp/keep && mkdir -p /tmp/keep
+          cp -r lib /tmp/keep/lib
+          cp pubspec.yaml /tmp/keep/pubspec.yaml
+          flutter create . --platforms=android --org com.chako --project-name navi_app
+          cp /tmp/keep/pubspec.yaml pubspec.yaml
+          rm -rf lib test
+          cp -r /tmp/keep/lib lib
+
+      - name: Patch Android settings (permissions, plugin compileSdk)
+        working-directory: navi-app
+        run: |
+          python3 patch_android.py
+          cat android/app/src/main/AndroidManifest.xml
+
+      - name: アプリ別アイコンを生成
+        continue-on-error: true
+        run: |
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+          python3 tools/make_icon.py navi navi-app/android/app/src/main/res
+
+      - name: Build release APK (arm64)
+        working-directory: navi-app
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64 --build-name=1.0.${{ github.run_number }} --build-number=$(( ($(date +%s) - 1577836800) / 10 ))
+
+      - name: Sign with fixed key
+        working-directory: navi-app
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" sign --ks release.jks --ks-pass pass:galleryapp --key-pass pass:galleryapp \
+            --out ../navi-app.apk build/app/outputs/flutter-apk/app-release.apk
+          "$BT/apksigner" verify --print-certs ../navi-app.apk | head -3
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: navi-app
+
+      - name: Publish release (latest navi APK)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp navi-app.apk navi-app-v${{ github.run_number }}.apk
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: navi-latest
+          apk: navi-app-v${{ github.run_number }}.apk
+          title: 最新のナビAPK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ナビ
+          tag: navi-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ナビ
+          tag: navi-latest
+          status: failure
+
+# ビルドは my-apps（公開リポジトリ）で行う

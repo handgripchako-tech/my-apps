@@ -157,6 +157,12 @@ def g_shopmap(d):  # 地図のピン（中が抜けた丸）+ 足元の線
     line(d, [(250, 740), (614, 740)], 26, fill=SOFT)
 
 
+def g_navi(d):  # 道（曲がる矢印）
+    line(d, [(300, 720), (300, 460), (560, 460)], 60)
+    d.polygon([(540, 330), (700, 460), (540, 590)], fill=WHITE)
+    d.ellipse([250, 690, 350, 790], fill=SOFT)
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -184,6 +190,7 @@ SPECS = {
     "wolf":     (g_wolf,     "#4B3B8F", "#1B1440"),
     "gamelauncher": (g_gamelauncher, "#FF8A3D", "#B8326A"),
     "shopmap":  (g_shopmap,  "#E5484D", "#7A1F3D"),
+    "navi":     (g_navi,     "#1E88E5", "#0D2F6B"),
 }
 
 
