@@ -31,6 +31,20 @@ def patch_manifest():
             1,
         )
     s = re.sub(r'android:label="[^"]*"', 'android:label="ナビ"', s, count=1)
+    # 他アプリから navi://go?lat=..&lng=..&name=.. で開けるようにする
+    if 'android:scheme="navi"' not in s:
+        s = s.replace(
+            "</activity>",
+            '    <intent-filter>\n'
+            '        <action android:name="android.intent.action.VIEW"/>\n'
+            '        <category android:name="android.intent.category.DEFAULT"/>\n'
+            '        <category android:name="android.intent.category.BROWSABLE"/>\n'
+            '        <data android:scheme="navi" android:host="go"/>\n'
+            '    </intent-filter>\n'
+            '    <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>\n'
+            '</activity>',
+            1,
+        )
     open(MANIFEST, "w", encoding="utf-8").write(s)
     print("manifest: 設定を追加しました")
 

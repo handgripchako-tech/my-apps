@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -97,6 +98,7 @@ class _HomeState extends State<Home> {
   List<Shop> _shops = [];
   LatLng? _pos;
   StreamSubscription<Position>? _posSub;
+  StreamSubscription<Uri>? _linkSub;
   bool _movedToPos = false;
 
   NaviRoute? _route;
@@ -112,11 +114,41 @@ class _HomeState extends State<Home> {
   void initState() {
     super.initState();
     _init();
+    _initLinks();
+  }
+
+  // お店マップなど他アプリから navi://go?lat=..&lng=..&name=.. で目的地を受け取る
+  Future<void> _initLinks() async {
+    final al = AppLinks();
+    try {
+      final first = await al.getInitialLink();
+      if (first != null) _handleLink(first);
+    } catch (_) {}
+    _linkSub = al.uriLinkStream.listen(_handleLink, onError: (_) {});
+  }
+
+  Future<void> _handleLink(Uri u) async {
+    if (u.scheme != 'navi') return;
+    final lat = double.tryParse(u.queryParameters['lat'] ?? '');
+    final lng = double.tryParse(u.queryParameters['lng'] ?? '');
+    if (lat == null || lng == null) return;
+    final name = (u.queryParameters['name'] ?? '').isEmpty ? '目的地' : u.queryParameters['name']!;
+    // 道路データと現在地が揃うまで最大30秒待つ
+    for (var i = 0; i < 60 && mounted && (_graph == null || _pos == null); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (!mounted) return;
+    if (_pos == null) {
+      _snack('現在地が取れませんでした');
+      return;
+    }
+    await _pickDest(LatLng(lat, lng), name);
   }
 
   @override
   void dispose() {
     _posSub?.cancel();
+    _linkSub?.cancel();
     _tts.stop();
     super.dispose();
   }

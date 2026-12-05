@@ -220,6 +220,20 @@ class _HomeState extends State<Home> {
 
   double? _distTo(Shop s) => _pos == null ? null : const Distance().as(LengthUnit.Meter, _pos!, s.point);
 
+  // 自作ナビ（navi-app）で開く。入っていなければ Googleマップに回す
+  Future<void> _navigateOwn(Shop s) async {
+    final u = Uri(scheme: 'navi', host: 'go', queryParameters: {
+      'lat': '${s.lat}',
+      'lng': '${s.lng}',
+      'name': s.name,
+    });
+    try {
+      if (await launchUrl(u, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    _snack('ナビアプリが入っていないのでGoogleマップで開きます');
+    _navigate(s);
+  }
+
   Future<void> _navigate(Shop s) async {
     final uris = [
       Uri.parse('google.navigation:q=${s.lat},${s.lng}&mode=d'),
@@ -254,15 +268,25 @@ class _HomeState extends State<Home> {
               Row(children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: () => _navigate(s),
+                    onPressed: () => _navigateOwn(s),
                     icon: const Icon(Icons.navigation),
-                    label: const Text('ナビ（Googleマップ）'),
+                    label: const Text('ナビ（自作・圏外OK）'),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _navigate(s),
+                    icon: const Icon(Icons.map),
+                    label: const Text('Googleマップで開く'),
                   ),
                 ),
               ]),
               const Padding(
                 padding: EdgeInsets.only(top: 6),
-                child: Text('※ナビは電波のある所で使います', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                child: Text('※Googleマップは電波のある所で使います', style: TextStyle(fontSize: 12, color: Colors.grey)),
               ),
             ],
           ),
