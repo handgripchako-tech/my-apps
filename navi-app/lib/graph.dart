@@ -69,38 +69,74 @@ class Graph {
     return best;
   }
 
-  /// A*。点の番号の並びを返す。つながっていなければ null
+  late final Int32List _src = () {
+    final r = Int32List(to.length);
+    for (var u = 0; u < n; u++) {
+      for (var e = off[u]; e < off[u + 1]; e++) {
+        r[e] = u;
+      }
+    }
+    return r;
+  }();
+
+  /// 交差点で曲がる時の追加時間(0.1秒)。左側通行：右折は左折より重い。Uターンはかなり重い
+  int _turnPen(int e, int f) {
+    final u = _src[e], v = to[e], w = to[f];
+    if (off[v + 1] - off[v] < 3) return 0; // 交差点でなければ（ただのカーブ）加えない
+    final k = math.cos(lat[v] * 1e-6 * math.pi / 180);
+    final ax = (lng[v] - lng[u]) * k, ay = (lat[v] - lat[u]).toDouble();
+    final bx = (lng[w] - lng[v]) * k, by = (lat[w] - lat[v]).toDouble();
+    final la = math.sqrt(ax * ax + ay * ay), lb = math.sqrt(bx * bx + by * by);
+    if (la == 0 || lb == 0) return 0;
+    final cosA = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0);
+    final ang = math.acos(cosA) * 180 / math.pi; // 曲がる角度
+    if (ang < 30) return 0;
+    final right = (ax * by - ay * bx) < 0; // 外積が負なら右へ曲がる
+    if (ang > 150) return 900; // Uターン
+    if (ang < 60) return 50;
+    return right ? 300 : 200;
+  }
+
+  /// A*（曲がる回数が多いと遅くなる扱い）。点の番号の並びを返す。つながっていなければ null
   List<int>? route(int s, int t) {
     if (s < 0 || t < 0) return null;
-    final g = Int32List(n)..fillRange(0, n, 0x7fffffff);
-    final prev = Int32List(n)..fillRange(0, n, -1);
-    final closed = Uint8List(n);
+    if (s == t) return [s];
+    final m = to.length;
+    final g = Int32List(m)..fillRange(0, m, 0x7fffffff);
+    final prev = Int32List(m)..fillRange(0, m, -1);
+    final closed = Uint8List(m);
     final heap = _Heap();
     double h(int v) => distMicro(lat[v], lng[v], lat[t], lng[t]) * 0.45; // 時速80kmで走れた場合の下限
-    g[s] = 0;
-    heap.push(h(s).round(), s);
+    for (var e = off[s]; e < off[s + 1]; e++) {
+      g[e] = cost[e];
+      heap.push(g[e] + h(to[e]).round(), e);
+    }
+    var end = -1;
     while (heap.isNotEmpty) {
-      final u = heap.pop();
-      if (closed[u] == 1) continue;
-      closed[u] = 1;
-      if (u == t) break;
-      for (var e = off[u]; e < off[u + 1]; e++) {
-        final v = to[e];
-        if (closed[v] == 1) continue;
-        final ng = g[u] + cost[e];
-        if (ng < g[v]) {
-          g[v] = ng;
-          prev[v] = u;
-          heap.push(ng + h(v).round(), v);
+      final e = heap.pop();
+      if (closed[e] == 1) continue;
+      closed[e] = 1;
+      final v = to[e];
+      if (v == t) {
+        end = e;
+        break;
+      }
+      for (var f = off[v]; f < off[v + 1]; f++) {
+        if (closed[f] == 1) continue;
+        final ng = g[e] + cost[f] + _turnPen(e, f);
+        if (ng < g[f]) {
+          g[f] = ng;
+          prev[f] = e;
+          heap.push(ng + h(to[f]).round(), f);
         }
       }
     }
-    if (s != t && prev[t] == -1) return null;
+    if (end == -1) return null;
     final out = <int>[t];
-    var c = t;
-    while (c != s) {
+    var c = end;
+    while (c != -1) {
+      out.add(_src[c]);
       c = prev[c];
-      out.add(c);
     }
     return out.reversed.toList();
   }
