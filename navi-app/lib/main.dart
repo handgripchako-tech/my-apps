@@ -689,12 +689,23 @@ class _HomeState extends State<Home> {
                   onLongPress: (_, p) => _pickDest(p, '選んだ場所'),
                 ),
                 children: [
-                  TileLayer(
-                    urlTemplate: tileUrl,
-                    tileProvider: OfflineTileProvider(_tileDir!),
-                    maxNativeZoom: 17,
-                    userAgentPackageName: 'com.chako.navi_app',
-                    errorTileCallback: (tile, error, stack) {},
+                  // 経路があるときは地図を白黒に薄くして、経路を目立たせる
+                  ColorFiltered(
+                    colorFilter: r == null
+                        ? const ColorFilter.mode(Colors.transparent, BlendMode.dst)
+                        : const ColorFilter.matrix(<double>[
+                            0.15, 0.295, 0.055, 0, 125,
+                            0.15, 0.295, 0.055, 0, 125,
+                            0.15, 0.295, 0.055, 0, 125,
+                            0, 0, 0, 1, 0,
+                          ]),
+                    child: TileLayer(
+                      urlTemplate: tileUrl,
+                      tileProvider: OfflineTileProvider(_tileDir!),
+                      maxNativeZoom: 17,
+                      userAgentPackageName: 'com.chako.navi_app',
+                      errorTileCallback: (tile, error, stack) {},
+                    ),
                   ),
                   const RichAttributionWidget(
                     alignment: AttributionAlignment.bottomLeft,
@@ -702,7 +713,7 @@ class _HomeState extends State<Home> {
                   ),
                   if (r != null)
                     PolylineLayer(polylines: [
-                      Polyline(points: r.pts, strokeWidth: 8, color: Colors.blue.withOpacity(0.8), borderStrokeWidth: 2, borderColor: Colors.white),
+                      Polyline(points: r.pts, strokeWidth: 11, color: const Color(0xFF0A5CFF), borderStrokeWidth: 3, borderColor: Colors.white),
                     ]),
                   MarkerLayer(markers: [
                     if (_dest != null)
