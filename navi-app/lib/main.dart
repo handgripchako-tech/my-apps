@@ -31,14 +31,16 @@ class Shop {
 }
 
 class Turn {
-  Turn(this.idx, this.text, this.say);
+  Turn(this.idx, this.text, this.say, [this.road = '']);
   final int idx; // 経路の点の番号
   final String text; // 画面用（右折 など）
   final String say; // 読み上げ用
+  final String road; // 曲がった先の道路名（国道9号など。なければ空）
 }
 
 class NaviRoute {
-  NaviRoute(this.nodes, this.pts, this.cum, this.turns, this.totalM, this.totalSec);
+  NaviRoute(this.nodes, this.pts, this.cum, this.turns, this.totalM, this.totalSec, [this.roads = const []]);
+  final List<String> roads; // 経路の各区間（点i→i+1）の道路名
   final List<int> nodes;
   final List<LatLng> pts;
   final List<double> cum; // 各点までの距離(m)
@@ -306,10 +308,12 @@ class _HomeState extends State<Home> {
         final sharp = delta.abs() >= 80;
         final text = sharp ? (right ? '右折' : '左折') : (right ? '斜め右' : '斜め左');
         final say = sharp ? (right ? '右です' : '左です') : (right ? '斜め右です' : '斜め左です');
-        turns.add(Turn(i, text, say));
+        final road = g.roadBetween(nodes[i], nodes[i + 1]);
+        turns.add(Turn(i, text, road.isEmpty ? say : '$say。$roadに入ります', road));
       }
     }
-    return NaviRoute(nodes, pts, cum, turns, cum.last, sec);
+    final roads = [for (var i = 0; i < nodes.length - 1; i++) g.roadBetween(nodes[i], nodes[i + 1])];
+    return NaviRoute(nodes, pts, cum, turns, cum.last, sec, roads);
   }
 
   Future<bool> _makeRoute(LatLng from, LatLng dest, String name) async {
@@ -699,7 +703,7 @@ class _HomeState extends State<Home> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(fmtDist(dist), style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.bold)),
-              Text(t == null ? 'このまま直進' : t.text, style: const TextStyle(color: Colors.white, fontSize: 20)),
+              Text(t == null ? 'このまま直進' : (t.road.isEmpty ? t.text : '${t.text}  ${t.road}'), style: const TextStyle(color: Colors.white, fontSize: 20)),
             ]),
           ),
         ]),
@@ -716,11 +720,14 @@ class _HomeState extends State<Home> {
     final hh = eta.hour.toString().padLeft(2, '0');
     final mm = eta.minute.toString().padLeft(2, '0');
     const big = TextStyle(fontSize: 24, fontWeight: FontWeight.bold);
+    final road = _prog < r.roads.length ? r.roads[_prog] : '';
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (road.isNotEmpty) Text('今いる道: $road', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Column(mainAxisSize: MainAxisSize.min, children: [
             Text(fmtTime(sec), style: big.copyWith(color: Colors.green.shade700)),
             const Text('残り', style: TextStyle(fontSize: 11)),
@@ -737,6 +744,7 @@ class _HomeState extends State<Home> {
             Text(_speedKmh.round().toString(), style: big),
             const Text('km/h', style: TextStyle(fontSize: 11)),
           ]),
+        ]),
         ]),
       ),
     );

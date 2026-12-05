@@ -6,6 +6,7 @@ GitHub Actions から navi-app/ で実行する:  python3 tools/build_graph.py a
   'NAVG' / N(int32) / E(int32)
   lat[N] int32（度×1e6） / lng[N] int32 / off[N+1] int32 / to[E] int32 / cost[E] uint16（0.1秒単位）
   辺は出発点の番号順（CSR形式）。一方通行は片方向だけ入れてある。
+  そのあとに道路名: nameId[E] uint16（0=名前なし） / 名前の数 K(int32) / K個の（長さ uint16 + UTF-8）。番号1が先頭の名前。
 """
 import json
 import math
@@ -30,6 +31,24 @@ ENDPOINTS = [
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 ]
+
+
+def road_label(t):
+    """OSMのタグから「国道9号」「県道285号」のような短い道路名を作る。なければ空"""
+    name = t.get("name", "")
+    m = re.search(r"(国道|県道|道道|府道|都道)\s*(\d+)\s*号", name)
+    if m:
+        return m.group(1) + m.group(2) + "号"
+    ref = t.get("ref", "").split(";")[0].strip()
+    m = re.match(r"^(?:R|国道)?(\d+)$", ref)
+    if m:
+        hw = t.get("highway", "")
+        if hw in ("trunk", "trunk_link", "motorway"):
+            return "国道" + m.group(1) + "号"
+        return m.group(1) + "号線"
+    if name and len(name) <= 12:
+        return name
+    return ""
 
 
 def fetch():
@@ -70,7 +89,9 @@ def main(out):
     idx = {nid: i for i, nid in enumerate(ids)}
     N = len(ids)
 
-    edges = []  # (u, v, cost)
+    edges = []  # (u, v, cost, 道路名の番号)
+    labels = [""]
+    label_id = {"": 0}
     for w in ways:
         t = w.get("tags", {})
         sp = SPEED.get(t.get("highway"), 25)
@@ -84,6 +105,11 @@ def main(out):
             bwd = False
         if ow == "-1":
             fwd, bwd = False, True
+        lab = road_label(t)
+        if lab not in label_id:
+            label_id[lab] = len(labels)
+            labels.append(lab)
+        lid = label_id[lab]
         ns = [n for n in w["nodes"] if n in nodes]
         for a, b in zip(ns, ns[1:]):
             la1, lo1 = nodes[a]
@@ -93,9 +119,9 @@ def main(out):
             d = math.hypot(dx, dy)
             c = min(65535, max(1, int(d / (sp / 3.6) * 10)))
             if fwd:
-                edges.append((idx[a], idx[b], c))
+                edges.append((idx[a], idx[b], c, lid))
             if bwd:
-                edges.append((idx[b], idx[a], c))
+                edges.append((idx[b], idx[a], c, lid))
     edges.sort(key=lambda e: e[0])
     E = len(edges)
     print("N", N, "E", E)
@@ -103,22 +129,28 @@ def main(out):
     lat = array("i", (round(nodes[i][0] * 1e6) for i in ids))
     lng = array("i", (round(nodes[i][1] * 1e6) for i in ids))
     off = array("i", [0]) * (N + 1)
-    for u, _, _ in edges:
+    for u, _, _, _ in edges:
         off[u + 1] += 1
     for i in range(N):
         off[i + 1] += off[i]
     to = array("i", (e[1] for e in edges))
     cost = array("H", (e[2] for e in edges))
-    for a in (lat, lng, off, to, cost):
+    nid = array("H", (e[3] for e in edges))
+    assert len(labels) < 65535
+    for a in (lat, lng, off, to, cost, nid):
         assert a.itemsize in (2, 4)
     import sys as _s
     if _s.byteorder != "little":
-        for a in (lat, lng, off, to, cost):
+        for a in (lat, lng, off, to, cost, nid):
             a.byteswap()
     with open(out, "wb") as f:
         f.write(b"NAVG" + struct.pack("<ii", N, E))
-        for a in (lat, lng, off, to, cost):
+        for a in (lat, lng, off, to, cost, nid):
             a.tofile(f)
+        f.write(struct.pack("<i", len(labels) - 1))
+        for lab in labels[1:]:
+            b = lab.encode("utf-8")
+            f.write(struct.pack("<H", len(b)) + b)
     import os
     print("書き出し:", out, os.path.getsize(out) // 1024, "KB")
 

@@ -1,13 +1,16 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 /// 道路データ（assets/graph.bin）と、最短（最速）経路の計算
 class Graph {
-  Graph._(this.n, this.lat, this.lng, this.off, this.to, this.cost);
+  Graph._(this.n, this.lat, this.lng, this.off, this.to, this.cost, this.nameId, this.names);
 
   final int n;
   final Int32List lat, lng, off, to; // lat/lng は 度×1e6
   final Uint16List cost; // 0.1秒単位
+  final Uint16List? nameId; // 辺ごとの道路名の番号（0=なし）
+  final List<String> names; // names[番号-1] が道路名
 
   late final int minLat, maxLat, minLng, maxLng;
 
@@ -28,7 +31,27 @@ class Graph {
 
     final lat = take(n), lng = take(n), off = take(n + 1), to = take(e);
     final cost = b.buffer.asUint16List(p, e);
-    final g = Graph._(n, lat, lng, off, to, cost);
+    p += e * 2;
+    Uint16List? nid;
+    final names = <String>[];
+    try {
+      if (b.length >= p + e * 2 + 4) {
+        nid = b.buffer.asUint16List(p, e);
+        p += e * 2;
+        final k = bd.getInt32(p, Endian.little);
+        p += 4;
+        for (var i = 0; i < k; i++) {
+          final len = bd.getUint16(p, Endian.little);
+          p += 2;
+          names.add(utf8.decode(b.sublist(p, p + len)));
+          p += len;
+        }
+      }
+    } catch (_) {
+      nid = null;
+      names.clear();
+    }
+    final g = Graph._(n, lat, lng, off, to, cost, nid, names);
     var a = 1 << 30, c = -(1 << 30), d = 1 << 30, f = -(1 << 30);
     for (var i = 0; i < n; i++) {
       if (lat[i] < a) a = lat[i];
@@ -139,6 +162,19 @@ class Graph {
       c = prev[c];
     }
     return out.reversed.toList();
+  }
+
+  /// u→v の道の名前（国道9号など）。なければ空
+  String roadBetween(int u, int v) {
+    final ids = nameId;
+    if (ids == null) return '';
+    for (var e = off[u]; e < off[u + 1]; e++) {
+      if (to[e] == v) {
+        final id = ids[e];
+        return id == 0 || id > names.length ? '' : names[id - 1];
+      }
+    }
+    return '';
   }
 
   /// 2点間の所要(0.1秒)。routeの結果から合計を出す用
