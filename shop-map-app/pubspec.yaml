@@ -1,0 +1,21 @@
+name: shop_map_app
+description: お店マップ（オフラインで使える。お店はサーバーと同期、地図は端末に保存）
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  geolocator: ^13.0.1
+  http: ^1.2.2
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+  url_launcher: ^6.3.0
+
+flutter:
+  uses-material-design: true

@@ -150,6 +150,13 @@ def g_gamelauncher(d):  # ゲームパッド + 再生の三角（ゲームラン
     d.polygon([(400, 200), (400, 300), (480, 250)], fill=WHITE)
 
 
+def g_shopmap(d):  # 地図のピン（中が抜けた丸）+ 足元の線
+    d.polygon([(432, 700), (262, 420), (602, 420)], fill=WHITE)
+    d.ellipse([250, 160, 614, 524], fill=WHITE)
+    d.ellipse([352, 262, 512, 422], fill=(0, 0, 0, 0))
+    line(d, [(250, 740), (614, 740)], 26, fill=SOFT)
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -176,6 +183,7 @@ SPECS = {
     "rgss":     (g_rgss,     "#C0392B", "#5B1A12"),
     "wolf":     (g_wolf,     "#4B3B8F", "#1B1440"),
     "gamelauncher": (g_gamelauncher, "#FF8A3D", "#B8326A"),
+    "shopmap":  (g_shopmap,  "#E5484D", "#7A1F3D"),
 }
 
 
