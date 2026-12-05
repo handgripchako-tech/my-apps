@@ -1702,6 +1702,30 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     _save();
     _notify();
   }
+
+  /// 曲を別のリストへ移動（copy=true ならコピー）。同じ曲が移動先にあれば追加せず、移動のときは元から消すだけ
+  Future<void> moveItem(String srcId, String u, String destId, {bool copy = false}) async {
+    final src = _pl(srcId);
+    final dst = _pl(destId);
+    if (src == null || dst == null || srcId == destId) return;
+    final i = src.items.indexWhere((x) => x.u == u);
+    if (i < 0) return;
+    final it = src.items[i];
+    final dup = dst.items.any((x) => x.dupKeys.any(it.dupKeys.contains));
+    if (!dup) {
+      dst.items.add(Item(u: _uid(), p: it.p, m: it.m, t: it.t, l: it.l, f: it.f));
+      if (playPl == dst.id && order.isNotEmpty) order.add(dst.items.last.u);
+    }
+    if (copy) {
+      _save();
+      _notify();
+      toast(dup ? '「${dst.name}」に同じ曲があるのでコピーしませんでした' : '「${dst.name}」にコピーしました');
+      return;
+    }
+    // 移動: 追加してから元のリストから消す（再生中の曲なら次の曲へ進む）
+    await delItem(srcId, u);
+    toast(dup ? '「${dst.name}」に同じ曲があるので、元のリストから消しました' : '「${dst.name}」へ移動しました');
+  }
 }
 
 // ------------------------------------------------------------ 画面の部品 (ダッシュボード風)
@@ -2171,6 +2195,48 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  // 曲を長押し: 別のリストへ移動／コピー
+  Future<void> _menuItem(Item it) async {
+    final others = h.S.pls.where((p) => p.id != h.curPl.id).toList();
+    if (others.isEmpty) {
+      toast('移動先のリストがありません（＋で新しいリストを作ってください）');
+      return;
+    }
+    final srcId = h.curPl.id;
+    Widget mi(BuildContext c, String label, String key) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: RBtn(label, fg: Colors.black, onTap: () => Navigator.pop(c, key)),
+        );
+    final a = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        backgroundColor: kBg,
+        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
+        title: Text(it.t, maxLines: 2, overflow: TextOverflow.ellipsis, style: kTitle),
+        children: [
+          mi(c, '別のリストへ移動', 'move'),
+          mi(c, '別のリストへコピー', 'copy'),
+          mi(c, '閉じる', 'x'),
+        ],
+      ),
+    );
+    if (!mounted || a == null || a == 'x') return;
+    final dest = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        backgroundColor: kBg,
+        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
+        title: Text(a == 'move' ? '[ 移動先のリスト ]' : '[ コピー先のリスト ]', style: kTitle),
+        children: [
+          for (final p in others) mi(c, p.name, p.id),
+          mi(c, '閉じる', 'x'),
+        ],
+      ),
+    );
+    if (!mounted || dest == null || dest == 'x') return;
+    await h.moveItem(srcId, it.u, dest, copy: a == 'copy');
+  }
+
   Future<void> _menuPl() async {
     Widget mi(BuildContext c, String label, String key, {Color fg = Colors.black}) =>
         Padding(
@@ -2491,6 +2557,7 @@ class _HomePageState extends State<HomePage> {
                       final now = h.playPl == pl.id && h.playU == it.u;
                       return InkWell(
                         onTap: () => h.playItem(pl.id, it.u),
+                        onLongPress: () => _menuItem(it),
                         child: Container(
                           color: now ? const Color(0xFF0A2A0A) : null,
                           child: Row(
