@@ -13,7 +13,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const String defaultBase = 'http://100.102.7.80:5000';
-const String tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+// 国土地理院の地図（標準地図）。OSMの公式サーバーは大量保存が規約違反でブロックされたため変更
+const String tileUrl = 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png';
 const String userAgent = 'com.chako.shop_map_app (personal offline map)';
 const int maxSavedZoom = 17; // 保存する最大ズーム（これ以上は17の画像を引き伸ばす）
 const int maxTiles = 6000; // 1回で保存できる枚数の上限（広すぎる指定を防ぐ）
@@ -117,7 +118,12 @@ class _HomeState extends State<Home> {
     _prefs = p;
     _base = p.getString('base') ?? defaultBase;
     _loadCached();
-    if (mounted) setState(() => _tileDir = '${dir.path}/tiles');
+    // 前の版（OSM）で保存した地図は、ブロック画面が混ざっているので捨てる
+    try {
+      final old = Directory('${dir.path}/tiles');
+      if (old.existsSync()) await old.delete(recursive: true);
+    } catch (_) {}
+    if (mounted) setState(() => _tileDir = '${dir.path}/tiles_gsi');
     _locate();
     _sync();
   }
@@ -394,7 +400,9 @@ class _HomeState extends State<Home> {
                 .get(Uri.parse(tileUrl.replaceAll('{z}', '${t.$1}').replaceAll('{x}', '${t.$2}').replaceAll('{y}', '${t.$3}')),
                     headers: const {'User-Agent': userAgent})
                 .timeout(const Duration(seconds: 15));
-            if (r.statusCode == 200) {
+            final b = r.bodyBytes;
+            final isPng = b.length > 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47;
+            if (r.statusCode == 200 && isPng) {
               f.parent.createSync(recursive: true);
               final tmp = File('${f.path}.part');
               await tmp.writeAsBytes(r.bodyBytes);
@@ -464,6 +472,10 @@ class _HomeState extends State<Home> {
           maxNativeZoom: maxSavedZoom,
           userAgentPackageName: 'com.chako.shop_map_app',
           errorTileCallback: (tile, error, stack) {},
+        ),
+        const RichAttributionWidget(
+          alignment: AttributionAlignment.bottomLeft,
+          attributions: [TextSourceAttribution('国土地理院')],
         ),
         MarkerLayer(markers: [
           for (final s in shops)
