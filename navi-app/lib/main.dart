@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -75,6 +76,13 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(MaterialApp(
     title: 'ナビ',
+    locale: const Locale('ja', 'JP'),
+    supportedLocales: const [Locale('ja', 'JP')],
+    localizationsDelegates: const [
+      GlobalMaterialLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+    ],
     theme: ThemeData(colorSchemeSeed: const Color(0xFF1E88E5), useMaterial3: true),
     home: const Home(),
   ));
@@ -240,7 +248,12 @@ class _HomeState extends State<Home> {
         _map.move(p, 15);
       } catch (_) {}
     }
-    if (_guiding && _route != null) _guide(p);
+    if (_guiding && _route != null) {
+      _guide(p);
+      try {
+        _map.move(p, _map.camera.zoom); // 案内中は地図が現在地を追う
+      } catch (_) {}
+    }
   }
 
   void _snack(String m) {
