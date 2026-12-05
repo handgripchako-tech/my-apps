@@ -113,6 +113,9 @@ class _HomeState extends State<Home> {
   String _destName = '';
   LatLng? _dest;
   bool _guiding = false;
+  bool _muted = false;
+  double _speedKmh = 0; // 現在の速度
+  double _heading = 0; // 進行方向（度）
   int _prog = 0; // 経路上で今いる点の番号
   int _offCount = 0;
   final Set<String> _spoken = {};
@@ -233,15 +236,19 @@ class _HomeState extends State<Home> {
       _posSub?.cancel();
       _posSub = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 5),
-      ).listen((p) => _onPos(LatLng(p.latitude, p.longitude)), onError: (_) {});
+      ).listen((p) => _onPos(LatLng(p.latitude, p.longitude), speed: p.speed, heading: p.heading), onError: (_) {});
     } catch (_) {
       _snack('現在地を取れませんでした');
     }
   }
 
-  void _onPos(LatLng p) {
+  void _onPos(LatLng p, {double? speed, double? heading}) {
     if (!mounted) return;
-    setState(() => _pos = p);
+    setState(() {
+      _pos = p;
+      if (speed != null && speed >= 0) _speedKmh = speed * 3.6;
+      if (heading != null && heading >= 0 && (speed ?? 0) > 1.5) _heading = heading;
+    });
     if (!_movedToPos) {
       _movedToPos = true;
       try {
@@ -252,6 +259,7 @@ class _HomeState extends State<Home> {
       _guide(p);
       try {
         _map.move(p, _map.camera.zoom); // 案内中は地図が現在地を追う
+        if (_speedKmh > 5) _map.rotate(-_heading); // 進行方向が上
       } catch (_) {}
     }
   }
@@ -264,6 +272,7 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _say(String t) async {
+    if (_muted) return;
     try {
       await _tts.speak(t);
     } catch (_) {}
@@ -372,6 +381,9 @@ class _HomeState extends State<Home> {
       _destName = '';
     });
     _tts.stop();
+    try {
+      _map.rotate(0);
+    } catch (_) {}
   }
 
   // 走行中に位置が変わるたびに呼ぶ
@@ -656,17 +668,76 @@ class _HomeState extends State<Home> {
     }
     final t = _nextTurn;
     final remain = r.totalM - r.cum[_prog];
-    final text = !_guiding
-        ? '$_destName まで ${fmtDist(r.totalM)} ・ 約${fmtTime(r.totalSec)}'
-        : t == null
-            ? 'このまま直進  目的地まで ${fmtDist(remain)}'
-            : '${fmtDist(r.cum[t.idx] - r.cum[_prog])} 先 ${t.text}';
+    if (!_guiding) {
+      return Card(
+        margin: const EdgeInsets.all(8),
+        color: Theme.of(context).colorScheme.primaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Text('$_destName まで ${fmtDist(r.totalM)} ・ 約${fmtTime(r.totalSec)}', style: Theme.of(context).textTheme.titleLarge),
+        ),
+      );
+    }
+    final IconData icon = t == null
+        ? Icons.arrow_upward
+        : t.text.contains('斜め右')
+            ? Icons.turn_slight_right
+            : t.text.contains('斜め左')
+                ? Icons.turn_slight_left
+                : t.text.contains('右')
+                    ? Icons.turn_right
+                    : Icons.turn_left;
+    final dist = t == null ? remain : r.cum[t.idx] - r.cum[_prog];
     return Card(
       margin: const EdgeInsets.all(8),
-      color: Theme.of(context).colorScheme.primaryContainer,
+      color: const Color(0xFF00695C),
       child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Text(text, style: Theme.of(context).textTheme.titleLarge),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(children: [
+          Icon(icon, color: Colors.white, size: 56),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(fmtDist(dist), style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.bold)),
+              Text(t == null ? 'このまま直進' : t.text, style: const TextStyle(color: Colors.white, fontSize: 20)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // 下の情報パネル：残り時間・距離・到着時刻・速度
+  Widget _bottomInfo() {
+    final r = _route!;
+    final remain = (r.totalM - r.cum[_prog]).clamp(0, double.infinity).toDouble();
+    final sec = r.totalM <= 0 ? 0.0 : r.totalSec * remain / r.totalM;
+    final eta = DateTime.now().add(Duration(seconds: sec.round()));
+    final hh = eta.hour.toString().padLeft(2, '0');
+    final mm = eta.minute.toString().padLeft(2, '0');
+    const big = TextStyle(fontSize: 24, fontWeight: FontWeight.bold);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(fmtTime(sec), style: big.copyWith(color: Colors.green.shade700)),
+            const Text('残り', style: TextStyle(fontSize: 11)),
+          ]),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(fmtDist(remain), style: big),
+            const Text('距離', style: TextStyle(fontSize: 11)),
+          ]),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('$hh:$mm', style: big),
+            const Text('到着', style: TextStyle(fontSize: 11)),
+          ]),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(_speedKmh.round().toString(), style: big),
+            const Text('km/h', style: TextStyle(fontSize: 11)),
+          ]),
+        ]),
       ),
     );
   }
@@ -713,7 +784,9 @@ class _HomeState extends State<Home> {
                   ),
                   if (r != null)
                     PolylineLayer(polylines: [
-                      Polyline(points: r.pts, strokeWidth: 11, color: const Color(0xFF0A5CFF), borderStrokeWidth: 3, borderColor: Colors.white),
+                      if (_guiding && _prog > 0)
+                        Polyline(points: r.pts.sublist(0, _prog + 1), strokeWidth: 11, color: Colors.grey, borderStrokeWidth: 3, borderColor: Colors.white),
+                      Polyline(points: r.pts.sublist(_guiding ? _prog : 0), strokeWidth: 11, color: const Color(0xFF0A5CFF), borderStrokeWidth: 3, borderColor: Colors.white),
                     ]),
                   MarkerLayer(markers: [
                     if (_dest != null)
@@ -748,6 +821,15 @@ class _HomeState extends State<Home> {
                         FloatingActionButton.small(heroTag: 'st', onPressed: _openSettings, child: const Icon(Icons.settings)),
                         const SizedBox(height: 6),
                         FloatingActionButton.small(
+                          heroTag: 'mu',
+                          onPressed: () {
+                            setState(() => _muted = !_muted);
+                            if (_muted) _tts.stop();
+                          },
+                          child: Icon(_muted ? Icons.volume_off : Icons.volume_up),
+                        ),
+                        const SizedBox(height: 6),
+                        FloatingActionButton.small(
                           heroTag: 'me',
                           onPressed: () {
                             if (_pos != null) {
@@ -770,7 +852,9 @@ class _HomeState extends State<Home> {
                 child: SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: Row(children: [
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      if (r != null && _guiding) ...[_bottomInfo(), const SizedBox(height: 8)],
+                      Row(children: [
                       if (!_guiding)
                         Expanded(
                           child: FilledButton.tonalIcon(
@@ -796,6 +880,7 @@ class _HomeState extends State<Home> {
                           ),
                         ),
                       ],
+                      ]),
                     ]),
                   ),
                 ),
