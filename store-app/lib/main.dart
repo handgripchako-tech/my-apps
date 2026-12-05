@@ -612,7 +612,7 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
     final String status;
     final Color statusColor;
     if (e.hasUpdate) {
-      status = '▲ 更新あり ${e.isInstalled ? 'v${e.installed!['versionName']} → ' : ''}$sub';
+      status = '▲ 更新あり ${e.isInstalled ? '${verLabel(e.installed!['versionName'])} → ' : ''}$sub';
       statusColor = kRed;
     } else if (e.isInstalled) {
       status = '■ 導入済 $sub';
@@ -752,4 +752,11 @@ class _StorePageState extends State<StorePage> with WidgetsBindingObserver {
             ),
     );
   }
+}
+
+/// 入っているアプリの versionName（1.0.5 など）を、ストアの表記（v5）にそろえる
+String verLabel(Object? name) {
+  final parts = '${name ?? ''}'.split('.');
+  final last = parts.isEmpty ? '' : parts.last;
+  return last.isEmpty ? 'v?' : 'v$last';
 }
