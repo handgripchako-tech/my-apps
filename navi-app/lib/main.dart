@@ -30,6 +30,15 @@ class Shop {
   final String icon;
 }
 
+class Poi {
+  Poi(this.kind, this.point, this.name);
+  final String kind; // c=コンビニ g=ガソリン t=トイレ
+  final LatLng point;
+  final String name;
+  String get icon => kind == 'c' ? '🏪' : kind == 'g' ? '⛽' : '🚻';
+  String get label => kind == 'c' ? 'コンビニ' : kind == 'g' ? 'ガソリンスタンド' : 'トイレ';
+}
+
 class Turn {
   Turn(this.idx, this.text, this.say, [this.road = '']);
   final int idx; // 経路の点の番号
@@ -116,6 +125,8 @@ class _HomeState extends State<Home> {
   LatLng? _dest;
   bool _guiding = false;
   bool _muted = false;
+  List<Poi> _pois = [];
+  bool _poiOn = true;
   double _speedKmh = 0; // 現在の速度
   double _heading = 0; // 進行方向（度）
   int _prog = 0; // 経路上で今いる点の番号
@@ -180,6 +191,15 @@ class _HomeState extends State<Home> {
     } catch (e) {
       if (mounted) setState(() => _graphErr = '道路データを読めません: $e');
     }
+    try {
+      final raw = await rootBundle.loadString('assets/pois.json');
+      final l = jsonDecode(raw) as List;
+      if (mounted) {
+        setState(() => _pois = [
+              for (final r in l) Poi(r[0] as String, LatLng((r[1] as num).toDouble(), (r[2] as num).toDouble()), r[3] as String),
+            ]);
+      }
+    } catch (_) {}
     try {
       await _tts.setLanguage('ja-JP');
     } catch (_) {}
@@ -648,6 +668,33 @@ class _HomeState extends State<Home> {
     }
   }
 
+  void _showPoi(Poi q) {
+    final d = _pos == null ? null : const Distance().as(LengthUnit.Meter, _pos!, q.point);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${q.icon} ${q.name.isEmpty ? q.label : q.name}', style: Theme.of(ctx).textTheme.titleLarge),
+            const SizedBox(height: 6),
+            Text([q.label, if (d != null) '現在地から ${fmtDist(d)}'].join('  ·  ')),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _pickDest(q.point, q.name.isEmpty ? q.label : q.name);
+              },
+              icon: const Icon(Icons.navigation),
+              label: const Text('ここへ案内'),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Turn? get _nextTurn {
     final r = _route;
     if (r == null) return null;
@@ -764,7 +811,11 @@ class _HomeState extends State<Home> {
                   initialZoom: 14,
                   minZoom: 5,
                   maxZoom: 19,
-                  onPositionChanged: (cam, _) => _cam = cam,
+                  onPositionChanged: (cam, _) {
+                    final was = (_cam?.zoom ?? 15) >= 14;
+                    _cam = cam;
+                    if (was != (cam.zoom >= 14) && mounted) setState(() {});
+                  },
                   onLongPress: (_, p) => _pickDest(p, '選んだ場所'),
                 ),
                 children: [
@@ -795,6 +846,28 @@ class _HomeState extends State<Home> {
                       if (_guiding && _prog > 0)
                         Polyline(points: r.pts.sublist(0, _prog + 1), strokeWidth: 11, color: Colors.grey, borderStrokeWidth: 3, borderColor: Colors.white),
                       Polyline(points: r.pts.sublist(_guiding ? _prog : 0), strokeWidth: 11, color: const Color(0xFF0A5CFF), borderStrokeWidth: 3, borderColor: Colors.white),
+                    ]),
+                  if (_poiOn && _pois.isNotEmpty && (_cam?.zoom ?? 15) >= 14)
+                    MarkerLayer(markers: [
+                      for (final q in _pois)
+                        Marker(
+                          point: q.point,
+                          width: 34,
+                          height: 34,
+                          rotate: true,
+                          child: GestureDetector(
+                            onTap: () => _showPoi(q),
+                            child: Container(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.black26),
+                              ),
+                              child: Text(q.icon, style: const TextStyle(fontSize: 18)),
+                            ),
+                          ),
+                        ),
                     ]),
                   MarkerLayer(markers: [
                     if (_dest != null)
@@ -827,6 +900,12 @@ class _HomeState extends State<Home> {
                         FloatingActionButton.small(heroTag: 'dl', onPressed: _openSaveDialog, child: const Icon(Icons.download_for_offline)),
                         const SizedBox(height: 6),
                         FloatingActionButton.small(heroTag: 'st', onPressed: _openSettings, child: const Icon(Icons.settings)),
+                        const SizedBox(height: 6),
+                        FloatingActionButton.small(
+                          heroTag: 'poi',
+                          onPressed: () => setState(() => _poiOn = !_poiOn),
+                          child: Icon(_poiOn ? Icons.storefront : Icons.storefront_outlined),
+                        ),
                         const SizedBox(height: 6),
                         FloatingActionButton.small(
                           heroTag: 'mu',

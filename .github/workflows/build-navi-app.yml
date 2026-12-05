@@ -27,7 +27,9 @@ jobs:
         id: gcache
         uses: actions/cache@v4
         with:
-          path: navi-app/assets/graph.bin
+          path: |
+            navi-app/assets/graph.bin
+            navi-app/assets/pois.json
           key: graph-${{ hashFiles('navi-app/tools/build_graph.py') }}
 
       - name: 道路データを作る（OpenStreetMap）

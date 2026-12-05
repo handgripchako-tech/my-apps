@@ -51,6 +51,46 @@ def road_label(t):
     return ""
 
 
+def post(q):
+    data = urllib.parse.urlencode({"data": q}).encode()
+    last = None
+    for rnd in range(3):
+        for url in ENDPOINTS:
+            try:
+                req = urllib.request.Request(url, data=data, headers={"User-Agent": "chako-navi-app-build/1.0"})
+                with urllib.request.urlopen(req, timeout=700) as r:
+                    return json.load(r)
+            except Exception as ex:  # noqa
+                last = ex
+                print("overpass失敗:", url, ex, file=sys.stderr)
+                time.sleep(10)
+    raise RuntimeError("Overpass から取れませんでした: %s" % last)
+
+
+def build_pois(out):
+    """コンビニ・ガソリンスタンド・トイレの位置を pois.json にする（失敗しても道路データは作る）"""
+    s, w, n, e = BBOX
+    bb = f"({s},{w},{n},{e})"
+    q = (f'[out:json][timeout:180];(nwr["shop"="convenience"]{bb};nwr["amenity"="fuel"]{bb};'
+         f'nwr["amenity"="toilets"]{bb};);out center tags;')
+    rows = []
+    try:
+        j = post(q)
+        for el in j["elements"]:
+            t = el.get("tags", {})
+            c = el.get("center") or {"lat": el.get("lat"), "lon": el.get("lon")}
+            if c.get("lat") is None:
+                continue
+            kind = "c" if t.get("shop") == "convenience" else "g" if t.get("amenity") == "fuel" else "t"
+            name = t.get("name", "") or t.get("brand", "")
+            rows.append([kind, round(c["lat"], 6), round(c["lon"], 6), name])
+    except Exception as ex:  # noqa
+        print("施設データは取れませんでした:", ex, file=sys.stderr)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
+    print("施設:", len(rows), "件")
+
+
 def fetch():
     s, w, n, e = BBOX
     hw = "|".join(SPEED)
@@ -156,4 +196,6 @@ def main(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "assets/graph.bin")
+    out = sys.argv[1] if len(sys.argv) > 1 else "assets/graph.bin"
+    main(out)
+    build_pois(out.rsplit("/", 1)[0] + "/pois.json" if "/" in out else "pois.json")
