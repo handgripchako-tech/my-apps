@@ -59,6 +59,20 @@ class MainActivity : Activity() {
     private fun Item.rxSp() = Stats.rx(sp, mode)
     private fun Item.txSp() = Stats.tx(sp, mode)
 
+    companion object {
+        /** 相談文に載せる、判断の手がかりになる権限 */
+        private val NOTABLE_PERMS = setOf(
+            "INTERNET", "RECEIVE_BOOT_COMPLETED", "FOREGROUND_SERVICE", "WAKE_LOCK",
+            "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
+            "CAMERA", "RECORD_AUDIO", "READ_CONTACTS", "READ_SMS", "SEND_SMS", "RECEIVE_SMS",
+            "READ_CALL_LOG", "READ_PHONE_STATE", "SYSTEM_ALERT_WINDOW",
+            "BIND_ACCESSIBILITY_SERVICE", "BIND_NOTIFICATION_LISTENER_SERVICE",
+            "REQUEST_INSTALL_PACKAGES", "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE",
+            "QUERY_ALL_PACKAGES", "POST_NOTIFICATIONS", "SCHEDULE_EXACT_ALARM",
+            "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "BIND_VPN_SERVICE",
+        )
+    }
+
     private val ui = Handler(Looper.getMainLooper())
     private val bg = Executors.newSingleThreadExecutor()
     private val iconCache = HashMap<String, Drawable>()
@@ -212,6 +226,7 @@ class MainActivity : Activity() {
         list.adapter = adapter
         list.divider = null
         list.setOnItemClickListener { _, _, pos, _ -> showDetail(shown[pos]) }
+        list.setOnItemLongClickListener { _, _, pos, _ -> confirmAsk(shown[pos]); true }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         setContentView(root)
@@ -613,6 +628,86 @@ class MainActivity : Activity() {
                 refreshList()
             }
         }
+    }
+
+    // ---------- Claude に聞く（長押し） ----------
+    private fun confirmAsk(it: Item) {
+        AlertDialog.Builder(this).setTitle("「${it.label}」を止めていい？")
+            .setMessage("このアプリの情報（通信量・電池・権限など）をまとめて Claude に送ります。\n" +
+                "返事を見てから、スイッチ（通信を止める）や「アプリを停止」を自分で操作してください。")
+            .setPositiveButton("Claudeに聞く") { _, _ -> askClaude(it) }
+            .setNeutralButton("詳細") { _, _ -> showDetail(it) }
+            .setNegativeButton("やめる", null).show()
+    }
+
+    private fun askClaude(it: Item) {
+        val text = buildAsk(it)
+        // 共有に失敗しても貼れるよう、先にコピーしておく
+        getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("netwatch", text))
+        try {
+            val send = Intent(Intent.ACTION_SEND)
+            send.type = "text/plain"
+            send.putExtra(Intent.EXTRA_TEXT, text)
+            send.setPackage("com.anthropic.claude")
+            startActivity(send)
+        } catch (_: Exception) {
+            toast("コピーしました。Claude のチャットに貼ってください")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun buildAsk(it: Item): String {
+        val pm = packageManager
+        val sb = StringBuilder()
+        sb.append("【通信監視アプリから相談】このアプリを止めても大丈夫？\n")
+        sb.append("名前: ").append(it.label).append("\n")
+        sb.append("パッケージ: ").append(it.pkg).append("\n")
+        sb.append("種別: ").append(if (it.system) "システムアプリ" else "自分で入れたアプリ")
+        val sameUid = all.count { o -> o.uid == it.uid }
+        if (sameUid > 1) sb.append("（uid共有 ").append(sameUid).append("個）")
+        sb.append("\n")
+        sb.append("現在の状態: ").append(when {
+            it.frozen -> "アプリごと停止中"
+            it.netProtected() -> "保護（通信は止められない）"
+            it.pkg in blocked -> "通信を遮断中"
+            else -> "通信可"
+        }).append("\n")
+        val launch = pm.getLaunchIntentForPackage(it.pkg) != null
+        sb.append("起動アイコン: ").append(if (launch) "あり（ホーム画面から開くアプリ）" else "なし（裏方・部品）").append("\n")
+        val installer = try {
+            if (Build.VERSION.SDK_INT >= 30) pm.getInstallSourceInfo(it.pkg).installingPackageName
+            else pm.getInstallerPackageName(it.pkg)
+        } catch (_: Exception) { null }
+        sb.append("入れた元: ").append(installer ?: "不明（直接入れた等）").append("\n")
+        val d = it.day
+        val p = it.sp
+        sb.append("今日の通信: Wi-Fi ↓").append(Stats.fmt(d[0])).append(" ↑").append(Stats.fmt(d[1]))
+            .append(" / モバイル ↓").append(Stats.fmt(d[2])).append(" ↑").append(Stats.fmt(d[3])).append("\n")
+        if (p.sum() > 0) {
+            sb.append("今の速度: Wi-Fi ↓").append(Stats.fmt(p[0])).append("/s ↑").append(Stats.fmt(p[1]))
+                .append("/s / モバイル ↓").append(Stats.fmt(p[2])).append("/s ↑").append(Stats.fmt(p[3])).append("/s\n")
+        }
+        if (it.mah > 0 || it.wake > 0) {
+            sb.append("電池(前回の充電から): ").append(Battery.fmt(it.mah)).append("（").append(pct(it.mah))
+                .append("）/ 裏で起こした回数 ").append(it.wake)
+            if (sameUid > 1) sb.append("（同じuidの合計）")
+            sb.append("\n")
+        }
+        val perms = try {
+            pm.getPackageInfo(it.pkg, PackageManager.GET_PERMISSIONS).requestedPermissions
+                ?.map { x -> x.substringAfterLast('.') } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val notable = perms.filter { x -> x in NOTABLE_PERMS }.distinct()
+        sb.append("権限: 全 ").append(perms.size).append(" 個")
+        if (notable.isNotEmpty()) sb.append("、主なもの ").append(notable.joinToString(", "))
+        sb.append("\n\n")
+        sb.append("知りたいこと:\n")
+        sb.append("1. 止めても問題ない？（スマホや他のアプリに影響は？）\n")
+        sb.append("2. 止めるなら「通信だけ遮断」と「アプリごと停止」のどちらがいい？\n")
+        sb.append("3. 止めた時に困りそうなことと、元に戻す方法\n")
+        sb.append("（スマホで読むので日本語で簡潔にお願いします）")
+        return sb.toString()
     }
 
     // ---------- 一覧 ----------
