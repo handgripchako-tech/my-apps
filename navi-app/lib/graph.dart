@@ -120,19 +120,62 @@ class Graph {
     return right ? 300 : 200;
   }
 
-  /// A*（曲がる回数が多いと遅くなる扱い）。点の番号の並びを返す。つながっていなければ null
-  List<int>? route(int s, int t) {
-    if (s < 0 || t < 0) return null;
-    if (s == t) return [s];
+  /// 点u→vの進行方向（度、北=0、時計回り）
+  double _bear(int u, int v) {
+    final k = math.cos(lat[u] * 1e-6 * math.pi / 180);
+    final dx = (lng[v] - lng[u]) * k, dy = (lat[v] - lat[u]).toDouble();
+    return (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
+  }
+
+  static double _angDiff(double a, double b) {
+    final d = (a - b).abs() % 360;
+    return d > 180 ? 360 - d : d;
+  }
+
+  /// 現在地と進行方向から、出発の候補（道の辺と最初の追加時間）を作る。
+  /// 進行方向と逆向きの道や、後ろにある点から出る道は、Uターンが必要なので大きく不利にする。
+  List<(int, int)> startStates(double la, double ln, double? heading) {
+    final a = (la * 1e6).round(), o = (ln * 1e6).round();
+    final near = <(double, int)>[];
+    for (var i = 0; i < n; i++) {
+      if (off[i + 1] == off[i]) continue;
+      final d = distMicro(a, o, lat[i], lng[i]);
+      if (d < 120) near.add((d, i));
+    }
+    near.sort((x, y) => x.$1.compareTo(y.$1));
+    final out = <(int, int)>[];
+    for (final (d, u) in near.take(10)) {
+      var behind = 0;
+      if (heading != null && d > 12) {
+        final k = math.cos(la * math.pi / 180);
+        final bx = (lng[u] - o) * k, by = (lat[u] - a).toDouble();
+        final toNode = (math.atan2(bx, by) * 180 / math.pi + 360) % 360;
+        if (_angDiff(toNode, heading) > 100) behind = 600; // 点が後ろ側
+      }
+      for (var e = off[u]; e < off[u + 1]; e++) {
+        var c = (d / 8.0 * 10).round() + behind; // 8m/sで点まで進む時間（0.1秒）
+        if (heading != null && _angDiff(_bear(u, to[e]), heading) > 100) c += 900; // 逆向き
+        out.add((e, c));
+      }
+    }
+    return out;
+  }
+
+  /// A*（曲がる回数が多いと遅くなる扱い）。出発候補は startStates。点の番号の並びを返す。つながっていなければ null
+  List<int>? routeFrom(List<(int, int)> starts, int t) {
+    if (t < 0 || starts.isEmpty) return null;
     final m = to.length;
     final g = Int32List(m)..fillRange(0, m, 0x7fffffff);
     final prev = Int32List(m)..fillRange(0, m, -1);
     final closed = Uint8List(m);
     final heap = _Heap();
     double h(int v) => distMicro(lat[v], lng[v], lat[t], lng[t]) * 0.45; // 時速80kmで走れた場合の下限
-    for (var e = off[s]; e < off[s + 1]; e++) {
-      g[e] = cost[e];
-      heap.push(g[e] + h(to[e]).round(), e);
+    for (final (e, c0) in starts) {
+      final c = cost[e] + c0;
+      if (c < g[e]) {
+        g[e] = c;
+        heap.push(c + h(to[e]).round(), e);
+      }
     }
     var end = -1;
     while (heap.isNotEmpty) {
@@ -162,6 +205,12 @@ class Graph {
       c = prev[c];
     }
     return out.reversed.toList();
+  }
+
+  List<int>? route(int s, int t) {
+    if (s < 0 || t < 0) return null;
+    if (s == t) return [s];
+    return routeFrom([for (var e = off[s]; e < off[s + 1]; e++) (e, 0)], t);
   }
 
   /// u→v の道の名前（国道9号など）。なければ空

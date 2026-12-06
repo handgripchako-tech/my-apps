@@ -129,6 +129,7 @@ class _HomeState extends State<Home> {
   bool _poiOn = true;
   double _speedKmh = 0; // 現在の速度
   double _heading = 0; // 進行方向（度）
+  bool _headingKnown = false; // 進行方向が分かっているか（動いたことがあるか）
   int _prog = 0; // 経路上で今いる点の番号
   int _offCount = 0;
   final Set<String> _spoken = {};
@@ -273,7 +274,10 @@ class _HomeState extends State<Home> {
     setState(() {
       _pos = p;
       if (speed != null && speed >= 0) _speedKmh = speed * 3.6;
-      if (heading != null && heading >= 0 && (speed ?? 0) > 1.5) _heading = heading;
+      if (heading != null && heading >= 0 && (speed ?? 0) > 1.5) {
+        _heading = heading;
+        _headingKnown = true;
+      }
     });
     if (!_movedToPos) {
       _movedToPos = true;
@@ -355,7 +359,9 @@ class _HomeState extends State<Home> {
       return false;
     }
     await Future<void>.delayed(const Duration(milliseconds: 30)); // 「計算中」の表示を出すため
-    final nodes = g.route(s, t);
+    // 現在地と進行方向から出発の道を選ぶ（逆向き・後ろの道は不利にして、逆走の案内を避ける）
+    final starts = g.startStates(from.latitude, from.longitude, _headingKnown ? _heading : null);
+    final nodes = starts.isEmpty ? g.route(s, t) : g.routeFrom(starts, t);
     if (nodes == null || nodes.length < 2) {
       _snack('道がつながっていません');
       return false;
