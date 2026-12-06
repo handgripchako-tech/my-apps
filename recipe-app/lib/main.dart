@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -472,6 +473,103 @@ class _DetailPageState extends State<DetailPage> {
     return k == k.roundToDouble() ? '×${k.toInt()}' : '×$k';
   }
 
+  String _buildMessage(String q) {
+    final r = widget.recipe;
+    final k = scales[_si];
+    final b = StringBuffer();
+    b.writeln('【レシピ相談】レシピアプリ（recipe-app）のレシピについてです。');
+    b.writeln('レシピ：${r.name}（${r.group}）');
+    if (r.when.isNotEmpty) b.writeln('使う場面：${r.when}');
+    b.writeln('分量：$_scaleLabel');
+    b.writeln('材料：');
+    for (final m in r.ingredients) {
+      b.writeln('・${scaleText(m, k)}');
+    }
+    b.writeln('作り方：');
+    for (var i = 0; i < r.steps.length; i++) {
+      b.writeln('${i + 1}. ${r.steps[i]}');
+    }
+    if (r.point.isNotEmpty) b.writeln('ポイント：${r.point}');
+    b.writeln();
+    b.writeln('聞きたいこと・直したいこと：');
+    b.writeln(q.trim().isEmpty ? '（ここに書く）' : q.trim());
+    return b.toString();
+  }
+
+  Future<void> _ask() async {
+    final c = TextEditingController();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Claudeに相談：${widget.recipe.name}',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'レシピの内容つきで送ります。質問も、直したいところも書けます。',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: c,
+              autofocus: true,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                hintText: '例：味が薄かった。甜麺醤で作り直したい',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.copy),
+                    label: const Text('コピー'),
+                    onPressed: () async {
+                      final t = _buildMessage(c.text);
+                      Navigator.of(ctx).pop();
+                      await Clipboard.setData(ClipboardData(text: t));
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('コピーしました'),
+                            duration: Duration(seconds: 1),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.send),
+                    label: const Text('共有で送る'),
+                    onPressed: () async {
+                      final t = _buildMessage(c.text);
+                      Navigator.of(ctx).pop();
+                      await Share.share(t);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    c.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = widget.recipe;
@@ -483,6 +581,11 @@ class _DetailPageState extends State<DetailPage> {
       appBar: AppBar(
         title: Text(r.name, style: const TextStyle(fontSize: 17)),
         actions: [
+          IconButton(
+            tooltip: 'Claudeに相談',
+            icon: const Icon(Icons.chat_outlined),
+            onPressed: _ask,
+          ),
           IconButton(
             icon: Icon(fav ? Icons.star : Icons.star_border, color: fav ? Colors.amber : null),
             onPressed: () {
