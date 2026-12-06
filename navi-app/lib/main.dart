@@ -257,7 +257,11 @@ class _HomeState extends State<Home> {
       if (last != null) _onPos(LatLng(last.latitude, last.longitude));
       _posSub?.cancel();
       _posSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 5),
+        locationSettings: AndroidSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 0,
+          intervalDuration: const Duration(seconds: 1),
+        ),
       ).listen((p) => _onPos(LatLng(p.latitude, p.longitude), speed: p.speed, heading: p.heading), onError: (_) {});
     } catch (_) {
       _snack('現在地を取れませんでした');
@@ -819,24 +823,15 @@ class _HomeState extends State<Home> {
                   onLongPress: (_, p) => _pickDest(p, '選んだ場所'),
                 ),
                 children: [
-                  // 経路があるときは地図を白黒に薄くして、経路を目立たせる
-                  ColorFiltered(
-                    colorFilter: r == null
-                        ? const ColorFilter.mode(Colors.transparent, BlendMode.dst)
-                        : const ColorFilter.matrix(<double>[
-                            0.15, 0.295, 0.055, 0, 125,
-                            0.15, 0.295, 0.055, 0, 125,
-                            0.15, 0.295, 0.055, 0, 125,
-                            0, 0, 0, 1, 0,
-                          ]),
-                    child: TileLayer(
-                      urlTemplate: tileUrl,
-                      tileProvider: OfflineTileProvider(_tileDir!),
-                      maxNativeZoom: 17,
-                      userAgentPackageName: 'com.chako.navi_app',
-                      errorTileCallback: (tile, error, stack) {},
-                    ),
+                  TileLayer(
+                    urlTemplate: tileUrl,
+                    tileProvider: OfflineTileProvider(_tileDir!),
+                    maxNativeZoom: 17,
+                    userAgentPackageName: 'com.chako.navi_app',
+                    errorTileCallback: (tile, error, stack) {},
                   ),
+                  // 経路があるときは地図を白く薄くして、経路を目立たせる（軽い重ね塗り）
+                  if (r != null) const IgnorePointer(child: ColoredBox(color: Color(0x99FFFFFF), child: SizedBox.expand())),
                   const RichAttributionWidget(
                     alignment: AttributionAlignment.bottomLeft,
                     attributions: [TextSourceAttribution('国土地理院')],
@@ -849,7 +844,7 @@ class _HomeState extends State<Home> {
                     ]),
                   if (_poiOn && _pois.isNotEmpty && (_cam?.zoom ?? 15) >= 14)
                     MarkerLayer(markers: [
-                      for (final q in _pois)
+                      for (final q in _pois.where((q) => _cam == null || _cam!.visibleBounds.contains(q.point)))
                         Marker(
                           point: q.point,
                           width: 34,
