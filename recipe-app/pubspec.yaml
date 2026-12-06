@@ -1,0 +1,19 @@
+name: recipe_app
+description: 材料の量を変えられて、手順ごとにタイマーが使えるレシピアプリ
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shared_preferences: ^2.3.2
+  wakelock_plus: ^1.2.8
+  audioplayers: ^6.1.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/

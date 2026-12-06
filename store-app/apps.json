@@ -9,6 +9,7 @@
   {"tag": "gallery-latest",   "name": "ギャラリー",         "package": "com.chako.gallery_app",   "desc": "動画・画像の閲覧"},
   {"tag": "music-latest",     "name": "音楽プレーヤー",     "package": "com.chako.music_app",     "desc": "ノーマライズ対応プレーヤー"},
   {"tag": "memo-latest",      "name": "メモ",               "package": "com.chako.memo_app",      "desc": "思いつきを GitHub 経由で共有"},
+  {"tag": "recipe-latest",    "name": "レシピ",             "package": "com.chako.recipe_app",    "desc": "分量が変わる・手順ごとのタイマー付き"},
   {"tag": "mail-latest",      "name": "メーラー",           "package": "com.chako.mail_app",      "desc": "Gmail / Yahoo メール"},
   {"tag": "monitor-latest",   "name": "監視アプリ",         "package": "com.chako.monitor_app",   "desc": "サーバーの状態を見る"},
   {"tag": "novel-latest",     "name": "ノベル",             "package": "com.chako.novel_app",     "desc": "ノベルゲームの本文リーダー"},

@@ -157,6 +157,15 @@ def g_shopmap(d):  # 地図のピン（中が抜けた丸）+ 足元の線
     line(d, [(250, 740), (614, 740)], 26, fill=SOFT)
 
 
+def g_recipe(d):  # 湯気の立つお椀
+    pts = [(432 + 242 * math.cos(math.radians(a)), 440 + 330 * math.sin(math.radians(a))) for a in range(0, 181, 6)]
+    d.polygon([(190, 440), (674, 440)] + pts[::-1][:0] + pts, fill=WHITE)
+    line(d, [(160, 440), (704, 440)], 34)
+    line(d, [(330, 700), (534, 700)], 22, fill=(0, 0, 0, 50))
+    for x in (340, 432, 524):
+        line(d, [(x, 380), (x - 28, 320), (x + 28, 260), (x, 200)], 24, fill=SOFT)
+
+
 def g_navi(d):  # 道（曲がる矢印）
     line(d, [(300, 720), (300, 460), (560, 460)], 60)
     d.polygon([(540, 330), (700, 460), (540, 590)], fill=WHITE)
@@ -191,6 +200,7 @@ SPECS = {
     "gamelauncher": (g_gamelauncher, "#FF8A3D", "#B8326A"),
     "shopmap":  (g_shopmap,  "#E5484D", "#7A1F3D"),
     "navi":     (g_navi,     "#1E88E5", "#0D2F6B"),
+    "recipe":   (g_recipe,   "#F08A3C", "#9C3D1B"),
 }
 
 
