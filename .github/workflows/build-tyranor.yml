@@ -36,6 +36,9 @@ jobs:
           F=app/src/main/java/com/tyranor/next/core/settings/AppSettingsStore.kt
           sed -i 's/getString(KEY_LANGUAGE, LANGUAGE_ZH)/getString(KEY_LANGUAGE, LANGUAGE_JA)/' "$F"
           grep -q 'getString(KEY_LANGUAGE, LANGUAGE_JA)' "$F"
+          # Siglus 用の部品（libsiglus.so）は別ビルドが要るので、自分用では外す（アルテミスには不要）
+          sed -i '/"siglus" to listOf("libsiglus.so"),/d' app/build.gradle.kts
+          ! grep -q '"siglus" to listOf' app/build.gradle.kts
           # 外部起動先を自前ビルドの Winlator-CN（com.winlator.cn）にする
           W=app/src/main/java/com/tyranor/next/core/engine/external/WinlatorContract.kt
           sed -i 's/const val PACKAGE_NAME = "com.winlator"/const val PACKAGE_NAME = "com.winlator.cn"/' "$W"
