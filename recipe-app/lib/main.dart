@@ -386,6 +386,17 @@ const Map<String, List<String>> kAlias = {
   '茹で置き': ['日曜の茹で置き（鍋1つ・約30分）'],
   '米2合': ['冷凍ご飯（約82g×8個）'],
   'キムチ和え': ['茹で豚のキムチうどん'],
+  'フライパン蒸し': ['茹で豚と豆腐のゴマポン蒸し'],
+  '鍋カレー': ['鍋カレー（ルウ）'],
+};
+
+// レンジ → コンロ加熱で名前を変えたレシピ（★を引き継ぐ。キーは「グループ|名前」）
+const Map<String, String> kRenamed = {
+  '朝|レンジのスクランブルエッグ': '朝|スクランブルエッグ',
+  '朝|レンジの温泉卵風': '朝|蒸し焼きの半熟目玉焼き',
+  '夜|レンジカレー（ルウ）': '夜|鍋カレー（ルウ）',
+  '共通|レンジだけのチャーハン': '共通|フライパンチャーハン',
+  '共通|鶏コマのレンジほぐしチキン': '共通|鶏コマのほぐしチキン',
 };
 
 int _lcs(String a, String b) {
@@ -459,7 +470,9 @@ class _ShellState extends State<Shell> {
     final p = await SharedPreferences.getInstance();
     setState(() {
       _all = list;
-      _favs = (p.getStringList('favs') ?? <String>[]).toSet();
+      _favs = (p.getStringList('favs') ?? <String>[])
+          .map((k) => kRenamed[k] ?? k)
+          .toSet();
       _loaded = true;
     });
   }
