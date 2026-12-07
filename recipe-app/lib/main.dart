@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -32,7 +33,7 @@ class RecipeApp extends StatelessWidget {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
-      home: const HomePage(),
+      home: const Shell(),
     );
   }
 }
@@ -318,21 +319,134 @@ class TimerBar extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------- 一覧
+// ---------------------------------------------------------------- 献立のデータ
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+const String kDefaultBase = 'https://test-server.tail71fb16.ts.net';
 
-  @override
-  State<HomePage> createState() => _HomePageState();
+class MenuDay {
+  final String date;
+  final String dow;
+  final List<String> meals;
+  final String prep;
+  MenuDay(this.date, this.dow, this.meals, this.prep);
+
+  String get label {
+    final p = date.split('-');
+    if (p.length != 3) return date;
+    return '${int.parse(p[1])}/${int.parse(p[2])}（$dow）';
+  }
 }
 
-class _HomePageState extends State<HomePage> {
+class ShopGroup {
+  final String group;
+  final List<String> items;
+  ShopGroup(this.group, this.items);
+}
+
+class MenuData {
+  final List<String> labels;
+  final List<MenuDay> days;
+  final List<ShopGroup> shop;
+  MenuData(this.labels, this.days, this.shop);
+}
+
+MenuData parseMenu(String body) {
+  final j = jsonDecode(body) as Map<String, dynamic>;
+  final labels = List<String>.from((j['labels'] ?? ['朝', '昼', '夜']) as List);
+  final days = <MenuDay>[];
+  for (final d in j['days'] as List) {
+    final m = d as Map<String, dynamic>;
+    days.add(MenuDay(
+      m['date'] as String,
+      m['dow'] as String,
+      List<String>.from(m['meals'] as List),
+      (m['prep'] ?? '') as String,
+    ));
+  }
+  final shop = <ShopGroup>[];
+  for (final g in (j['shop'] ?? []) as List) {
+    final m = g as Map<String, dynamic>;
+    shop.add(ShopGroup(m['group'] as String, List<String>.from(m['items'] as List)));
+  }
+  return MenuData(labels, days, shop);
+}
+
+String ymd(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+// 献立の文章から、関係するレシピを探す（文章の中にレシピ名の一部が6文字以上ある、または下の対応表）
+const Map<String, List<String>> kAlias = {
+  'スープジャーの雑炊': [
+    '肉味噌の坦々風雑炊（スープジャー400ml）',
+    '雑炊の作り方・持っていき方',
+    '雑炊の味付け5種',
+    'めんつゆベースの雑炊（足し算）',
+  ],
+  '味玉': ['めんつゆの味玉'],
+  '茹で置き': ['日曜の茹で置き（鍋1つ・約30分）'],
+  '米2合': ['冷凍ご飯（約82g×8個）'],
+  'キムチ和え': ['茹で豚のキムチうどん'],
+};
+
+int _lcs(String a, String b) {
+  var best = 0;
+  var prev = List<int>.filled(b.length + 1, 0);
+  for (var i = 1; i <= a.length; i++) {
+    final cur = List<int>.filled(b.length + 1, 0);
+    for (var j = 1; j <= b.length; j++) {
+      if (a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1)) {
+        cur[j] = prev[j - 1] + 1;
+        if (cur[j] > best) best = cur[j];
+      }
+    }
+    prev = cur;
+  }
+  return best;
+}
+
+String _recipeKey(String name) => name
+    .replaceAll(RegExp(r'[（(][^）)]*[）)]'), '')
+    .replaceAll(RegExp(r'\s'), '')
+    .replaceAll('の作り方・持っていき方', '');
+
+List<Recipe> findRecipes(String text, List<Recipe> all) {
+  final out = <Recipe>[];
+  void add(Recipe r) {
+    if (!out.contains(r)) out.add(r);
+  }
+
+  kAlias.forEach((k, names) {
+    if (text.contains(k)) {
+      for (final r in all) {
+        if (names.contains(r.name)) add(r);
+      }
+    }
+  });
+  for (final r in all) {
+    final key = _recipeKey(r.name);
+    if (key.length < 5) continue;
+    final need = key.length < 6 ? key.length : 6;
+    if (_lcs(key, text) >= need) add(r);
+  }
+  return out.take(4).toList();
+}
+
+// ---------------------------------------------------------------- 全体（タブ）
+
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
   List<Recipe> _all = [];
   Set<String> _favs = {};
   String _q = '';
   bool _onlyFav = false;
   bool _loaded = false;
+  int _tab = 0;
 
   @override
   void initState() {
@@ -358,10 +472,92 @@ class _HomePageState extends State<HomePage> {
     await p.setStringList('favs', _favs.toList());
   }
 
+  Future<void> _open(Recipe r) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => DetailPage(
+        recipe: r,
+        isFav: () => _favs.contains(r.key),
+        onToggle: () => _toggleFav(r),
+      ),
+    ));
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_tab == 0 ? '献立' : 'レシピ'),
+        actions: [
+          if (_tab == 1)
+            IconButton(
+              tooltip: '★だけ',
+              icon: Icon(_onlyFav ? Icons.star : Icons.star_border),
+              onPressed: () => setState(() => _onlyFav = !_onlyFav),
+            ),
+        ],
+      ),
+      body: !_loaded
+          ? const Center(child: CircularProgressIndicator())
+          : IndexedStack(
+              index: _tab,
+              children: [
+                MenuTab(recipes: _all, onOpen: _open),
+                RecipesTab(
+                  recipes: _all,
+                  favs: _favs,
+                  query: _q,
+                  onlyFav: _onlyFav,
+                  onQuery: (v) => setState(() => _q = v.trim()),
+                  onToggleFav: _toggleFav,
+                  onOpen: _open,
+                ),
+              ],
+            ),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const TimerBar(),
+          NavigationBar(
+            selectedIndex: _tab,
+            onDestinationSelected: (i) => setState(() => _tab = i),
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.calendar_month), label: '献立'),
+              NavigationDestination(icon: Icon(Icons.menu_book), label: 'レシピ'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- レシピ一覧
+
+class RecipesTab extends StatelessWidget {
+  final List<Recipe> recipes;
+  final Set<String> favs;
+  final String query;
+  final bool onlyFav;
+  final ValueChanged<String> onQuery;
+  final void Function(Recipe) onToggleFav;
+  final void Function(Recipe) onOpen;
+
+  const RecipesTab({
+    super.key,
+    required this.recipes,
+    required this.favs,
+    required this.query,
+    required this.onlyFav,
+    required this.onQuery,
+    required this.onToggleFav,
+    required this.onOpen,
+  });
+
   bool _match(Recipe r) {
-    if (_onlyFav && !_favs.contains(r.key)) return false;
-    if (_q.isEmpty) return true;
-    final q = _q.toLowerCase();
+    if (onlyFav && !favs.contains(r.key)) return false;
+    if (query.isEmpty) return true;
+    final q = query.toLowerCase();
     return r.name.toLowerCase().contains(q) ||
         r.when.toLowerCase().contains(q) ||
         r.ingredients.any((e) => e.toLowerCase().contains(q));
@@ -371,7 +567,7 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final rows = <Widget>[];
     String? lastGroup;
-    for (final r in _all.where(_match)) {
+    for (final r in recipes.where(_match)) {
       if (r.group != lastGroup) {
         lastGroup = r.group;
         rows.add(Padding(
@@ -386,62 +582,336 @@ class _HomePageState extends State<HomePage> {
           ),
         ));
       }
-      final fav = _favs.contains(r.key);
+      final fav = favs.contains(r.key);
       rows.add(ListTile(
         title: Text(r.name),
         subtitle: r.when.isEmpty ? null : Text(r.when, maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: IconButton(
           icon: Icon(fav ? Icons.star : Icons.star_border, color: fav ? Colors.amber : null),
-          onPressed: () => _toggleFav(r),
+          onPressed: () => onToggleFav(r),
         ),
-        onTap: () async {
-          await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => DetailPage(
-              recipe: r,
-              isFav: () => _favs.contains(r.key),
-              onToggle: () => _toggleFav(r),
-            ),
-          ));
-          if (mounted) setState(() {});
-        },
+        onTap: () => onOpen(r),
       ));
     }
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: TextField(
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: '料理名・材料・曜日で探す',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: onQuery,
+          ),
+        ),
+        Expanded(
+          child: rows.isEmpty
+              ? const Center(child: Text('見つかりません'))
+              : ListView(children: rows),
+        ),
+      ],
+    );
+  }
+}
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('レシピ'),
+// ---------------------------------------------------------------- 献立
+
+class MenuTab extends StatefulWidget {
+  final List<Recipe> recipes;
+  final void Function(Recipe) onOpen;
+
+  const MenuTab({super.key, required this.recipes, required this.onOpen});
+
+  @override
+  State<MenuTab> createState() => _MenuTabState();
+}
+
+class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
+  MenuData? _data;
+  String _base = kDefaultBase;
+  String _err = '';
+  bool _loading = false;
+  bool _offline = false;
+  String _savedAt = '';
+  final Map<String, List<Recipe>> _found = {};
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _boot();
+  }
+
+  Future<void> _boot() async {
+    final p = await SharedPreferences.getInstance();
+    _base = p.getString('base') ?? kDefaultBase;
+    final cached = p.getString('menu_cache');
+    if (cached != null) {
+      try {
+        final d = parseMenu(cached);
+        if (mounted) {
+          setState(() {
+            _data = d;
+            _offline = true;
+            _savedAt = p.getString('menu_cache_at') ?? '';
+          });
+        }
+      } catch (_) {}
+    }
+    await _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+      final req = await client.getUrl(Uri.parse('$_base/api/menu'));
+      final res = await req.close().timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) {
+        throw HttpException('HTTP ${res.statusCode}');
+      }
+      final body = await res.transform(utf8.decoder).join();
+      client.close();
+      final d = parseMenu(body);
+      final p = await SharedPreferences.getInstance();
+      final now = DateTime.now();
+      final at = '${now.month}/${now.day} ${now.hour}:${now.minute.toString().padLeft(2, '0')}';
+      await p.setString('menu_cache', body);
+      await p.setString('menu_cache_at', at);
+      if (mounted) {
+        setState(() {
+          _data = d;
+          _offline = false;
+          _err = '';
+          _savedAt = at;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _err = 'サーバーにつながりません';
+          _offline = _data != null;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _editBase() async {
+    final c = TextEditingController(text: _base);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('サーバーのアドレス'),
+        content: TextField(
+          controller: c,
+          decoration: InputDecoration(hintText: kDefaultBase),
+        ),
         actions: [
-          IconButton(
-            tooltip: '★だけ',
-            icon: Icon(_onlyFav ? Icons.star : Icons.star_border),
-            onPressed: () => setState(() => _onlyFav = !_onlyFav),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('やめる')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(c.text.trim()), child: const Text('保存')),
+        ],
+      ),
+    );
+    c.dispose();
+    if (v == null) return;
+    var b = v.isEmpty ? kDefaultBase : v;
+    if (!b.contains('://')) b = 'https://$b';
+    while (b.endsWith('/')) {
+      b = b.substring(0, b.length - 1);
+    }
+    final p = await SharedPreferences.getInstance();
+    await p.setString('base', b);
+    setState(() => _base = b);
+    await _load();
+  }
+
+  List<Recipe> _recipesFor(String text) =>
+      _found.putIfAbsent(text, () => findRecipes(text, widget.recipes));
+
+  Widget _mealRow(String label, String text) {
+    final cs = Theme.of(context).colorScheme;
+    final rs = _recipesFor(text);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 46,
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: cs.primaryContainer,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onPrimaryContainer),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(text, style: const TextStyle(fontSize: 15, height: 1.4)),
+                if (rs.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final r in rs)
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(Icons.menu_book_outlined, size: 16),
+                            label: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 200),
+                              child: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                            onPressed: () => widget.onOpen(r),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ],
       ),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      hintText: '料理名・材料・曜日で探す',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    onChanged: (v) => setState(() => _q = v.trim()),
+    );
+  }
+
+  Widget _dayBody(MenuDay d, MenuData data) {
+    final rows = <Widget>[];
+    for (var i = 0; i < d.meals.length; i++) {
+      final label = i < data.labels.length ? data.labels[i] : '';
+      rows.add(_mealRow(label, d.meals[i]));
+    }
+    if (d.prep.isNotEmpty) rows.add(_mealRow('仕込み', d.prep));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final cs = Theme.of(context).colorScheme;
+    final data = _data;
+    if (data == null || data.days.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_loading) const CircularProgressIndicator() else Text(_err.isEmpty ? '' : _err),
+              const SizedBox(height: 12),
+              if (!_loading) FilledButton(onPressed: _load, child: const Text('もう一度読み込む')),
+              TextButton(onPressed: _editBase, child: const Text('サーバーのアドレスを変更')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final todayStr = ymd(DateTime.now());
+    var ti = data.days.indexWhere((x) => x.date == todayStr);
+    final stale = ti < 0;
+    if (stale) ti = 0;
+    final today = data.days[ti];
+    final others = <MenuDay>[
+      for (var i = 0; i < data.days.length; i++)
+        if (i != ti) data.days[i],
+    ];
+
+    final status = _offline
+        ? 'オフライン表示（$_savedAt に保存した分）'
+        : (_savedAt.isEmpty ? '' : '$_savedAt に更新');
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+        children: [
+          if (status.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                status,
+                style: TextStyle(fontSize: 12, color: _offline ? cs.error : cs.onSurfaceVariant),
+              ),
+            ),
+          Card(
+            elevation: 0,
+            color: cs.surfaceContainerHighest,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    stale ? '${today.label}の献立（古いデータ）' : '今日の献立  ${today.label}',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                   ),
-                ),
-                Expanded(
-                  child: rows.isEmpty
-                      ? const Center(child: Text('見つかりません'))
-                      : ListView(children: rows),
-                ),
+                  const SizedBox(height: 4),
+                  _dayBody(today, data),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 4),
+            child: Text('これからの献立', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          ),
+          for (final d in others)
+            ExpansionTile(
+              tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+              title: Text(d.label),
+              childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [_dayBody(d, data)],
+            ),
+          const Divider(),
+          if (data.shop.isNotEmpty)
+            ExpansionTile(
+              tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+              leading: const Icon(Icons.shopping_cart_outlined),
+              title: const Text('買うものリスト'),
+              childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final g in data.shop) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, bottom: 2),
+                    child: Text(
+                      g.group,
+                      style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary),
+                    ),
+                  ),
+                  for (final it in g.items)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text('・$it', style: const TextStyle(fontSize: 15, height: 1.35)),
+                    ),
+                ],
               ],
             ),
-      bottomNavigationBar: const TimerBar(),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: _editBase, child: const Text('サーバーのアドレスを変更')),
+          ),
+        ],
+      ),
     );
   }
 }
