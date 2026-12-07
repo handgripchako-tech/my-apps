@@ -1,0 +1,759 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import 'fs.dart';
+import 'ops.dart';
+import 'ui.dart';
+import 'viewers.dart';
+
+class _Ic {
+  final IconData icon;
+  final Color color;
+  const _Ic(this.icon, this.color);
+}
+
+_Ic iconFor(FEntry e) {
+  if (e.isDir) return const _Ic(Icons.folder, kYellow);
+  switch (kindOf(e.name)) {
+    case 'image':
+      return const _Ic(Icons.image, kMagenta);
+    case 'audio':
+      return const _Ic(Icons.music_note, kCyan);
+    case 'video':
+      return const _Ic(Icons.movie, kRed);
+    case 'apk':
+      return const _Ic(Icons.android, kGreen);
+    case 'zip':
+      return const _Ic(Icons.archive, kYellow);
+    case 'doc':
+      return const _Ic(Icons.description, kBlue);
+  }
+  if (isTextName(e.name)) return const _Ic(Icons.article, kTxt);
+  return const _Ic(Icons.insert_drive_file, kMut);
+}
+
+String _msg(Object e) {
+  if (e is FileSystemException) {
+    final os = e.osError?.message ?? '';
+    return '${e.message}${os.isNotEmpty ? '（$os）' : ''}';
+  }
+  return '$e';
+}
+
+/// フォルダ / 一覧を見る画面（端末・サーバー共通）
+/// loader があるときは「画像」などの一覧（フォルダ移動なし）
+class BrowserPage extends StatefulWidget {
+  const BrowserPage({
+    super.key,
+    required this.fs,
+    required this.title,
+    this.startPath = '',
+    this.rootPath = '',
+    this.loader,
+    this.grid = false,
+  });
+  final Fs fs;
+  final String title;
+  final String startPath;
+  final String rootPath;
+  final Future<List<FEntry>> Function()? loader;
+  final bool grid;
+  @override
+  State<BrowserPage> createState() => _BrowserPageState();
+}
+
+class _BrowserPageState extends State<BrowserPage> {
+  late String _cur = widget.startPath;
+  List<FEntry> _all = <FEntry>[];
+  bool _loading = true;
+  String? _err;
+  final Set<String> _sel = <String>{};
+  String _sort = 'name';
+  bool _asc = true;
+  late bool _grid = widget.grid;
+  String _query = '';
+  bool _searching = false;
+  bool _changed = false;
+  final TextEditingController _qc = TextEditingController();
+  final ScrollController _cc = ScrollController();
+
+  Fs get fs => widget.fs;
+  bool get _flat => widget.loader != null;
+  bool get _atRoot => _flat || _cur == widget.rootPath;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_flat) {
+      _sort = 'date';
+      _asc = false;
+    }
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _qc.dispose();
+    _cc.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final l = _flat ? await widget.loader!() : await fs.list(_cur);
+      if (!mounted) return;
+      setState(() {
+        _all = l;
+        _loading = false;
+        _sel.removeWhere((p) => !l.any((e) => e.path == p));
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _err = _msg(e);
+        _loading = false;
+      });
+    }
+  }
+
+  void _go(String path) {
+    setState(() {
+      _cur = path;
+      _sel.clear();
+      _query = '';
+      _searching = false;
+      _qc.clear();
+    });
+    _load();
+  }
+
+  void _back() {
+    if (_sel.isNotEmpty) {
+      setState(_sel.clear);
+      return;
+    }
+    if (_searching) {
+      setState(() {
+        _searching = false;
+        _query = '';
+        _qc.clear();
+      });
+      return;
+    }
+    if (!_atRoot) {
+      _go(fs.parent(_cur));
+      return;
+    }
+    Navigator.pop(context, _changed);
+  }
+
+  List<FEntry> _visible() {
+    Iterable<FEntry> l = _all.where((e) => Cfg.showHidden || !e.name.startsWith('.'));
+    if (_query.isNotEmpty) {
+      final q = _query.toLowerCase();
+      l = l.where((e) => e.name.toLowerCase().contains(q));
+    }
+    final out = l.toList();
+    out.sort((a, b) {
+      if (!_flat && a.isDir != b.isDir) return a.isDir ? -1 : 1;
+      int r;
+      if (_sort == 'date') {
+        r = a.mtime.compareTo(b.mtime);
+      } else if (_sort == 'size') {
+        r = a.size.compareTo(b.size);
+      } else {
+        r = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      }
+      return _asc ? r : -r;
+    });
+    return out;
+  }
+
+  List<FEntry> _selected() => _all.where((e) => _sel.contains(e.path)).toList();
+
+  void _toggle(FEntry e) {
+    setState(() {
+      if (!_sel.add(e.path)) _sel.remove(e.path);
+    });
+  }
+
+  // ---------- 進み具合のダイアログ付きで処理する ----------
+  Future<bool> _busy(String title, Future<void> Function(Progress p) job, {bool cancelable = false}) async {
+    final p = Progress();
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: pcDialog(
+          ctx,
+          title,
+          ValueListenableBuilder<int>(
+            valueListenable: p.tick,
+            builder: (c, v, w) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(p.text.isEmpty ? '準備中…' : p.text,
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTxt, fontSize: 14)),
+                const SizedBox(height: 10),
+                BlockBar(p.total == 0 ? 0.0 : p.done / p.total, color: kCyan),
+                const SizedBox(height: 6),
+                Text(p.total == 0 ? '' : '${p.done} / ${p.total}', style: const TextStyle(color: kMut, fontSize: 13)),
+              ],
+            ),
+          ),
+          [
+            if (cancelable) PcBtn('中止', onTap: () => p.cancel = true) else const SizedBox(height: 44),
+          ],
+        ),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    String? err;
+    try {
+      await job(p);
+    } catch (e) {
+      err = _msg(e);
+    }
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    if (err != null && mounted) {
+      await pcAlert(context, '失敗しました', err);
+    }
+    return err == null;
+  }
+
+  // ---------- 開く ----------
+  Future<void> _tap(FEntry e, List<FEntry> shown) async {
+    if (_sel.isNotEmpty) {
+      _toggle(e);
+      return;
+    }
+    if (e.isDir) {
+      _go(e.path);
+      return;
+    }
+    final k = kindOf(e.name);
+    if (k == 'image') {
+      final imgs = shown.where((x) => !x.isDir && kindOf(x.name) == 'image').toList();
+      final i = imgs.indexWhere((x) => x.path == e.path);
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (_) => ImageViewerPage(fs: fs, items: imgs, index: i < 0 ? 0 : i)),
+      );
+      return;
+    }
+    if (isTextName(e.name) && e.size <= 2 * 1024 * 1024) {
+      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => TextViewerPage(fs: fs, entry: e)));
+      return;
+    }
+    await _openExternal(e);
+  }
+
+  Future<void> _openExternal(FEntry e) async {
+    var path = e.path;
+    final f = fs;
+    if (f is ServerFs) {
+      if (e.size > 300 * 1024 * 1024) {
+        final ok = await pcConfirm(context, '大きなファイル', '${fmtSize(e.size)} あります。端末に落としてから開きます。続けますか？', ok: '続ける');
+        if (!ok) return;
+      }
+      final tmp = '${Directory.systemTemp.path}/fm_open_${e.name}';
+      final ok = await _busy('サーバーから取得中', (p) async {
+        p.text = e.name;
+        p.update();
+        await f.download(e.path, tmp);
+      });
+      if (!ok) return;
+      path = tmp;
+    }
+    try {
+      final r = await channel.invokeMethod('open', {'path': path, 'mime': mimeOf(e.name)});
+      if (!mounted) return;
+      if (r == 'need_permission') {
+        pcToast(context, '「提供元不明のアプリ」の許可を出してから、もう一度開いてください');
+      } else if (r is String && r.startsWith('error')) {
+        pcToast(context, '開けるアプリがありません');
+      }
+    } catch (err) {
+      if (mounted) pcToast(context, '開けませんでした: $err');
+    }
+  }
+
+  // ---------- 操作 ----------
+  void _copy(bool cut) {
+    final items = _selected();
+    if (items.isEmpty) return;
+    Clip.fs = fs;
+    Clip.items = items;
+    Clip.cut = cut;
+    setState(_sel.clear);
+    pcToast(context, '${items.length}件を${cut ? '切り取り' : 'コピー'}しました。貼り付けたいフォルダを開いて「ここに貼付」');
+  }
+
+  Future<void> _paste() async {
+    if (!Clip.has || _flat) return;
+    if (fs.isServer && _cur.isEmpty) {
+      pcToast(context, 'サーバーはホームかNASの中を開いてから貼り付けてください');
+      return;
+    }
+    final src = Clip.fs!;
+    final items = Clip.items;
+    final cut = Clip.cut;
+    await _busy(cut ? '移動中' : 'コピー中', (p) => transfer(src, fs, items, _cur, cut, p), cancelable: true);
+    if (cut) Clip.clear();
+    _changed = true;
+    if (mounted) setState(() {});
+    await _load();
+  }
+
+  Future<void> _delete() async {
+    final items = _selected();
+    if (items.isEmpty) return;
+    final one = items.length == 1 ? '\n${items.first.name}' : '';
+    final ok = await pcConfirm(context, '削除', '${items.length}件を削除しますか？$one\n${fs.deleteNote}', ok: '削除', danger: true);
+    if (!ok) return;
+    final paths = [for (final e in items) e.path];
+    await _busy('削除中', (p) => fs.delete(paths));
+    _changed = true;
+    if (mounted) setState(_sel.clear);
+    await _load();
+  }
+
+  Future<void> _rename() async {
+    final items = _selected();
+    if (items.length != 1) {
+      pcToast(context, '名前を変えるのは1件だけ選んでください');
+      return;
+    }
+    final e = items.first;
+    final n = await pcPrompt(context, '名前を変える', initial: e.name, ok: '変更');
+    if (n == null) return;
+    final name = n.trim();
+    if (name.isEmpty || name == e.name) return;
+    if (name.contains('/')) {
+      if (mounted) await pcAlert(context, '名前が正しくありません', '「/」は使えません');
+      return;
+    }
+    await _busy('変更中', (p) => fs.rename(e.path, name));
+    _changed = true;
+    if (mounted) setState(_sel.clear);
+    await _load();
+  }
+
+  Future<void> _mkdir() async {
+    final n = await pcPrompt(context, '新しいフォルダ', hint: 'フォルダ名', ok: '作る');
+    if (n == null) return;
+    final name = n.trim();
+    if (name.isEmpty || name.contains('/')) return;
+    await _busy('作成中', (p) => fs.mkdir(fs.join(_cur, name)));
+    _changed = true;
+    await _load();
+  }
+
+  Future<void> _share() async {
+    final files = [
+      for (final e in _selected())
+        if (!e.isDir) e.path
+    ];
+    if (files.isEmpty) {
+      pcToast(context, '共有できるのはファイルだけです');
+      return;
+    }
+    try {
+      await channel.invokeMethod('share', {'paths': files});
+    } catch (err) {
+      if (mounted) pcToast(context, '共有できませんでした: $err');
+    }
+  }
+
+  Future<void> _saveToDevice() async {
+    final items = _selected();
+    if (items.isEmpty) return;
+    final dest = '${Cfg.root}/Download';
+    final ok = await _busy('端末へ保存中', (p) => transfer(fs, localFs, items, dest, false, p), cancelable: true);
+    if (ok && mounted) {
+      setState(_sel.clear);
+      pcToast(context, '端末の Download に保存しました');
+    }
+  }
+
+  Future<void> _info() async {
+    final items = _selected();
+    if (items.isEmpty) return;
+    if (items.length == 1) {
+      final e = items.first;
+      await pcAlert(
+        context,
+        '詳細',
+        '名前: ${e.name}\n場所: ${e.path}\n種類: ${e.isDir ? 'フォルダ' : (extOf(e.name).isEmpty ? 'ファイル' : '${extOf(e.name)} ファイル')}\n'
+            '${e.isDir ? '' : 'サイズ: ${fmtSize(e.size)} (${e.size} B)\n'}更新: ${fmtDate(e.mtime)}',
+      );
+    } else {
+      var sum = 0;
+      for (final e in items) {
+        if (!e.isDir) sum += e.size;
+      }
+      await pcAlert(context, '詳細', '${items.length}件を選択中\nファイルの合計: ${fmtSize(sum)}\n（フォルダの中身は含みません）');
+    }
+  }
+
+  Future<void> _more() async {
+    final items = <MapEntry<String, String>>[];
+    if (!fs.isServer) items.add(const MapEntry('共有', 'share'));
+    if (fs.isServer) items.add(const MapEntry('端末の Download へ保存', 'save'));
+    items.add(const MapEntry('詳細', 'info'));
+    final r = await pcPick<String>(context, 'その他', items);
+    if (r == 'share') await _share();
+    if (r == 'save') await _saveToDevice();
+    if (r == 'info') await _info();
+  }
+
+  Future<void> _sortMenu() async {
+    final r = await pcPick<String>(context, '並び替え', const [
+      MapEntry('名前（あ→ん）', 'name:1'),
+      MapEntry('名前（ん→あ）', 'name:0'),
+      MapEntry('日付（新しい順）', 'date:0'),
+      MapEntry('日付（古い順）', 'date:1'),
+      MapEntry('サイズ（大きい順）', 'size:0'),
+      MapEntry('サイズ（小さい順）', 'size:1'),
+    ]);
+    if (r == null) return;
+    final p = r.split(':');
+    setState(() {
+      _sort = p[0];
+      _asc = p[1] == '1';
+    });
+  }
+
+  Future<void> _menu() async {
+    final items = <MapEntry<String, String>>[];
+    if (!_flat && !(fs.isServer && _cur.isEmpty)) items.add(const MapEntry('新しいフォルダ', 'mkdir'));
+    items.add(const MapEntry('並び替え', 'sort'));
+    items.add(MapEntry(_grid ? 'リスト表示にする' : 'サムネイル表示にする', 'view'));
+    items.add(MapEntry(Cfg.showHidden ? '隠しファイルを隠す' : '隠しファイルを表示', 'hidden'));
+    items.add(const MapEntry('更新', 'reload'));
+    if (fs.isServer) items.add(const MapEntry('サーバーのゴミ箱を空にする', 'trash'));
+    final r = await pcPick<String>(context, 'メニュー', items);
+    if (r == null) return;
+    switch (r) {
+      case 'mkdir':
+        await _mkdir();
+        break;
+      case 'sort':
+        await _sortMenu();
+        break;
+      case 'view':
+        setState(() => _grid = !_grid);
+        break;
+      case 'hidden':
+        setState(() => Cfg.showHidden = !Cfg.showHidden);
+        await Cfg.save();
+        break;
+      case 'reload':
+        await _load();
+        break;
+      case 'trash':
+        final f = fs;
+        if (f is ServerFs) {
+          final ok = await pcConfirm(context, 'ゴミ箱を空にする', 'サーバーの ~/.fm_trash の中身を完全に消します。元に戻せません。', ok: '空にする', danger: true);
+          if (ok && mounted) {
+            await _busy('削除中', (p) => f.emptyTrash());
+          }
+        }
+        break;
+    }
+  }
+
+  // ---------- 見た目 ----------
+  Widget _thumb(FEntry e, double size, {bool big = false}) {
+    final ic = iconFor(e);
+    Widget inner = Icon(ic.icon, color: ic.color, size: big ? size * 0.55 : size * 0.6);
+    if (!fs.isServer && !e.isDir && kindOf(e.name) == 'image') {
+      inner = Image.file(
+        File(e.path),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        cacheWidth: big ? 260 : 120,
+        gaplessPlayback: true,
+        errorBuilder: (c, err, st) => Icon(ic.icon, color: ic.color, size: size * 0.6),
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: bevel(fill: const Color(0xFF14141C)),
+      child: inner,
+    );
+  }
+
+  Widget _check(bool on) {
+    return Container(
+      width: 26,
+      height: 26,
+      margin: const EdgeInsets.only(left: 8),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: on ? kCyan : kBg, border: Border.all(color: kLine, width: 2)),
+      child: on ? const Icon(Icons.check, color: Colors.black, size: 20) : null,
+    );
+  }
+
+  String _where(FEntry e) {
+    final p = fs.parent(e.path);
+    return p.startsWith(Cfg.root) ? p.substring(Cfg.root.length).replaceFirst('/', '') : p;
+  }
+
+  Widget _row(FEntry e, List<FEntry> shown) {
+    final on = _sel.contains(e.path);
+    var sub = e.isDir ? fmtDate(e.mtime) : '${fmtSize(e.size)}   ${fmtDate(e.mtime)}';
+    if (_flat) sub = '$sub\n${_where(e)}';
+    return Material(
+      color: on ? kSel : kBg,
+      child: InkWell(
+        onTap: () => _tap(e, shown),
+        onLongPress: () => _toggle(e),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 66),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF262626)))),
+          child: Row(
+            children: [
+              _thumb(e, 50),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(e.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: e.isDir ? kYellow : kTxt, fontSize: 16)),
+                    if (sub.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMut, fontSize: 12)),
+                      ),
+                  ],
+                ),
+              ),
+              if (_sel.isNotEmpty) _check(on),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cell(FEntry e, List<FEntry> shown) {
+    final on = _sel.contains(e.path);
+    return InkWell(
+      onTap: () => _tap(e, shown),
+      onLongPress: () => _toggle(e),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: on ? kSel : kBg,
+          border: Border.all(color: on ? kCyan : const Color(0xFF262626), width: on ? 2 : 1),
+        ),
+        child: Column(
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (c, k) => Center(child: _thumb(e, k.maxHeight < k.maxWidth ? k.maxHeight : k.maxWidth, big: true)),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(e.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: e.isDir ? kYellow : kTxt, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _crumbs() {
+    final cs = fs.crumbs(_cur);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_cc.hasClients) _cc.jumpTo(_cc.position.maxScrollExtent);
+    });
+    return Container(
+      height: 42,
+      width: double.infinity,
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kLine, width: 2))),
+      child: SingleChildScrollView(
+        controller: _cc,
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          children: [
+            for (int i = 0; i < cs.length; i++) ...[
+              if (i > 0) const Text('›', style: TextStyle(color: kMut, fontSize: 18)),
+              InkWell(
+                onTap: () {
+                  if (cs[i].path != _cur) _go(cs[i].path);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                  child: Text(cs[i].label,
+                      style: TextStyle(color: i == cs.length - 1 ? kYellow : kCyan, fontSize: 15, fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ]
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body(List<FEntry> shown) {
+    if (_loading) {
+      return const Center(child: Text('読み込み中…', style: TextStyle(color: kCyan, fontSize: 17)));
+    }
+    if (_err != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_err!, textAlign: TextAlign.center, style: const TextStyle(color: kRed, fontSize: 15, height: 1.4)),
+              const SizedBox(height: 16),
+              PcBtn('もう一度', onTap: _load, width: 160),
+            ],
+          ),
+        ),
+      );
+    }
+    if (shown.isEmpty) {
+      return Center(
+        child: Text(_query.isNotEmpty ? '見つかりません' : 'ファイルがありません', style: const TextStyle(color: kMut, fontSize: 16)),
+      );
+    }
+    Widget list;
+    if (_grid) {
+      list = GridView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(6),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6, childAspectRatio: 0.82),
+        itemCount: shown.length,
+        itemBuilder: (c, i) => _cell(shown[i], shown),
+      );
+    } else {
+      list = ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: shown.length,
+        itemBuilder: (c, i) => _row(shown[i], shown),
+      );
+    }
+    return RefreshIndicator(color: kCyan, backgroundColor: kBg, onRefresh: _load, child: list);
+  }
+
+  Widget _selBar() {
+    Widget b(String t, VoidCallback f, {Color bg = kBtn}) => Expanded(
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: PcBtn(t, onTap: f, bg: bg, fontSize: 13)),
+        );
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: const BoxDecoration(color: kBg, border: Border(top: BorderSide(color: kLine, width: 2))),
+      child: Row(
+        children: [
+          b('コピー', () => _copy(false)),
+          b('移動', () => _copy(true)),
+          b('削除', _delete, bg: kRed),
+          b('名前', _rename),
+          b('その他', _more),
+        ],
+      ),
+    );
+  }
+
+  Widget _pasteBar() {
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: const BoxDecoration(color: kBg, border: Border(top: BorderSide(color: kYellow, width: 2))),
+      child: Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text('${Clip.cut ? '移動' : 'コピー'} ${Clip.items.length}件\n（${Clip.fs!.label}から）',
+                  style: const TextStyle(color: kYellow, fontSize: 13, height: 1.3)),
+            ),
+          ),
+          PcBtn('ここに貼付', bg: kYellow, onTap: _paste),
+          const SizedBox(width: 6),
+          PcBtn('取消', onTap: () => setState(Clip.clear)),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _visible();
+    final selecting = _sel.isNotEmpty;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _back();
+      },
+      child: Scaffold(
+        backgroundColor: kBg,
+        body: SafeArea(
+          child: Column(
+            children: [
+              PcBar(
+                leading: BarIcon(selecting ? Icons.close : Icons.arrow_back, onTap: _back),
+                title: Text(selecting ? '${_sel.length}件 選択中' : widget.title),
+                actions: selecting
+                    ? [
+                        BarIcon(Icons.select_all, onTap: () => setState(() => _sel.addAll(shown.map((e) => e.path)))),
+                      ]
+                    : [
+                        BarIcon(Icons.search, onTap: () => setState(() => _searching = !_searching)),
+                        BarIcon(Icons.more_vert, onTap: _menu),
+                      ],
+              ),
+              if (!_flat) _crumbs(),
+              if (_searching)
+                Container(
+                  color: kBg,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: TextField(
+                    controller: _qc,
+                    autofocus: true,
+                    style: const TextStyle(color: kTxt, fontSize: 16, fontFamily: kMono),
+                    cursorColor: kCyan,
+                    onChanged: (v) => setState(() => _query = v),
+                    decoration: const InputDecoration(
+                      hintText: 'このフォルダ内を検索',
+                      hintStyle: TextStyle(color: kMut),
+                      prefixIcon: Icon(Icons.search, color: kCyan),
+                      enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kLine, width: 2)),
+                      focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kCyan, width: 2)),
+                    ),
+                  ),
+                ),
+              Expanded(child: _body(shown)),
+              if (selecting)
+                _selBar()
+              else if (Clip.has && !_flat)
+                _pasteBar(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

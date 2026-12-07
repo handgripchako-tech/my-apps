@@ -1,0 +1,671 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'browser.dart';
+import 'fs.dart';
+import 'scan.dart';
+import 'ui.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.black,
+    statusBarIconBrightness: Brightness.light,
+    systemNavigationBarColor: Colors.black,
+    systemNavigationBarIconBrightness: Brightness.light,
+  ));
+  await Cfg.load();
+  runApp(const FilerApp());
+}
+
+class FilerApp extends StatelessWidget {
+  const FilerApp({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'ファイルマネージャ',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        useMaterial3: false,
+        fontFamily: kMono,
+        scaffoldBackgroundColor: kBg,
+        canvasColor: kBg,
+        colorScheme: const ColorScheme.dark(primary: kCyan, secondary: kYellow, surface: kBg),
+        splashFactory: NoSplash.splashFactory,
+        dialogTheme: const DialogThemeData(
+          backgroundColor: kBg,
+          shape: RoundedRectangleBorder(side: BorderSide(color: kLine, width: 2)),
+        ),
+      ),
+      home: const HomePage(),
+    );
+  }
+}
+
+/// ホームのタイル（立体の枠 + アイコン + 名前 + 容量）
+class Tile extends StatelessWidget {
+  const Tile({super.key, required this.icon, required this.color, required this.name, required this.sub, this.onTap, this.bar});
+  final IconData icon;
+  final Color color;
+  final String name;
+  final String sub;
+  final VoidCallback? onTap;
+  final double? bar;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 10, 6, 8),
+        decoration: bevel(fill: const Color(0xFF0C0C14)),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 60,
+              height: 60,
+              alignment: Alignment.center,
+              decoration: bevel(fill: const Color(0xFF14141C)),
+              child: Icon(icon, color: color, size: 36),
+            ),
+            const SizedBox(height: 8),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(name, maxLines: 1, style: const TextStyle(color: kTxt, fontSize: 15, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(sub, maxLines: 1, style: const TextStyle(color: kMut, fontSize: 12)),
+            ),
+            if (bar != null) ...[
+              const SizedBox(height: 6),
+              BlockBar(bar!, color: bar! > 0.9 ? kRed : kGreen, height: 6),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  bool _perm = true;
+  int _total = 0;
+  int _free = 0;
+  bool _srvOk = false;
+  bool _srvChecked = false;
+  int _srvFree = 0;
+  int _srvTotal = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Scan.i.addListener(_onScan);
+    Scan.i.loadCache();
+    _init();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    Scan.i.removeListener(_onScan);
+    super.dispose();
+  }
+
+  void _onScan() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkPerm();
+      _srvCheck();
+    }
+  }
+
+  Future<void> _init() async {
+    await _checkPerm();
+    unawaited(_srvCheck());
+    if (Cfg.start == 'server' && mounted) {
+      _openServer();
+    }
+  }
+
+  Future<void> _checkPerm() async {
+    var ok = true;
+    try {
+      ok = (await channel.invokeMethod('hasAll')) == true;
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _perm = ok);
+    if (ok) {
+      unawaited(_storage());
+      if (!Scan.i.ready && !Scan.i.scanning) unawaited(Scan.i.run());
+    }
+  }
+
+  Future<void> _storage() async {
+    try {
+      final m = await channel.invokeMethod('storage', {'path': Cfg.root});
+      if (m is Map && mounted) {
+        setState(() {
+          _total = (m['total'] as num?)?.toInt() ?? 0;
+          _free = (m['free'] as num?)?.toInt() ?? 0;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _srvCheck() async {
+    try {
+      final r = await serverFs.loadRoots();
+      if (!mounted) return;
+      setState(() {
+        _srvOk = r.isNotEmpty;
+        _srvChecked = true;
+        _srvFree = r.isNotEmpty ? r.first.free : 0;
+        _srvTotal = r.isNotEmpty ? r.first.total : 0;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _srvOk = false;
+        _srvChecked = true;
+      });
+    }
+  }
+
+  Future<void> _push(Widget w) async {
+    final r = await Navigator.push<bool>(context, MaterialPageRoute<bool>(builder: (_) => w));
+    if (r == true) unawaited(Scan.i.run());
+    unawaited(_storage());
+  }
+
+  bool _needPerm() {
+    if (_perm) return false;
+    pcToast(context, '先に「ファイルへのアクセス」を許可してください');
+    return true;
+  }
+
+  Future<void> _openLocal(String title, String path) async {
+    if (_needPerm()) return;
+    await _push(BrowserPage(fs: localFs, title: title, startPath: path, rootPath: Cfg.root));
+  }
+
+  Future<void> _openCat(String title, String key, {bool grid = false}) async {
+    if (_needPerm()) return;
+    await _push(BrowserPage(
+      fs: localFs,
+      title: title,
+      grid: grid,
+      loader: () async {
+        if (!Scan.i.ready && !Scan.i.scanning) unawaited(Scan.i.run());
+        await Scan.i.whenReady();
+        return Scan.i.listOf(key);
+      },
+    ));
+  }
+
+  Future<void> _openServer() async {
+    await _push(BrowserPage(fs: serverFs, title: 'サーバー'));
+    unawaited(_srvCheck());
+  }
+
+  String _sub(String k) {
+    final c = Scan.i.cats[k];
+    if (c == null) return Scan.i.scanning ? '集計中…' : '—';
+    return '${fmtSize(c.size)} (${c.count})';
+  }
+
+  Widget _permBanner() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(border: Border.all(color: kRed, width: 2)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('ファイルを見るには「すべてのファイルへのアクセス」の許可が必要です。',
+              style: TextStyle(color: kTxt, fontSize: 14, height: 1.4)),
+          const SizedBox(height: 8),
+          PcBtn('許可の設定を開く', bg: kYellow, onTap: () => channel.invokeMethod('requestAll')),
+        ],
+      ),
+    );
+  }
+
+  Widget _serverTile() {
+    final color = !_srvChecked ? kMut : (_srvOk ? kGreen : kRed);
+    final status = !_srvChecked
+        ? '確認中…'
+        : (_srvOk ? 'つながっています  空き ${fmtSize(_srvFree)}' : 'つながりません（Tailscaleをオンに）');
+    final used = _srvTotal > 0 ? (_srvTotal - _srvFree) / _srvTotal : 0.0;
+    return InkWell(
+      onTap: _openServer,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: bevel(fill: const Color(0xFF0C0C14)),
+        child: Row(
+          children: [
+            Container(
+              width: 60,
+              height: 60,
+              alignment: Alignment.center,
+              decoration: bevel(fill: const Color(0xFF14141C)),
+              child: Icon(Icons.dns, color: color, size: 36),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('サーバー (test-server)', style: TextStyle(color: kTxt, fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 3),
+                  Text(status, style: TextStyle(color: color, fontSize: 12)),
+                  if (_srvOk && _srvTotal > 0) ...[
+                    const SizedBox(height: 6),
+                    BlockBar(used.toDouble(), color: used > 0.9 ? kRed : kCyan, height: 6),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final used = _total > 0 ? (_total - _free) / _total : 0.0;
+    final pct = (used * 100).round();
+    final tiles = <Widget>[
+      Tile(
+        icon: Icons.sd_storage,
+        color: kCyan,
+        name: 'メインストレージ',
+        sub: _total > 0 ? '${fmtSize(_total - _free)} / ${fmtSize(_total)}' : '',
+        bar: _total > 0 ? used.toDouble() : null,
+        onTap: () => _openLocal('メインストレージ', Cfg.root),
+      ),
+      Tile(
+        icon: Icons.download,
+        color: kGreen,
+        name: 'ダウンロード',
+        sub: _sub('download'),
+        onTap: () => _openLocal('ダウンロード', '${Cfg.root}/Download'),
+      ),
+      Tile(
+        icon: Icons.pie_chart,
+        color: kYellow,
+        name: 'ストレージ分析',
+        sub: _total > 0 ? '$pct% 使用中' : '',
+        onTap: () {
+          if (_needPerm()) return;
+          _push(const AnalysisPage());
+        },
+      ),
+      Tile(icon: Icons.image, color: kMagenta, name: '画像', sub: _sub('image'), onTap: () => _openCat('画像', 'image', grid: true)),
+      Tile(icon: Icons.music_note, color: kCyan, name: 'オーディオ', sub: _sub('audio'), onTap: () => _openCat('オーディオ', 'audio')),
+      Tile(icon: Icons.movie, color: kRed, name: '動画', sub: _sub('video'), onTap: () => _openCat('動画', 'video')),
+      Tile(icon: Icons.description, color: kBlue, name: 'ドキュメント', sub: _sub('doc'), onTap: () => _openCat('ドキュメント', 'doc')),
+      Tile(icon: Icons.android, color: kGreen, name: 'アプリ', sub: _sub('apk'), onTap: () => _openCat('アプリ（APK）', 'apk')),
+      Tile(icon: Icons.schedule, color: kYellow, name: '新着ファイル', sub: _sub('recent'), onTap: () => _openCat('新着ファイル（7日）', 'recent')),
+    ];
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            PcBar(
+              leading: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                child: Icon(Icons.folder_open, color: Colors.black, size: 26),
+              ),
+              title: const Text('ファイルマネージャ'),
+              actions: [
+                BarIcon(Icons.refresh, onTap: () {
+                  unawaited(Scan.i.run());
+                  unawaited(_srvCheck());
+                  unawaited(_storage());
+                }),
+                BarIcon(Icons.settings, onTap: () async {
+                  await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+                  unawaited(_srvCheck());
+                }),
+              ],
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(8),
+                children: [
+                  if (!_perm) _permBanner(),
+                  _serverTile(),
+                  const SizedBox(height: 8),
+                  GridView.count(
+                    crossAxisCount: 3,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 0.86,
+                    children: tiles,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------- ストレージ分析 ----------------
+class AnalysisPage extends StatefulWidget {
+  const AnalysisPage({super.key});
+  @override
+  State<AnalysisPage> createState() => _AnalysisPageState();
+}
+
+class _AnalysisPageState extends State<AnalysisPage> {
+  int _total = 0;
+  int _free = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    Scan.i.addListener(_on);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    Scan.i.removeListener(_on);
+    super.dispose();
+  }
+
+  void _on() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _load() async {
+    try {
+      final m = await channel.invokeMethod('storage', {'path': Cfg.root});
+      if (m is Map && mounted) {
+        setState(() {
+          _total = (m['total'] as num?)?.toInt() ?? 0;
+          _free = (m['free'] as num?)?.toInt() ?? 0;
+        });
+      }
+    } catch (_) {}
+    if (!Scan.i.ready && !Scan.i.scanning) unawaited(Scan.i.run());
+  }
+
+  Widget _head(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 16, 4, 6),
+        child: Text(t, style: const TextStyle(color: kCyan, fontSize: 15, fontWeight: FontWeight.bold)),
+      );
+
+  void _open(String title, String path) {
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(builder: (_) => BrowserPage(fs: localFs, title: title, startPath: path, rootPath: Cfg.root)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sc = Scan.i;
+    final used = _total > 0 ? (_total - _free) / _total : 0.0;
+    final dirs = sc.topDirs.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final maxDir = dirs.isEmpty ? 1 : dirs.first.value;
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            PcBar(
+              leading: BarIcon(Icons.arrow_back, onTap: () => Navigator.pop(context)),
+              title: const Text('ストレージ分析'),
+              actions: [BarIcon(Icons.refresh, onTap: () => unawaited(sc.run()))],
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(10),
+                children: [
+                  if (_total > 0) ...[
+                    Text('使用中 ${fmtSize(_total - _free)} / ${fmtSize(_total)}   空き ${fmtSize(_free)}',
+                        style: const TextStyle(color: kTxt, fontSize: 15)),
+                    const SizedBox(height: 6),
+                    BlockBar(used.toDouble(), color: used > 0.9 ? kRed : kGreen, height: 14),
+                  ],
+                  if (sc.scanning)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 10),
+                      child: Text('集計中…（数十秒かかります）', style: TextStyle(color: kYellow, fontSize: 14)),
+                    ),
+                  _head('種類別'),
+                  for (final k in const ['image', 'audio', 'video', 'doc', 'apk'])
+                    if (sc.cats[k] != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                  const {'image': '画像', 'audio': 'オーディオ', 'video': '動画', 'doc': 'ドキュメント', 'apk': 'アプリ(APK)'}[k]!,
+                                  style: const TextStyle(color: kTxt, fontSize: 15)),
+                            ),
+                            Text('${fmtSize(sc.cats[k]!.size)} (${sc.cats[k]!.count})',
+                                style: const TextStyle(color: kMut, fontSize: 14)),
+                          ],
+                        ),
+                      ),
+                  _head('フォルダ別（大きい順）'),
+                  if (dirs.isEmpty && !sc.scanning) const Text('データがありません', style: TextStyle(color: kMut, fontSize: 14)),
+                  for (final d in dirs.take(25))
+                    InkWell(
+                      onTap: d.key.startsWith('(') ? null : () => _open(d.key, '${Cfg.root}/${d.key}'),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(d.key,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: d.key.startsWith('(') ? kMut : kYellow, fontSize: 15)),
+                                ),
+                                Text(fmtSize(d.value), style: const TextStyle(color: kTxt, fontSize: 14)),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            BlockBar(d.value / maxDir, color: kCyan, height: 6),
+                          ],
+                        ),
+                      ),
+                    ),
+                  _head('大きいファイル（50MB以上・上位）'),
+                  if (sc.big.isEmpty && !sc.scanning) const Text('ありません', style: TextStyle(color: kMut, fontSize: 14)),
+                  for (final e in sc.big)
+                    InkWell(
+                      onTap: () => _open(localFs.basename(localFs.parent(e.path)), localFs.parent(e.path)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(e.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTxt, fontSize: 14)),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(fmtSize(e.size), style: const TextStyle(color: kYellow, fontSize: 14)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  const Text('※ Android フォルダ（他のアプリのデータ）と . で始まる隠しフォルダは数えていません。',
+                      style: TextStyle(color: kMut, fontSize: 12, height: 1.4)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------- 設定 ----------------
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late final TextEditingController _url = TextEditingController(text: Cfg.server);
+  String _result = '';
+  bool _testing = false;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveTest() async {
+    var u = _url.text.trim();
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    if (!u.startsWith('http://') && !u.startsWith('https://')) {
+      setState(() => _result = '「http://」から始まる宛先を入れてください');
+      return;
+    }
+    Cfg.server = u;
+    await Cfg.save();
+    setState(() {
+      _testing = true;
+      _result = '接続を確認中…';
+    });
+    try {
+      final r = await serverFs.loadRoots();
+      if (!mounted) return;
+      setState(() => _result = '接続OK（${r.map((e) => e.name).join('・')}）');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _result = '$e');
+    }
+    if (mounted) setState(() => _testing = false);
+  }
+
+  Widget _toggle(String label, String note, bool on, ValueChanged<bool> f) {
+    return InkWell(
+      onTap: () => f(!on),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(color: kTxt, fontSize: 16)),
+                  if (note.isNotEmpty) Text(note, style: const TextStyle(color: kMut, fontSize: 12)),
+                ],
+              ),
+            ),
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: on ? kCyan : kBg, border: Border.all(color: kLine, width: 2)),
+              child: on ? const Icon(Icons.check, color: Colors.black, size: 22) : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            PcBar(
+              leading: BarIcon(Icons.arrow_back, onTap: () => Navigator.pop(context)),
+              title: const Text('設定'),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  const Text('サーバーの宛先（Tailscale）', style: TextStyle(color: kCyan, fontSize: 15, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _url,
+                    keyboardType: TextInputType.url,
+                    style: const TextStyle(color: kTxt, fontSize: 16, fontFamily: kMono),
+                    cursorColor: kCyan,
+                    decoration: const InputDecoration(
+                      enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kLine, width: 2)),
+                      focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kCyan, width: 2)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: PcBtn('標準に戻す', onTap: () => setState(() => _url.text = defaultServer))),
+                      const SizedBox(width: 10),
+                      Expanded(child: PcBtn('保存して接続確認', bg: kYellow, onTap: _testing ? null : _saveTest)),
+                    ],
+                  ),
+                  if (_result.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(_result,
+                          style: TextStyle(color: _result.startsWith('接続OK') ? kGreen : kYellow, fontSize: 14, height: 1.4)),
+                    ),
+                  const SizedBox(height: 20),
+                  _toggle('起動したらサーバーを開く', 'Tailscale がオンのとき便利です', Cfg.start == 'server', (v) async {
+                    setState(() => Cfg.start = v ? 'server' : 'home');
+                    await Cfg.save();
+                  }),
+                  _toggle('隠しファイルを表示', '「.」で始まるファイル・フォルダ', Cfg.showHidden, (v) async {
+                    setState(() => Cfg.showHidden = v);
+                    await Cfg.save();
+                  }),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'サーバー側は /fm/ という窓口を使います。Tailscale 経由のときだけ通り、削除したものはサーバーの ~/.fm_trash に移ります。',
+                    style: TextStyle(color: kMut, fontSize: 12, height: 1.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

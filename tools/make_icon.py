@@ -172,6 +172,14 @@ def g_navi(d):  # 道（曲がる矢印）
     d.ellipse([250, 690, 350, 790], fill=SOFT)
 
 
+def g_filer(d):  # フォルダ（見出しのつまみ + 本体 + 中の線）
+    rrect(d, (170, 220, 420, 340), 30, fill=WHITE)
+    rrect(d, (170, 290, 694, 660), 46, fill=WHITE)
+    line(d, [(250, 420), (614, 420)], 26, fill=(0, 0, 0, 70))
+    line(d, [(250, 500), (520, 500)], 26, fill=(0, 0, 0, 70))
+    line(d, [(250, 580), (430, 580)], 26, fill=(0, 0, 0, 70))
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -186,6 +194,7 @@ def g_letter(d, label=""):  # 文字だけ（予備）
 # キー: (絵, 背景の色1, 背景の色2)
 SPECS = {
     "gallery":  (g_gallery,  "#1F8A70", "#0B4F3F"),
+    "filer":    (g_filer,    "#2B55C7", "#0A1A55"),
     "memo":     (g_memo,     "#F2A93B", "#D2691E"),
     "monitor":  (g_monitor,  "#2A6FDB", "#14397A"),
     "novel":    (g_novel,    "#7B4FD6", "#3D2680"),
