@@ -5,7 +5,33 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'fs.dart';
+import 'sjis.dart';
 import 'ui.dart';
+
+/// 文字コードを自動で判定して文字にする（UTF-8 / UTF-16 / Shift_JIS）
+String decodeText(List<int> b) {
+  if (b.length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+    return utf8.decode(b.sublist(3), allowMalformed: true);
+  }
+  if (b.length >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
+    final le = b[0] == 0xFF;
+    final u = <int>[];
+    for (var i = 2; i + 1 < b.length; i += 2) {
+      u.add(le ? (b[i] | (b[i + 1] << 8)) : ((b[i] << 8) | b[i + 1]));
+    }
+    return String.fromCharCodes(u);
+  }
+  // 途中で切れた最後の1文字は無視して、厳密にUTF-8として読めるか試す
+  for (var cut = 0; cut <= 3 && cut < b.length; cut++) {
+    try {
+      return utf8.decode(b.sublist(0, b.length - cut));
+    } on FormatException {
+      continue;
+    }
+  }
+  // UTF-8 でなければ Shift_JIS（Windows日本語のテキスト）とみなす
+  return sjisDecode(b);
+}
 
 /// 画像ビューア（左右にスワイプで前後の画像へ）
 class ImageViewerPage extends StatefulWidget {
@@ -122,7 +148,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
         bytes = await File(widget.entry.path).readAsBytes();
       }
       if (bytes.length > 2 * 1024 * 1024) bytes = bytes.sublist(0, 2 * 1024 * 1024);
-      final t = utf8.decode(bytes, allowMalformed: true);
+      final t = decodeText(bytes);
       if (mounted) setState(() => _text = t);
     } catch (e) {
       if (mounted) setState(() => _err = '$e');
