@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 
 import 'browser.dart';
 import 'fs.dart';
+import 'ops.dart';
 import 'scan.dart';
+import 'tabs.dart';
 import 'ui.dart';
 
 Future<void> main() async {
@@ -17,6 +19,7 @@ Future<void> main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
   await Cfg.load();
+  await TabsModel.i.load();
   runApp(const FilerApp());
 }
 
@@ -112,6 +115,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Scan.i.addListener(_onScan);
+    TabsModel.i.addListener(_onScan);
     Scan.i.loadCache();
     _init();
   }
@@ -120,6 +124,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Scan.i.removeListener(_onScan);
+    TabsModel.i.removeListener(_onScan);
     super.dispose();
   }
 
@@ -199,28 +204,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return true;
   }
 
+  /// タブの画面を開く（閉じて戻ったら、変更があれば集計し直す）
+  Future<void> _showTabs() async {
+    if (TabsModel.i.tabs.isEmpty) return;
+    await Navigator.push<bool>(context, MaterialPageRoute<bool>(builder: (_) => const TabsPage()));
+    if (Changes.dirty) {
+      Changes.dirty = false;
+      unawaited(Scan.i.run());
+    }
+    unawaited(_storage());
+    unawaited(_srvCheck());
+  }
+
   Future<void> _openLocal(String title, String path) async {
     if (_needPerm()) return;
-    await _push(BrowserPage(fs: localFs, title: title, startPath: path, rootPath: Cfg.root));
+    TabsModel.i.openPath(localFs, title, path, Cfg.root);
+    await _showTabs();
   }
 
   Future<void> _openCat(String title, String key, {bool grid = false}) async {
     if (_needPerm()) return;
-    await _push(BrowserPage(
-      fs: localFs,
-      title: title,
-      grid: grid,
-      loader: () async {
-        if (!Scan.i.ready && !Scan.i.scanning) unawaited(Scan.i.run());
-        await Scan.i.whenReady();
-        return Scan.i.listOf(key);
-      },
-    ));
+    TabsModel.i.openFlat(title, key, grid: grid);
+    await _showTabs();
   }
 
   Future<void> _openServer() async {
-    await _push(BrowserPage(fs: serverFs, title: 'サーバー'));
-    unawaited(_srvCheck());
+    TabsModel.i.openPath(serverFs, 'サーバー', '', '');
+    await _showTabs();
+  }
+
+  Future<void> _openPinned(TabSpec t) async {
+    if (!t.fs.isServer && _needPerm()) return;
+    TabsModel.i.activate(t);
+    await _showTabs();
   }
 
   String _sub(String k) {
@@ -242,6 +258,73 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const SizedBox(height: 8),
           PcBtn('許可の設定を開く', bg: kYellow, onTap: () => channel.invokeMethod('requestAll')),
         ],
+      ),
+    );
+  }
+
+  List<Widget> _pinnedSection() {
+    final pins = TabsModel.i.pinnedTabs;
+    if (pins.isEmpty) return const <Widget>[];
+    return [
+      const Padding(
+        padding: EdgeInsets.fromLTRB(2, 0, 2, 6),
+        child: Text('ピン留めフォルダ', style: TextStyle(color: kCyan, fontSize: 14, fontWeight: FontWeight.bold)),
+      ),
+      for (final t in pins)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: InkWell(
+            onTap: () => _openPinned(t),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: bevel(fill: const Color(0xFF0C0C14)),
+              child: Row(
+                children: [
+                  Icon(t.fs.isServer ? Icons.dns : Icons.push_pin, color: kYellow, size: 24),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(t.label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: kTxt, fontSize: 16, fontWeight: FontWeight.bold)),
+                        Text(t.pinPath, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: kMut, fontSize: 11)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      const SizedBox(height: 4),
+    ];
+  }
+
+  Widget _tabsIcon() {
+    final n = TabsModel.i.tabs.length;
+    if (n == 0) return const SizedBox.shrink();
+    return InkWell(
+      onTap: _showTabs,
+      child: SizedBox(
+        width: 48,
+        height: 52,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            const Icon(Icons.tab, color: Colors.black, size: 26),
+            Positioned(
+              right: 5,
+              bottom: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                color: Colors.black,
+                child: Text('$n', style: const TextStyle(color: kYellow, fontSize: 12, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -336,6 +419,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
               title: const Text('ファイルマネージャ'),
               actions: [
+                _tabsIcon(),
                 BarIcon(Icons.refresh, onTap: () {
                   unawaited(Scan.i.run());
                   unawaited(_srvCheck());
@@ -354,6 +438,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   if (!_perm) _permBanner(),
                   _serverTile(),
                   const SizedBox(height: 8),
+                  ..._pinnedSection(),
                   GridView.count(
                     crossAxisCount: 3,
                     shrinkWrap: true,

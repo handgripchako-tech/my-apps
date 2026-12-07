@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'fs.dart';
 import 'ops.dart';
@@ -52,6 +53,11 @@ class BrowserPage extends StatefulWidget {
     this.rootPath = '',
     this.loader,
     this.grid = false,
+    this.embedded = false,
+    this.active = true,
+    this.pinned = false,
+    this.onPin,
+    this.onPath,
   });
   final Fs fs;
   final String title;
@@ -59,6 +65,11 @@ class BrowserPage extends StatefulWidget {
   final String rootPath;
   final Future<List<FEntry>> Function()? loader;
   final bool grid;
+  final bool embedded; // タブの中に入れるとき true（上の余白はタブ側で取る）
+  final bool active; // タブのうち今見ているもの（戻るボタンを受ける）
+  final bool pinned;
+  final VoidCallback? onPin;
+  final void Function(String path)? onPath;
   @override
   State<BrowserPage> createState() => _BrowserPageState();
 }
@@ -89,11 +100,29 @@ class _BrowserPageState extends State<BrowserPage> {
       _sort = 'date';
       _asc = false;
     }
+    Clip.tick.addListener(_onClip);
+    Changes.tick.addListener(_onChange);
     _load();
+  }
+
+  void _onClip() {
+    if (mounted) setState(() {});
+  }
+
+  void _onChange() {
+    if (!mounted || identical(Changes.source, this)) return;
+    _load();
+  }
+
+  void _markChanged() {
+    _changed = true;
+    Changes.bump(this);
   }
 
   @override
   void dispose() {
+    Clip.tick.removeListener(_onClip);
+    Changes.tick.removeListener(_onChange);
     _qc.dispose();
     _cc.dispose();
     super.dispose();
@@ -129,6 +158,7 @@ class _BrowserPageState extends State<BrowserPage> {
       _searching = false;
       _qc.clear();
     });
+    widget.onPath?.call(path);
     _load();
   }
 
@@ -288,9 +318,7 @@ class _BrowserPageState extends State<BrowserPage> {
   void _copy(bool cut) {
     final items = _selected();
     if (items.isEmpty) return;
-    Clip.fs = fs;
-    Clip.items = items;
-    Clip.cut = cut;
+    Clip.set(fs, items, cut);
     setState(_sel.clear);
     pcToast(context, '${items.length}件を${cut ? '切り取り' : 'コピー'}しました。貼り付けたいフォルダを開いて「ここに貼付」');
   }
@@ -306,7 +334,7 @@ class _BrowserPageState extends State<BrowserPage> {
     final cut = Clip.cut;
     await _busy(cut ? '移動中' : 'コピー中', (p) => transfer(src, fs, items, _cur, cut, p), cancelable: true);
     if (cut) Clip.clear();
-    _changed = true;
+    _markChanged();
     if (mounted) setState(() {});
     await _load();
   }
@@ -319,7 +347,7 @@ class _BrowserPageState extends State<BrowserPage> {
     if (!ok) return;
     final paths = [for (final e in items) e.path];
     await _busy('削除中', (p) => fs.delete(paths));
-    _changed = true;
+    _markChanged();
     if (mounted) setState(_sel.clear);
     await _load();
   }
@@ -340,7 +368,7 @@ class _BrowserPageState extends State<BrowserPage> {
       return;
     }
     await _busy('変更中', (p) => fs.rename(e.path, name));
-    _changed = true;
+    _markChanged();
     if (mounted) setState(_sel.clear);
     await _load();
   }
@@ -351,7 +379,7 @@ class _BrowserPageState extends State<BrowserPage> {
     final name = n.trim();
     if (name.isEmpty || name.contains('/')) return;
     await _busy('作成中', (p) => fs.mkdir(fs.join(_cur, name)));
-    _changed = true;
+    _markChanged();
     await _load();
   }
 
@@ -385,21 +413,54 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _info() async {
     final items = _selected();
     if (items.isEmpty) return;
+    String body;
+    String paths;
     if (items.length == 1) {
       final e = items.first;
-      await pcAlert(
-        context,
-        '詳細',
-        '名前: ${e.name}\n場所: ${e.path}\n種類: ${e.isDir ? 'フォルダ' : (extOf(e.name).isEmpty ? 'ファイル' : '${extOf(e.name)} ファイル')}\n'
-            '${e.isDir ? '' : 'サイズ: ${fmtSize(e.size)} (${e.size} B)\n'}更新: ${fmtDate(e.mtime)}',
-      );
+      body = '名前: ${e.name}\n種類: ${e.isDir ? 'フォルダ' : (extOf(e.name).isEmpty ? 'ファイル' : '${extOf(e.name)} ファイル')}'
+          '${e.isDir ? '' : '\nサイズ: ${fmtSize(e.size)} (${e.size} B)'}\n更新: ${fmtDate(e.mtime)}';
+      paths = e.path;
     } else {
       var sum = 0;
       for (final e in items) {
         if (!e.isDir) sum += e.size;
       }
-      await pcAlert(context, '詳細', '${items.length}件を選択中\nファイルの合計: ${fmtSize(sum)}\n（フォルダの中身は含みません）');
+      body = '${items.length}件を選択中\nファイルの合計: ${fmtSize(sum)}\n（フォルダの中身は含みません）';
+      paths = items.map((e) => e.path).join('\n');
     }
+    var copied = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => pcDialog(
+          ctx,
+          '詳細',
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(body, style: const TextStyle(color: kTxt, fontSize: 15, height: 1.4)),
+              const SizedBox(height: 12),
+              Text(items.length == 1 ? '場所（タップでコピー）' : '場所（タップでまとめてコピー）',
+                  style: const TextStyle(color: kMut, fontSize: 12)),
+              const SizedBox(height: 4),
+              InkWell(
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: paths));
+                  setD(() => copied = true);
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(border: Border.all(color: copied ? kGreen : kCyan, width: 2)),
+                  child: Text(copied ? '✔ コピーしました\n$paths' : paths,
+                      style: TextStyle(color: copied ? kGreen : kCyan, fontSize: 14, height: 1.4)),
+                ),
+              ),
+            ],
+          ),
+          [PcBtn('閉じる', bg: kYellow, onTap: () => Navigator.pop(ctx))],
+        ),
+      ),
+    );
   }
 
   Future<void> _more() async {
@@ -586,7 +647,13 @@ class _BrowserPageState extends State<BrowserPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_cc.hasClients) _cc.jumpTo(_cc.position.maxScrollExtent);
     });
-    return Container(
+    return GestureDetector(
+      onLongPress: () async {
+        if (_cur.isEmpty) return;
+        await Clipboard.setData(ClipboardData(text: _cur));
+        if (mounted) pcToast(context, 'フォルダのパスをコピーしました');
+      },
+      child: Container(
       height: 42,
       width: double.infinity,
       decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kLine, width: 2))),
@@ -611,6 +678,7 @@ class _BrowserPageState extends State<BrowserPage> {
             ]
           ],
         ),
+      ),
       ),
     );
   }
@@ -693,7 +761,7 @@ class _BrowserPageState extends State<BrowserPage> {
           ),
           PcBtn('ここに貼付', bg: kYellow, onTap: _paste),
           const SizedBox(width: 6),
-          PcBtn('取消', onTap: () => setState(Clip.clear)),
+          PcBtn('取消', onTap: Clip.clear),
         ],
       ),
     );
@@ -706,11 +774,12 @@ class _BrowserPageState extends State<BrowserPage> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) _back();
+        if (!didPop && widget.active) _back();
       },
       child: Scaffold(
         backgroundColor: kBg,
         body: SafeArea(
+          top: !widget.embedded,
           child: Column(
             children: [
               PcBar(
@@ -722,6 +791,9 @@ class _BrowserPageState extends State<BrowserPage> {
                       ]
                     : [
                         BarIcon(Icons.search, onTap: () => setState(() => _searching = !_searching)),
+                        if (widget.onPin != null)
+                          BarIcon(widget.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                              color: widget.pinned ? const Color(0xFFC00018) : Colors.black, onTap: widget.onPin),
                         BarIcon(Icons.more_vert, onTap: _menu),
                       ],
               ),

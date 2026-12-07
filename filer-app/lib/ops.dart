@@ -12,16 +12,37 @@ class Progress {
   void update() => tick.value++;
 }
 
-/// コピー貼り付けの共有メモ（画面をまたいで残る）
+/// コピー貼り付けの共有メモ（画面・タブをまたいで残る。変わったら tick が動く）
 class Clip {
   static Fs? fs;
   static List<FEntry> items = <FEntry>[];
   static bool cut = false;
+  static final ValueNotifier<int> tick = ValueNotifier<int>(0);
   static bool get has => fs != null && items.isNotEmpty;
+  static void set(Fs f, List<FEntry> i, bool c) {
+    fs = f;
+    items = i;
+    cut = c;
+    tick.value++;
+  }
+
   static void clear() {
     fs = null;
     items = <FEntry>[];
     cut = false;
+    tick.value++;
+  }
+}
+
+/// ファイルを変えたことを他のタブへ知らせる（他のタブは一覧を読み直す）
+class Changes {
+  static bool dirty = false; // ホームに戻ったとき集計し直す目印
+  static Object? source;
+  static final ValueNotifier<int> tick = ValueNotifier<int>(0);
+  static void bump(Object src) {
+    dirty = true;
+    source = src;
+    tick.value++;
   }
 }
 
