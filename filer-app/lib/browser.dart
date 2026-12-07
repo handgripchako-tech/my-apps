@@ -9,29 +9,29 @@ import 'ui.dart';
 import 'viewers.dart';
 
 class _Ic {
-  final IconData icon;
+  final String icon;
   final Color color;
   const _Ic(this.icon, this.color);
 }
 
 _Ic iconFor(FEntry e) {
-  if (e.isDir) return const _Ic(Icons.folder, kYellow);
+  if (e.isDir) return const _Ic('folder', kYellow);
   switch (kindOf(e.name)) {
     case 'image':
-      return const _Ic(Icons.image, kMagenta);
+      return const _Ic('image', kMagenta);
     case 'audio':
-      return const _Ic(Icons.music_note, kCyan);
+      return const _Ic('music_note', kCyan);
     case 'video':
-      return const _Ic(Icons.movie, kRed);
+      return const _Ic('movie', kRed);
     case 'apk':
-      return const _Ic(Icons.android, kGreen);
+      return const _Ic('android', kGreen);
     case 'zip':
-      return const _Ic(Icons.archive, kYellow);
+      return const _Ic('archive', kYellow);
     case 'doc':
-      return const _Ic(Icons.description, kBlue);
+      return const _Ic('description', kBlue);
   }
-  if (isTextName(e.name)) return const _Ic(Icons.article, kTxt);
-  return const _Ic(Icons.insert_drive_file, kMut);
+  if (isTextName(e.name)) return const _Ic('article', kTxt);
+  return const _Ic('insert_drive_file', kMut);
 }
 
 String _msg(Object e) {
@@ -533,7 +533,7 @@ class _BrowserPageState extends State<BrowserPage> {
   // ---------- 見た目 ----------
   Widget _thumb(FEntry e, double size, {bool big = false}) {
     final ic = iconFor(e);
-    Widget inner = Icon(ic.icon, color: ic.color, size: big ? size * 0.55 : size * 0.6);
+    Widget inner = Px(ic.icon, color: ic.color, size: big ? size * 0.55 : size * 0.6);
     if (!fs.isServer && !e.isDir && kindOf(e.name) == 'image') {
       inner = Image.file(
         File(e.path),
@@ -542,16 +542,22 @@ class _BrowserPageState extends State<BrowserPage> {
         fit: BoxFit.cover,
         cacheWidth: big ? 260 : 120,
         gaplessPlayback: true,
-        errorBuilder: (c, err, st) => Icon(ic.icon, color: ic.color, size: size * 0.6),
+        errorBuilder: (c, err, st) => Px(ic.icon, color: ic.color, size: size * 0.6),
       );
     }
     return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: bevel(fill: const Color(0xFF14141C)),
+      decoration: bevel(color: const Color(0xFF555555)),
       child: inner,
     );
+  }
+
+  // 今いるフォルダの名前をタイトルにする（タブの中で移動しても合わせる）
+  String _titleText() {
+    if (_flat || _cur.isEmpty || _cur == widget.rootPath) return widget.title;
+    return fs.basename(_cur);
   }
 
   Widget _check(bool on) {
@@ -561,7 +567,7 @@ class _BrowserPageState extends State<BrowserPage> {
       margin: const EdgeInsets.only(left: 8),
       alignment: Alignment.center,
       decoration: BoxDecoration(color: on ? kCyan : kBg, border: Border.all(color: kLine, width: 2)),
-      child: on ? const Icon(Icons.check, color: Colors.black, size: 20) : null,
+      child: on ? const Px('check', color: Colors.black, size: 20) : null,
     );
   }
 
@@ -783,18 +789,18 @@ class _BrowserPageState extends State<BrowserPage> {
           child: Column(
             children: [
               PcBar(
-                leading: BarIcon(selecting ? Icons.close : Icons.arrow_back, onTap: _back),
-                title: Text(selecting ? '${_sel.length}件 選択中' : widget.title),
+                leading: BarIcon(selecting ? 'close' : 'arrow_back', onTap: _back),
+                title: Text(selecting ? '${_sel.length}件 選択中' : _titleText()),
                 actions: selecting
                     ? [
-                        BarIcon(Icons.select_all, onTap: () => setState(() => _sel.addAll(shown.map((e) => e.path)))),
+                        BarIcon('select_all', onTap: () => setState(() => _sel.addAll(shown.map((e) => e.path)))),
                       ]
                     : [
-                        BarIcon(Icons.search, onTap: () => setState(() => _searching = !_searching)),
+                        BarIcon('search', onTap: () => setState(() => _searching = !_searching)),
                         if (widget.onPin != null)
-                          BarIcon(widget.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                          BarIcon(widget.pinned ? 'push_pin' : 'push_pin_outlined',
                               color: widget.pinned ? const Color(0xFFC00018) : Colors.black, onTap: widget.onPin),
-                        BarIcon(Icons.more_vert, onTap: _menu),
+                        BarIcon('more_vert', onTap: _menu),
                       ],
               ),
               if (!_flat) _crumbs(),
@@ -811,7 +817,7 @@ class _BrowserPageState extends State<BrowserPage> {
                     decoration: const InputDecoration(
                       hintText: 'このフォルダ内を検索',
                       hintStyle: TextStyle(color: kMut),
-                      prefixIcon: Icon(Icons.search, color: kCyan),
+                      prefixIcon: Px('search', color: kCyan),
                       enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kLine, width: 2)),
                       focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kCyan, width: 2)),
                     ),

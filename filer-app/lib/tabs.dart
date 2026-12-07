@@ -47,10 +47,10 @@ class TabSpec {
     return fs.basename(p);
   }
 
-  IconData get icon {
-    if (pinned) return Icons.push_pin;
-    if (fs.isServer) return Icons.dns;
-    return flat ? Icons.view_list : Icons.folder;
+  String get icon {
+    if (pinned) return 'push_pin';
+    if (fs.isServer) return 'dns';
+    return flat ? 'view_list' : 'folder';
   }
 }
 
@@ -261,7 +261,7 @@ class _TabsPageState extends State<TabsPage> {
     return Padding(
       padding: const EdgeInsets.only(right: 4),
       child: Material(
-        color: on ? kCyan : const Color(0xFF1A1A22),
+        color: on ? kCyan : kBg,
         child: InkWell(
           onTap: () {
             m.active = i;
@@ -270,11 +270,11 @@ class _TabsPageState extends State<TabsPage> {
           child: Container(
             constraints: const BoxConstraints(maxWidth: 170, minWidth: 64),
             padding: EdgeInsets.only(left: 8, right: t.pinned ? 8 : 0),
-            decoration: bevel(pressed: on),
+            decoration: BoxDecoration(border: Border.all(color: on ? kCyan : kLine, width: 2)),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(t.icon, size: 18, color: t.pinned ? (on ? const Color(0xFFC00018) : kYellow) : fg),
+                Px(t.icon, size: 18, color: t.pinned ? (on ? const Color(0xFFC00018) : kYellow) : fg),
                 const SizedBox(width: 5),
                 Flexible(
                   child: Text(t.label,
@@ -285,7 +285,7 @@ class _TabsPageState extends State<TabsPage> {
                 if (!t.pinned)
                   InkWell(
                     onTap: () => m.close(i),
-                    child: SizedBox(width: 36, height: 40, child: Icon(Icons.close, size: 18, color: fg)),
+                    child: SizedBox(width: 36, height: 40, child: Px('close', size: 18, color: fg)),
                   ),
               ],
             ),

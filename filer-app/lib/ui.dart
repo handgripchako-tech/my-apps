@@ -15,23 +15,38 @@ const Color kTxt = Color(0xFFF2F2F2);
 const Color kMut = Color(0xFF9A9A9A);
 const Color kSel = Color(0xFF16305A);
 
-/// 立体の縁（白い上左・暗い下右。pressed で逆）
-BoxDecoration bevel({Color? fill, bool pressed = false}) {
-  const light = Colors.white70;
-  const dark = Color(0xFF555555);
+/// 平らな枠（PC-98 の画面のように、立体にしない）
+BoxDecoration bevel({Color? fill, bool pressed = false, Color color = kLine}) {
   return BoxDecoration(
     color: fill,
-    border: Border(
-      top: BorderSide(color: pressed ? dark : light, width: 2),
-      left: BorderSide(color: pressed ? dark : light, width: 2),
-      bottom: BorderSide(color: pressed ? light : dark, width: 2),
-      right: BorderSide(color: pressed ? light : dark, width: 2),
-    ),
+    border: Border.all(color: pressed ? kCyan : color, width: 2),
   );
 }
 
-/// PC-98 風の立体ボタン。指で押しやすいよう高さは 44 以上
-class PcBtn extends StatelessWidget {
+/// 二重線の枠（PC-98 のウィンドウ風）
+class Frame98 extends StatelessWidget {
+  const Frame98({super.key, required this.child, this.color = kLine, this.fill, this.padding = const EdgeInsets.all(8)});
+  final Widget child;
+  final Color color;
+  final Color? fill;
+  final EdgeInsets padding;
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: fill, border: Border.all(color: color, width: 2)),
+      child: Container(
+        padding: padding,
+        decoration: BoxDecoration(border: Border.all(color: color, width: 1)),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// PC-98 風のボタン。枠と文字は色つき、押している間は色を反転する。高さは 44 以上
+/// bg は「色の指定」（kBtn のままなら白）
+class PcBtn extends StatefulWidget {
   const PcBtn(this.label,
       {super.key, this.onTap, this.bg = kBtn, this.fg = Colors.black, this.width, this.fontSize = 14});
   final String label;
@@ -41,22 +56,32 @@ class PcBtn extends StatelessWidget {
   final double? width;
   final double fontSize;
   @override
+  State<PcBtn> createState() => _PcBtnState();
+}
+
+class _PcBtnState extends State<PcBtn> {
+  bool _down = false;
+  @override
   Widget build(BuildContext context) {
-    return Material(
-      color: onTap == null ? const Color(0xFF555555) : bg,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          width: width,
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          alignment: Alignment.center,
-          decoration: bevel(),
-          child: Text(label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: fg, fontSize: fontSize, fontWeight: FontWeight.bold, fontFamily: kMono)),
-        ),
+    final on = widget.onTap != null;
+    final accent = !on ? const Color(0xFF555555) : (widget.bg == kBtn ? kTxt : widget.bg);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: on ? (_) => setState(() => _down = true) : null,
+      onTapCancel: on ? () => setState(() => _down = false) : null,
+      onTapUp: on ? (_) => setState(() => _down = false) : null,
+      onTap: widget.onTap,
+      child: Container(
+        width: widget.width,
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: _down ? accent : kBg, border: Border.all(color: accent, width: 2)),
+        child: Text(widget.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: _down ? kBg : accent, fontSize: widget.fontSize, fontWeight: FontWeight.bold, fontFamily: kMono)),
       ),
     );
   }
@@ -126,31 +151,230 @@ class PcBar extends StatelessWidget {
 
 class BarIcon extends StatelessWidget {
   const BarIcon(this.icon, {super.key, this.onTap, this.color = Colors.black});
-  final IconData icon;
+  final String icon;
   final VoidCallback? onTap;
   final Color color;
   @override
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      child: SizedBox(width: 48, height: 52, child: Icon(icon, color: color, size: 26)),
+      child: SizedBox(width: 48, height: 52, child: Center(child: Px(icon, color: color, size: 26))),
     );
   }
+}
+
+/// 文字のボタン（バーの上）
+class BarLabel extends StatelessWidget {
+  const BarLabel(this.label, {super.key, this.onTap});
+  final String label;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        width: 48,
+        height: 52,
+        child: Center(child: Text(label, style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.bold))),
+      ),
+    );
+  }
+}
+
+// ---------- ドット絵のアイコン（12x12 の升目。[x, y, 幅, 高さ, 濃さ] 濃さ 1 は薄い色） ----------
+List<List<int>> _line(int x0, int y0, int x1, int y1, int w) {
+  final out = <List<int>>[];
+  final n = (x1 - x0).abs();
+  for (var k = 0; k <= n; k++) {
+    final x = x0 + (x1 >= x0 ? k : -k);
+    final y = y0 + (y1 >= y0 ? k : -k);
+    out.add([x, y, w, 1, 0]);
+  }
+  return out;
+}
+
+const List<List<int>> _ring = [
+  [4, 0, 4, 1, 0], [2, 1, 2, 1, 0], [8, 1, 2, 1, 0], [1, 2, 1, 1, 0], [10, 2, 1, 1, 0],
+  [0, 3, 1, 6, 0], [11, 3, 1, 6, 0], [1, 9, 1, 1, 0], [10, 9, 1, 1, 0], [2, 10, 2, 1, 0],
+  [8, 10, 2, 1, 0], [4, 11, 4, 1, 0],
+];
+
+List<List<int>> _ops(String n) {
+  switch (n) {
+    case 'folder':
+    case 'folder_open':
+      return const [
+        [1, 2, 4, 1, 0], [0, 3, 12, 1, 0], [0, 3, 1, 7, 0], [11, 3, 1, 7, 0], [0, 9, 12, 1, 0], [1, 4, 10, 5, 1],
+      ];
+    case 'insert_drive_file':
+      return const [
+        [2, 0, 7, 1, 0], [2, 0, 1, 11, 0], [8, 0, 1, 3, 0], [8, 2, 2, 1, 0], [9, 2, 1, 9, 0], [2, 10, 8, 1, 0],
+        [3, 1, 5, 9, 1], [8, 3, 1, 7, 1],
+      ];
+    case 'description':
+      return const [
+        [2, 0, 7, 1, 0], [2, 0, 1, 11, 0], [8, 0, 1, 3, 0], [8, 2, 2, 1, 0], [9, 2, 1, 9, 0], [2, 10, 8, 1, 0],
+        [4, 4, 4, 1, 0], [4, 6, 4, 1, 0], [4, 8, 3, 1, 0],
+      ];
+    case 'image':
+      return const [
+        [0, 1, 12, 1, 0], [0, 10, 12, 1, 0], [0, 1, 1, 10, 0], [11, 1, 1, 10, 0], [8, 3, 2, 2, 0],
+        [3, 6, 2, 1, 0], [2, 7, 4, 1, 0], [1, 8, 6, 2, 0], [6, 8, 4, 2, 0],
+      ];
+    case 'music_note':
+      return const [
+        [5, 1, 1, 8, 0], [6, 1, 4, 2, 0], [8, 3, 2, 3, 0], [2, 8, 4, 3, 0], [3, 7, 2, 1, 0],
+      ];
+    case 'movie':
+      return const [
+        [0, 1, 12, 1, 0], [0, 10, 12, 1, 0], [0, 1, 1, 10, 0], [11, 1, 1, 10, 0],
+        [4, 3, 1, 6, 0], [5, 4, 1, 4, 0], [6, 5, 1, 2, 0], [2, 3, 1, 1, 1], [2, 6, 1, 1, 1], [2, 8, 1, 1, 1],
+        [9, 3, 1, 1, 1], [9, 6, 1, 1, 1], [9, 8, 1, 1, 1],
+      ];
+    case 'android':
+      return const [
+        [3, 1, 1, 1, 0], [8, 1, 1, 1, 0], [3, 2, 6, 3, 0], [4, 3, 1, 1, 1], [7, 3, 1, 1, 1],
+        [2, 5, 8, 5, 0], [0, 5, 1, 4, 0], [11, 5, 1, 4, 0], [3, 10, 2, 2, 0], [7, 10, 2, 2, 0],
+      ];
+    case 'archive':
+      return const [
+        [1, 2, 10, 3, 0], [2, 5, 1, 6, 0], [9, 5, 1, 6, 0], [2, 10, 8, 1, 0], [3, 5, 6, 5, 1], [4, 6, 4, 1, 0],
+      ];
+    case 'article':
+    case 'view_list':
+      return const [
+        [1, 1, 10, 1, 0], [1, 3, 10, 1, 0], [1, 5, 7, 1, 0], [1, 7, 10, 1, 0], [1, 9, 6, 1, 0],
+      ];
+    case 'dns':
+      return const [
+        [1, 1, 10, 1, 0], [1, 4, 10, 1, 0], [1, 1, 1, 4, 0], [10, 1, 1, 4, 0], [8, 2, 2, 1, 0],
+        [1, 6, 10, 1, 0], [1, 9, 10, 1, 0], [1, 6, 1, 4, 0], [10, 6, 1, 4, 0], [8, 7, 2, 1, 0],
+        [2, 2, 3, 1, 1], [2, 7, 3, 1, 1], [5, 10, 2, 1, 0], [3, 11, 6, 1, 0],
+      ];
+    case 'sd_storage':
+      return const [
+        [0, 3, 12, 1, 0], [0, 8, 12, 1, 0], [0, 3, 1, 6, 0], [11, 3, 1, 6, 0], [1, 4, 10, 4, 1],
+        [8, 6, 2, 1, 0], [2, 6, 4, 1, 0],
+      ];
+    case 'download':
+      return const [
+        [5, 1, 2, 6, 0], [3, 6, 6, 1, 0], [4, 7, 4, 1, 0], [5, 8, 2, 1, 0], [1, 10, 10, 1, 0], [1, 9, 1, 2, 0],
+        [10, 9, 1, 2, 0],
+      ];
+    case 'pie_chart':
+      return const [
+        [4, 1, 4, 1, 0], [2, 2, 8, 1, 0], [1, 3, 10, 1, 0], [0, 4, 12, 4, 0], [1, 8, 10, 1, 0], [2, 9, 8, 1, 0],
+        [4, 10, 4, 1, 0], [6, 1, 2, 1, 1], [6, 2, 4, 1, 1], [6, 3, 5, 1, 1], [6, 4, 6, 2, 1],
+      ];
+    case 'schedule':
+      return [..._ring, const [6, 3, 1, 4, 0], const [6, 6, 3, 1, 0]];
+    case 'refresh':
+      return [..._ring, const [8, 0, 4, 1, 0], const [11, 0, 1, 3, 0]];
+    case 'arrow_back':
+      return const [
+        [2, 5, 1, 2, 0], [3, 4, 1, 4, 0], [4, 3, 1, 6, 0], [5, 2, 1, 8, 0], [6, 5, 5, 2, 0],
+      ];
+    case 'search':
+      return const [
+        [2, 0, 4, 1, 0], [1, 1, 1, 1, 0], [6, 1, 1, 1, 0], [0, 2, 1, 4, 0], [7, 2, 1, 4, 0], [1, 6, 1, 1, 0],
+        [6, 6, 1, 1, 0], [2, 7, 4, 1, 0], [7, 7, 2, 2, 0], [9, 9, 3, 3, 0],
+      ];
+    case 'push_pin':
+      return const [
+        [3, 0, 6, 1, 0], [4, 1, 4, 3, 0], [2, 4, 8, 1, 0], [5, 5, 2, 6, 0],
+      ];
+    case 'push_pin_outlined':
+      return const [
+        [3, 0, 6, 1, 0], [3, 1, 1, 3, 0], [8, 1, 1, 3, 0], [2, 4, 8, 1, 0], [5, 5, 2, 6, 0],
+      ];
+    case 'more_vert':
+      return const [
+        [5, 1, 2, 2, 0], [5, 5, 2, 2, 0], [5, 9, 2, 2, 0],
+      ];
+    case 'close':
+      return [..._line(1, 1, 10, 10, 2), ..._line(10, 1, 1, 10, 2)];
+    case 'check':
+      return const [
+        [1, 6, 2, 2, 0], [3, 8, 2, 2, 0], [5, 6, 2, 2, 0], [7, 4, 2, 2, 0], [9, 2, 2, 2, 0],
+      ];
+    case 'select_all':
+      return const [
+        [1, 1, 10, 1, 0], [1, 10, 10, 1, 0], [1, 1, 1, 10, 0], [10, 1, 1, 10, 0], [3, 3, 6, 6, 1],
+      ];
+    case 'settings':
+      return const [
+        [4, 0, 4, 2, 0], [4, 10, 4, 2, 0], [0, 4, 2, 4, 0], [10, 4, 2, 4, 0], [2, 2, 2, 2, 0], [8, 2, 2, 2, 0],
+        [2, 8, 2, 2, 0], [8, 8, 2, 2, 0], [3, 3, 6, 1, 0], [3, 8, 6, 1, 0], [3, 3, 1, 6, 0], [8, 3, 1, 6, 0],
+        [4, 4, 4, 4, 1],
+      ];
+    case 'tab':
+      return const [
+        [3, 0, 9, 1, 0], [11, 0, 1, 7, 0], [3, 0, 1, 3, 0], [0, 3, 9, 1, 0], [0, 3, 1, 8, 0], [8, 3, 1, 8, 0],
+        [0, 10, 9, 1, 0],
+      ];
+  }
+  return const [
+    [0, 0, 12, 1, 0], [0, 11, 12, 1, 0], [0, 0, 1, 12, 0], [11, 0, 1, 12, 0],
+  ];
+}
+
+class Px extends StatelessWidget {
+  const Px(this.name, {super.key, this.size = 24, this.color = kTxt});
+  final String name;
+  final double size;
+  final Color color;
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(width: size, height: size, child: CustomPaint(painter: _PxPainter(name, color)));
+  }
+}
+
+class _PxPainter extends CustomPainter {
+  _PxPainter(this.name, this.color);
+  final String name;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final u = size.width / 12;
+    final p1 = Paint()
+      ..color = color
+      ..isAntiAlias = false;
+    final p2 = Paint()
+      ..color = color.withAlpha(105)
+      ..isAntiAlias = false;
+    for (final o in _ops(name)) {
+      final r = Rect.fromLTRB(
+        (o[0] * u).floorToDouble(),
+        (o[1] * u).floorToDouble(),
+        ((o[0] + o[2]) * u).ceilToDouble(),
+        ((o[1] + o[3]) * u).ceilToDouble(),
+      );
+      canvas.drawRect(r, o[4] == 1 ? p2 : p1);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PxPainter old) => old.name != name || old.color != color;
 }
 
 Widget pcDialog(BuildContext c, String title, Widget body, List<Widget> actions) {
   return Dialog(
     backgroundColor: kBg,
-    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-    shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 2)),
-    child: Padding(
-      padding: const EdgeInsets.all(14),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+    shape: const RoundedRectangleBorder(),
+    child: Frame98(
+      fill: kBg,
+      padding: const EdgeInsets.all(12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: const TextStyle(color: kCyan, fontSize: 17, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 10),
+          Container(
+            color: kCyan,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Text(title, style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
+          const SizedBox(height: 12),
           Flexible(child: SingleChildScrollView(child: body)),
           const SizedBox(height: 14),
           Row(

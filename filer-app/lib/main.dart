@@ -51,7 +51,7 @@ class FilerApp extends StatelessWidget {
 /// ホームのタイル（立体の枠 + アイコン + 名前 + 容量）
 class Tile extends StatelessWidget {
   const Tile({super.key, required this.icon, required this.color, required this.name, required this.sub, this.onTap, this.bar});
-  final IconData icon;
+  final String icon;
   final Color color;
   final String name;
   final String sub;
@@ -61,9 +61,8 @@ class Tile extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(6, 10, 6, 8),
-        decoration: bevel(fill: const Color(0xFF0C0C14)),
+      child: Frame98(
+        padding: const EdgeInsets.fromLTRB(2, 8, 2, 6),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -71,8 +70,8 @@ class Tile extends StatelessWidget {
               width: 60,
               height: 60,
               alignment: Alignment.center,
-              decoration: bevel(fill: const Color(0xFF14141C)),
-              child: Icon(icon, color: color, size: 36),
+              decoration: bevel(color: const Color(0xFF666666)),
+              child: Px(icon, color: color, size: 36),
             ),
             const SizedBox(height: 8),
             FittedBox(
@@ -275,12 +274,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           padding: const EdgeInsets.only(bottom: 6),
           child: InkWell(
             onTap: () => _openPinned(t),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: bevel(fill: const Color(0xFF0C0C14)),
+            child: Frame98(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               child: Row(
                 children: [
-                  Icon(t.fs.isServer ? Icons.dns : Icons.push_pin, color: kYellow, size: 24),
+                  Px(t.fs.isServer ? 'dns' : 'push_pin', color: kYellow, size: 24),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -313,7 +311,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            const Icon(Icons.tab, color: Colors.black, size: 26),
+            const Px('tab', color: Colors.black, size: 26),
             Positioned(
               right: 5,
               bottom: 8,
@@ -337,17 +335,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final used = _srvTotal > 0 ? (_srvTotal - _srvFree) / _srvTotal : 0.0;
     return InkWell(
       onTap: _openServer,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: bevel(fill: const Color(0xFF0C0C14)),
+      child: Frame98(
+        padding: const EdgeInsets.all(8),
         child: Row(
           children: [
             Container(
               width: 60,
               height: 60,
               alignment: Alignment.center,
-              decoration: bevel(fill: const Color(0xFF14141C)),
-              child: Icon(Icons.dns, color: color, size: 36),
+              decoration: bevel(color: const Color(0xFF666666)),
+              child: Px('dns', color: color, size: 36),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -376,7 +373,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final pct = (used * 100).round();
     final tiles = <Widget>[
       Tile(
-        icon: Icons.sd_storage,
+        icon: 'sd_storage',
         color: kCyan,
         name: 'メインストレージ',
         sub: _total > 0 ? '${fmtSize(_total - _free)} / ${fmtSize(_total)}' : '',
@@ -384,14 +381,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onTap: () => _openLocal('メインストレージ', Cfg.root),
       ),
       Tile(
-        icon: Icons.download,
+        icon: 'download',
         color: kGreen,
         name: 'ダウンロード',
         sub: _sub('download'),
         onTap: () => _openLocal('ダウンロード', '${Cfg.root}/Download'),
       ),
       Tile(
-        icon: Icons.pie_chart,
+        icon: 'pie_chart',
         color: kYellow,
         name: 'ストレージ分析',
         sub: _total > 0 ? '$pct% 使用中' : '',
@@ -400,12 +397,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _push(const AnalysisPage());
         },
       ),
-      Tile(icon: Icons.image, color: kMagenta, name: '画像', sub: _sub('image'), onTap: () => _openCat('画像', 'image', grid: true)),
-      Tile(icon: Icons.music_note, color: kCyan, name: 'オーディオ', sub: _sub('audio'), onTap: () => _openCat('オーディオ', 'audio')),
-      Tile(icon: Icons.movie, color: kRed, name: '動画', sub: _sub('video'), onTap: () => _openCat('動画', 'video')),
-      Tile(icon: Icons.description, color: kBlue, name: 'ドキュメント', sub: _sub('doc'), onTap: () => _openCat('ドキュメント', 'doc')),
-      Tile(icon: Icons.android, color: kGreen, name: 'アプリ', sub: _sub('apk'), onTap: () => _openCat('アプリ（APK）', 'apk')),
-      Tile(icon: Icons.schedule, color: kYellow, name: '新着ファイル', sub: _sub('recent'), onTap: () => _openCat('新着ファイル（7日）', 'recent')),
+      Tile(icon: 'image', color: kMagenta, name: '画像', sub: _sub('image'), onTap: () => _openCat('画像', 'image', grid: true)),
+      Tile(icon: 'music_note', color: kCyan, name: 'オーディオ', sub: _sub('audio'), onTap: () => _openCat('オーディオ', 'audio')),
+      Tile(icon: 'movie', color: kRed, name: '動画', sub: _sub('video'), onTap: () => _openCat('動画', 'video')),
+      Tile(icon: 'description', color: kBlue, name: 'ドキュメント', sub: _sub('doc'), onTap: () => _openCat('ドキュメント', 'doc')),
+      Tile(icon: 'android', color: kGreen, name: 'アプリ', sub: _sub('apk'), onTap: () => _openCat('アプリ（APK）', 'apk')),
+      Tile(icon: 'schedule', color: kYellow, name: '新着ファイル', sub: _sub('recent'), onTap: () => _openCat('新着ファイル（7日）', 'recent')),
     ];
     return Scaffold(
       backgroundColor: kBg,
@@ -415,17 +412,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             PcBar(
               leading: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 12),
-                child: Icon(Icons.folder_open, color: Colors.black, size: 26),
+                child: Px('folder_open', color: Colors.black, size: 26),
               ),
               title: const Text('ファイルマネージャ'),
               actions: [
                 _tabsIcon(),
-                BarIcon(Icons.refresh, onTap: () {
+                BarIcon('refresh', onTap: () {
                   unawaited(Scan.i.run());
                   unawaited(_srvCheck());
                   unawaited(_storage());
                 }),
-                BarIcon(Icons.settings, onTap: () async {
+                BarIcon('settings', onTap: () async {
                   await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
                   unawaited(_srvCheck());
                 }),
@@ -523,9 +520,9 @@ class _AnalysisPageState extends State<AnalysisPage> {
         child: Column(
           children: [
             PcBar(
-              leading: BarIcon(Icons.arrow_back, onTap: () => Navigator.pop(context)),
+              leading: BarIcon('arrow_back', onTap: () => Navigator.pop(context)),
               title: const Text('ストレージ分析'),
-              actions: [BarIcon(Icons.refresh, onTap: () => unawaited(sc.run()))],
+              actions: [BarIcon('refresh', onTap: () => unawaited(sc.run()))],
             ),
             Expanded(
               child: ListView(
@@ -682,7 +679,7 @@ class _SettingsPageState extends State<SettingsPage> {
               height: 30,
               alignment: Alignment.center,
               decoration: BoxDecoration(color: on ? kCyan : kBg, border: Border.all(color: kLine, width: 2)),
-              child: on ? const Icon(Icons.check, color: Colors.black, size: 22) : null,
+              child: on ? const Px('check', color: Colors.black, size: 22) : null,
             ),
           ],
         ),
@@ -698,7 +695,7 @@ class _SettingsPageState extends State<SettingsPage> {
         child: Column(
           children: [
             PcBar(
-              leading: BarIcon(Icons.arrow_back, onTap: () => Navigator.pop(context)),
+              leading: BarIcon('arrow_back', onTap: () => Navigator.pop(context)),
               title: const Text('設定'),
             ),
             Expanded(

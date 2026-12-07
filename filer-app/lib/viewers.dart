@@ -84,7 +84,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
         child: Column(
           children: [
             PcBar(
-              leading: BarIcon(Icons.arrow_back, onTap: () => Navigator.pop(context)),
+              leading: BarIcon('arrow_back', onTap: () => Navigator.pop(context)),
               title: Text(cur.name),
               actions: [
                 Padding(
@@ -163,11 +163,11 @@ class _TextViewerPageState extends State<TextViewerPage> {
         child: Column(
           children: [
             PcBar(
-              leading: BarIcon(Icons.arrow_back, onTap: () => Navigator.pop(context)),
+              leading: BarIcon('arrow_back', onTap: () => Navigator.pop(context)),
               title: Text(widget.entry.name),
               actions: [
-                BarIcon(Icons.text_decrease, onTap: () => setState(() => _fs = (_fs - 2).clamp(9.0, 30.0).toDouble())),
-                BarIcon(Icons.text_increase, onTap: () => setState(() => _fs = (_fs + 2).clamp(9.0, 30.0).toDouble())),
+                BarLabel('小', onTap: () => setState(() => _fs = (_fs - 2).clamp(9.0, 30.0).toDouble())),
+                BarLabel('大', onTap: () => setState(() => _fs = (_fs + 2).clamp(9.0, 30.0).toDouble())),
               ],
             ),
             Expanded(
