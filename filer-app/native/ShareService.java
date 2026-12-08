@@ -12,7 +12,9 @@ import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 
 import java.net.InetAddress;
@@ -22,7 +24,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 共有中だけ動く常駐サービス。通知が出ている間、画面を消しても繋がる */
+/**
+ * 共有中だけ動く常駐サービス。
+ * 通信がない間は端末を眠らせ、通信中と終わってから少しの間だけ起こしておく
+ */
 public class ShareService extends Service {
     public static final int PORT = 5077;
     private static volatile boolean running = false;
@@ -30,6 +35,27 @@ public class ShareService extends Service {
     private FmServer server;
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable wifiOff = () -> {
+        if (wifi != null && wifi.isHeld()) wifi.release();
+    };
+    /** 続けて操作できるように、通信の後もこの時間は起きている */
+    private static final long LINGER_MS = 60000;
+
+    private final FmServer.Power power = new FmServer.Power() {
+        @Override
+        public void busy() {
+            handler.removeCallbacks(wifiOff);
+            wake.acquire();
+            if (!wifi.isHeld()) wifi.acquire();
+        }
+
+        @Override
+        public void idle() {
+            wake.acquire(LINGER_MS); // 時間が来たら自動で離す
+            handler.postDelayed(wifiOff, LINGER_MS - 5000);
+        }
+    };
 
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("share", Context.MODE_PRIVATE);
@@ -111,13 +137,14 @@ public class ShareService extends Service {
             }
             if (server == null) {
                 FmServer s = new FmServer(Environment.getExternalStorageDirectory(), key(this), false);
-                s.start(PORT);
-                server = s;
                 wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "filer:share");
-                wake.acquire();
+                wake.setReferenceCounted(false);
                 wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE))
                         .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "filer:share");
-                wifi.acquire();
+                wifi.setReferenceCounted(false);
+                s.setPower(power);
+                s.start(PORT);
+                server = s;
             }
             running = true;
         } catch (Exception e) {
@@ -132,6 +159,7 @@ public class ShareService extends Service {
     public void onDestroy() {
         if (server != null) server.stop();
         server = null;
+        handler.removeCallbacks(wifiOff);
         if (wake != null && wake.isHeld()) wake.release();
         if (wifi != null && wifi.isHeld()) wifi.release();
         running = false;

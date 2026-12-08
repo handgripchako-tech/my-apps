@@ -24,6 +24,26 @@ public class FmServer {
     private ThreadPoolExecutor pool;
     private int fails = 0;
     private long blockedUntil = 0;
+    private int active = 0;
+    private Power power;
+
+    /** 通信している間だけ端末を起こしておくための合図 */
+    public interface Power {
+        void busy();
+
+        void idle();
+    }
+
+    public void setPower(Power p) {
+        power = p;
+    }
+
+    private synchronized void count(int d) {
+        active += d;
+        if (power == null) return;
+        if (d > 0) power.busy();
+        else if (active == 0) power.idle();
+    }
 
     public FmServer(File root, String key, boolean allowLoopback) throws IOException {
         this.root = root.getCanonicalFile();
@@ -84,6 +104,7 @@ public class FmServer {
     }
 
     private void handle(Socket c) {
+        boolean counted = false;
         try {
             c.setSoTimeout(30000);
             InputStream in = new BufferedInputStream(c.getInputStream());
@@ -91,6 +112,8 @@ public class FmServer {
             InetAddress from = c.getInetAddress();
             boolean ok = (isTailscale(from) && isTailscale(c.getLocalAddress())) || (allowLoopback && from.isLoopbackAddress());
             if (!ok) return;
+            count(1);
+            counted = true;
             try {
                 serve(in, out);
             } catch (Fail f) {
@@ -114,6 +137,7 @@ public class FmServer {
                 c.close();
             } catch (IOException ignored) {
             }
+            if (counted) count(-1);
         }
     }
 

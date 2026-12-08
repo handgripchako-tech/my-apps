@@ -344,8 +344,11 @@ class ServerFs extends Fs {
     return j;
   }
 
-  Future<Map<String, dynamic>> _get(String p, [Map<String, String>? q, int sec = 12]) => _wrap(() async {
-        final r = await http.get(_u(p, q), headers: headers).timeout(Duration(seconds: sec));
+  int get waitSec => 12;
+  int get rootsSec => 6;
+
+  Future<Map<String, dynamic>> _get(String p, [Map<String, String>? q, int? sec]) => _wrap(() async {
+        final r = await http.get(_u(p, q), headers: headers).timeout(Duration(seconds: sec ?? waitSec));
         return _parse(r);
       });
 
@@ -358,7 +361,7 @@ class ServerFs extends Fs {
 
   /// 場所の一覧（ホーム・NAS と空き容量）を読み直す
   Future<List<SrvRoot>> loadRoots() async {
-    final j = await _get('/fm/roots', null, 6);
+    final j = await _get('/fm/roots', null, rootsSec);
     final l = <SrvRoot>[];
     for (final r in (j['roots'] as List? ?? [])) {
       final m = r as Map;
@@ -495,6 +498,10 @@ class ShareFs extends ServerFs {
   String get label => 'サブ機';
   @override
   String get base => 'http://${Cfg.subHost}:5077';
+  @override
+  int get waitSec => 30;
+  @override
+  int get rootsSec => 30;
   @override
   Map<String, String> get headers => {'x-fm-key': Cfg.subKey};
   @override
