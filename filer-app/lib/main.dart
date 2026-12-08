@@ -115,6 +115,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Scan.i.addListener(_onScan);
     TabsModel.i.addListener(_onScan);
+    Clip.tick.addListener(_onScan);
     Scan.i.loadCache();
     _init();
   }
@@ -124,6 +125,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     Scan.i.removeListener(_onScan);
     TabsModel.i.removeListener(_onScan);
+    Clip.tick.removeListener(_onScan);
     super.dispose();
   }
 
@@ -263,12 +265,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   List<Widget> _pinnedSection() {
     final pins = TabsModel.i.pinnedTabs;
-    if (pins.isEmpty) return const <Widget>[];
     return [
       const Padding(
         padding: EdgeInsets.fromLTRB(2, 0, 2, 6),
         child: Text('ピン留めフォルダ', style: TextStyle(color: kCyan, fontSize: 14, fontWeight: FontWeight.bold)),
       ),
+      if (pins.isEmpty)
+        const Frame98(
+          color: Color(0xFF555555),
+          child: Text('まだありません。フォルダを開いて、上のピンのボタンを押すとここに並びます。',
+              style: TextStyle(color: kMut, fontSize: 13, height: 1.4)),
+        ),
       for (final t in pins)
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
@@ -323,6 +330,58 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _search() async {
+    if (_needPerm()) return;
+    final q = (await pcPrompt(context, '端末内を検索', hint: 'ファイル名の一部', ok: '検索'))?.trim();
+    if (q == null || q.isEmpty || !mounted) return;
+    TabsModel.i.openSearch(q);
+    await _showTabs();
+  }
+
+  /// 貼り付け先を選んで開く（開いた先の「ここに貼付」で実行する）
+  Future<void> _pasteTo() async {
+    final pins = TabsModel.i.pinnedTabs;
+    final items = <MapEntry<String, int>>[
+      for (var i = 0; i < pins.length; i++) MapEntry('ピン: ${pins[i].label}', i),
+      const MapEntry('ダウンロード', -1),
+      const MapEntry('メインストレージ', -2),
+      const MapEntry('サーバー', -3),
+    ];
+    final r = await pcPick<int>(context, 'どこに貼り付けますか', items);
+    if (r == null || !mounted) return;
+    if (r >= 0) {
+      await _openPinned(pins[r]);
+    } else if (r == -1) {
+      await _openLocal('ダウンロード', '${Cfg.root}/Download');
+    } else if (r == -2) {
+      await _openLocal('メインストレージ', Cfg.root);
+    } else {
+      await _openServer();
+    }
+  }
+
+  /// 画面下のファンクションキー風の列
+  Widget _keyBar() {
+    Widget key(String label, VoidCallback? onTap, {Color bg = kCyan}) => Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: PcBtn(label, onTap: onTap, bg: bg, fontSize: 13),
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+      decoration: const BoxDecoration(color: kBg, border: Border(top: BorderSide(color: kLine, width: 2))),
+      child: Row(
+        children: [
+          key('検索', _search),
+          key('DL', () => _openLocal('ダウンロード', '${Cfg.root}/Download')),
+          key('サーバー', _openServer),
+          key(Clip.has ? '貼付 ${Clip.items.length}' : '貼付', Clip.has ? _pasteTo : null, bg: kYellow),
+        ],
       ),
     );
   }
@@ -435,7 +494,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   if (!_perm) _permBanner(),
                   _serverTile(),
                   const SizedBox(height: 8),
-                  ..._pinnedSection(),
                   GridView.count(
                     crossAxisCount: 3,
                     shrinkWrap: true,
@@ -445,9 +503,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     childAspectRatio: 0.86,
                     children: tiles,
                   ),
+                  const SizedBox(height: 10),
+                  ..._pinnedSection(),
                 ],
               ),
             ),
+            _keyBar(),
           ],
         ),
       ),

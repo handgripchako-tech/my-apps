@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'browser.dart';
+import 'find.dart';
 import 'fs.dart';
 import 'ops.dart';
 import 'scan.dart';
@@ -156,6 +157,26 @@ class TabsModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 端末内を名前で検索した結果を開く
+  void openSearch(String query) {
+    final k = 'find:$query';
+    var n = _indexOf((t) => t.key == k);
+    if (n < 0) {
+      final spec = TabSpec(
+          id: _nid++, fs: localFs, title: '検索: $query', path: '', root: '', key: k, loader: () => findByName(query));
+      final old = tabs.length >= kMaxTabs ? tabs.lastIndexWhere((t) => !t.pinned) : -1;
+      if (old >= 0) {
+        n = old;
+        tabs[n] = spec;
+      } else {
+        tabs.add(spec);
+        n = tabs.length - 1;
+      }
+    }
+    active = n;
+    notifyListeners();
+  }
+
   /// 今のフォルダを新しいタブにも開く
   void duplicate(TabSpec t) {
     if (tabs.length >= kMaxTabs) return;
@@ -297,7 +318,7 @@ class _TabsPageState extends State<TabsPage> {
 
   Widget _strip() {
     return Container(
-      height: 48,
+      height: 52,
       decoration: const BoxDecoration(color: kBg, border: Border(bottom: BorderSide(color: kLine, width: 2))),
       padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
       child: Row(
@@ -328,6 +349,13 @@ class _TabsPageState extends State<TabsPage> {
       active: act,
       pinned: t.pinned,
       onPin: t.flat ? null : () => m.togglePin(t),
+      onOpenDir: (e) {
+        if (m.tabs.length >= kMaxTabs) {
+          pcToast(context, 'タブは$kMaxTabs個までです。どれか閉じてください');
+          return;
+        }
+        m.openPath(t.fs, e.name, e.path, Cfg.root);
+      },
       onPath: (p) {
         t.path = p;
         m.touch();

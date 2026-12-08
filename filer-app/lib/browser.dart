@@ -58,6 +58,7 @@ class BrowserPage extends StatefulWidget {
     this.pinned = false,
     this.onPin,
     this.onPath,
+    this.onOpenDir,
   });
   final Fs fs;
   final String title;
@@ -70,6 +71,7 @@ class BrowserPage extends StatefulWidget {
   final bool pinned;
   final VoidCallback? onPin;
   final void Function(String path)? onPath;
+  final void Function(FEntry dir)? onOpenDir; // 検索結果のフォルダは別のタブで開く
   @override
   State<BrowserPage> createState() => _BrowserPageState();
 }
@@ -264,7 +266,11 @@ class _BrowserPageState extends State<BrowserPage> {
       return;
     }
     if (e.isDir) {
-      _go(e.path);
+      if (_flat) {
+        widget.onOpenDir?.call(e);
+      } else {
+        _go(e.path);
+      }
       return;
     }
     final k = kindOf(e.name);
