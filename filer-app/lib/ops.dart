@@ -8,6 +8,7 @@ class Progress {
   int done = 0;
   int total = 0;
   bool cancel = false;
+  String info = ''; // 入っていれば「件数」の代わりに出す
   int skipped = 0;
   final List<String> placed = <String>[]; // 置き終わったものの名前
   final ValueNotifier<int> tick = ValueNotifier<int>(0);

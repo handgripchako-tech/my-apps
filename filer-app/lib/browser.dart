@@ -241,7 +241,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 const SizedBox(height: 10),
                 BlockBar(p.total == 0 ? 0.0 : p.done / p.total, color: kCyan),
                 const SizedBox(height: 6),
-                Text(p.total == 0 ? '' : '${p.done} / ${p.total}', style: const TextStyle(color: kMut, fontSize: 13)),
+                Text(p.info.isNotEmpty ? p.info : (p.total == 0 ? '' : '${p.done} / ${p.total}'), style: const TextStyle(color: kMut, fontSize: 13)),
               ],
             ),
           ),
@@ -259,7 +259,8 @@ class _BrowserPageState extends State<BrowserPage> {
       err = _msg(e);
     }
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
-    if (err != null && mounted) {
+    // 自分で中止したときは失敗の表示を出さない
+    if (err != null && !p.cancel && mounted) {
       await pcAlert(context, '失敗しました', err);
     }
     return err == null;
@@ -341,20 +342,45 @@ class _BrowserPageState extends State<BrowserPage> {
     await _openExternal(e);
   }
 
+  /// 進み具合と速度を出しながら端末へ落とす
+  Future<void> _fetch(ServerFs f, Progress p, FEntry e, String to) {
+    final clock = Stopwatch()..start();
+    var shown = 0;
+    p.done = 0;
+    p.total = e.size;
+    p.info = '0 B / ${fmtSize(e.size)}';
+    p.update();
+    return f.download(e.path, to, cancelled: () => p.cancel, onBytes: (got, want) {
+      final ms = clock.elapsedMilliseconds;
+      final all = want ?? e.size;
+      if (ms - shown < 300 && got != all) return;
+      shown = ms;
+      final speed = ms > 0 ? got * 1000 ~/ ms : 0;
+      p.total = all;
+      p.done = got > all ? all : got;
+      p.info = '${fmtSize(got)} / ${fmtSize(all)}（${fmtSize(speed)}/秒）';
+      p.update();
+    });
+  }
+
   Future<void> _openExternal(FEntry e) async {
     var path = e.path;
     final f = fs;
     if (f is ServerFs) {
-      if (e.size > 300 * 1024 * 1024) {
-        final ok = await pcConfirm(context, '大きなファイル', '${fmtSize(e.size)} あります。端末に落としてから開きます。続けますか？', ok: '続ける');
-        if (!ok) return;
+      // 誤タップで長く待たないように、圧縮ファイルと大きいものは先に聞く
+      final archive = kindOf(e.name) == 'zip';
+      if (archive || e.size >= 50 * 1024 * 1024) {
+        final ok = await pcConfirm(context, archive ? '圧縮ファイル' : '大きなファイル',
+            '${e.name}\n${fmtSize(e.size)} あります。端末に落としてから開きます。続けますか？', ok: '続ける');
+        if (!ok || !mounted) return;
       }
       final tmp = '${Directory.systemTemp.path}/fm_open_${e.name}';
       final ok = await _busy('${f.label}から取得中', (p) async {
         p.text = e.name;
         p.update();
-        await f.download(e.path, tmp);
-      });
+        await _fetch(f, p, e, tmp);
+        if (p.cancel) throw FsError('中止しました');
+      }, cancelable: true);
       if (!ok) return;
       path = tmp;
     }
@@ -392,15 +418,14 @@ class _BrowserPageState extends State<BrowserPage> {
       final dir = Directory.systemTemp.createTempSync('fm_pick');
       paths = [for (var i = 0; i < items.length; i++) '${dir.path}/$i/${items[i].name}'];
       final ok = await _busy('${f.label}から取得中', (p) async {
-        p.total = items.length;
         for (var i = 0; i < items.length; i++) {
-          p.text = items[i].name;
+          p.text = items.length > 1 ? '(${i + 1}/${items.length}) ${items[i].name}' : items[i].name;
           p.update();
           Directory('${dir.path}/$i').createSync();
-          await f.download(items[i].path, paths[i]);
-          p.done++;
+          await _fetch(f, p, items[i], paths[i]);
+          if (p.cancel) throw FsError('中止しました');
         }
-      });
+      }, cancelable: true);
       if (!ok) return;
     }
     try {

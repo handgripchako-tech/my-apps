@@ -610,25 +610,55 @@ class ServerFs extends Fs {
     }
   }
 
-  /// サーバーのファイルを端末へ落とす
-  Future<void> download(String srcPath, String localPath) => _wrap(() async {
+  /// サーバーのファイルを端末へ落とす。
+  /// onBytes は受け取った量と全体（不明なら null）、cancelled が true になると中止する
+  Future<void> download(String srcPath, String localPath,
+          {void Function(int got, int? total)? onBytes, bool Function()? cancelled}) =>
+      _wrap(() async {
         final client = http.Client();
+        final stop = Completer<void>();
+        // 通信が止まっていても中止できるように、別に見張る
+        final watch = Timer.periodic(const Duration(milliseconds: 200), (_) {
+          if (cancelled != null && cancelled() && !stop.isCompleted) stop.completeError(FsError('中止しました'));
+        });
+        StreamSubscription<List<int>>? sub;
+        IOSink? sink;
+        var ok = false;
         try {
           final req = http.Request('GET', _u('/fm/download', {'path': srcPath}));
           req.headers.addAll(headers);
-          final resp = await client.send(req);
+          final resp = await Future.any<http.StreamedResponse>(
+              [client.send(req), stop.future.then<http.StreamedResponse>((_) => throw FsError('中止しました'))]);
           if (resp.statusCode != 200) {
             throw FsError('ダウンロードに失敗 (${resp.statusCode})');
           }
-          final sink = File(localPath).openWrite();
-          await resp.stream.pipe(sink);
-          // 途中で切れたものを成功にしない（移動だと元を消すため）
           final want = resp.contentLength;
+          final out = File(localPath).openWrite();
+          sink = out;
+          var got = 0;
+          final body = resp.stream.map((b) {
+            got += b.length;
+            onBytes?.call(got, want);
+            return b;
+          });
+          final end = Completer<void>();
+          sub = body.listen(out.add, onError: end.completeError, onDone: end.complete, cancelOnError: true);
+          await Future.any<void>([end.future, stop.future]);
+          await out.close();
+          sink = null;
+          // 途中で切れたものを成功にしない（移動だと元を消すため）
           if (want != null && File(localPath).lengthSync() != want) {
             throw FsError('途中で切れました。もう一度試してください');
           }
+          ok = true;
         } finally {
+          watch.cancel();
+          await sub?.cancel();
           client.close();
+          try {
+            await sink?.close();
+            if (!ok && File(localPath).existsSync()) File(localPath).deleteSync();
+          } catch (_) {}
         }
       });
 }
