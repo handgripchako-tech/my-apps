@@ -54,6 +54,7 @@ class BrowserPage extends StatefulWidget {
     this.rootPath = '',
     this.loader,
     this.grid = false,
+    this.folders = false,
     this.embedded = false,
     this.active = true,
     this.pinned = false,
@@ -67,6 +68,7 @@ class BrowserPage extends StatefulWidget {
   final String rootPath;
   final Future<List<FEntry>> Function()? loader;
   final bool grid;
+  final bool folders; // 種類別の一覧を、フォルダごとにまとめて出せる
   final bool embedded; // タブの中に入れるとき true（上の余白はタブ側で取る）
   final bool active; // タブのうち今見ているもの（戻るボタンを受ける）
   final bool pinned;
@@ -86,6 +88,8 @@ class _BrowserPageState extends State<BrowserPage> {
   String _sort = 'name';
   bool _asc = true;
   late bool _grid = widget.grid;
+  late bool _group = widget.folders; // フォルダ別にするか
+  String? _folder; // フォルダ別で開いているフォルダ
   String _query = '';
   bool _searching = false;
   bool _changed = false;
@@ -147,6 +151,8 @@ class _BrowserPageState extends State<BrowserPage> {
         _all = l;
         _loading = false;
         _sel.removeWhere((p) => !l.any((e) => e.path == p));
+        // 中身が全部なくなったら、フォルダの一覧に戻る
+        if (_folder != null && !l.any((e) => fs.parent(e.path) == _folder)) _folder = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -183,6 +189,10 @@ class _BrowserPageState extends State<BrowserPage> {
       });
       return;
     }
+    if (_folder != null) {
+      setState(() => _folder = null);
+      return;
+    }
     if (!_atRoot) {
       _go(fs.parent(_cur));
       return;
@@ -196,6 +206,7 @@ class _BrowserPageState extends State<BrowserPage> {
       final q = _query.toLowerCase();
       l = l.where((e) => e.name.toLowerCase().contains(q));
     }
+    if (_folder != null) l = l.where((e) => fs.parent(e.path) == _folder);
     final out = l.toList();
     out.sort((a, b) {
       if (!_flat && a.isDir != b.isDir) return a.isDir ? -1 : 1;
@@ -682,6 +693,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _menu() async {
     final items = <MapEntry<String, String>>[];
     if (!_flat && !(fs.isServer && _cur.isEmpty)) items.add(const MapEntry('新しいフォルダ', 'mkdir'));
+    if (widget.folders) items.add(MapEntry(_group ? 'フォルダ分けせず全部表示' : 'フォルダごとに表示', 'group'));
     items.add(const MapEntry('並び替え', 'sort'));
     items.add(MapEntry(_grid ? 'リスト表示にする' : 'サムネイル表示にする', 'view'));
     items.add(MapEntry(Cfg.showHidden ? '隠しファイルを隠す' : '隠しファイルを表示', 'hidden'));
@@ -692,6 +704,12 @@ class _BrowserPageState extends State<BrowserPage> {
     switch (r) {
       case 'mkdir':
         await _mkdir();
+        break;
+      case 'group':
+        setState(() {
+          _group = !_group;
+          _folder = null;
+        });
         break;
       case 'sort':
         await _sortMenu();
@@ -744,6 +762,7 @@ class _BrowserPageState extends State<BrowserPage> {
 
   // 今いるフォルダの名前をタイトルにする（タブの中で移動しても合わせる）
   String _titleText() {
+    if (_folder != null) return _folder == Cfg.root ? '（直下）' : fs.basename(_folder!);
     if (_flat || _cur.isEmpty || _cur == widget.rootPath) return widget.title;
     return fs.basename(_cur);
   }
@@ -767,7 +786,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Widget _row(FEntry e, List<FEntry> shown) {
     final on = _sel.contains(e.path);
     var sub = e.isDir ? fmtDate(e.mtime) : '${fmtSize(e.size)}   ${fmtDate(e.mtime)}';
-    if (_flat) sub = '$sub\n${_where(e)}';
+    if (_flat && _folder == null) sub = '$sub\n${_where(e)}';
     return Material(
       color: on || _hit.contains(e.path) ? kSel : kBg,
       child: InkWell(
@@ -830,6 +849,72 @@ class _BrowserPageState extends State<BrowserPage> {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(color: e.isDir ? kYellow : kTxt, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// フォルダの一覧を出す画面か（検索中は見つかったファイルを直接出す）
+  bool get _folderList => _group && _folder == null && _query.isEmpty && _sel.isEmpty;
+
+  Widget _folders(List<FEntry> shown) {
+    final map = <String, List<FEntry>>{};
+    for (final e in shown) {
+      map.putIfAbsent(fs.parent(e.path), () => <FEntry>[]).add(e);
+    }
+    // 並び替えの指定をフォルダにも使う（日付=いちばん新しい中身、サイズ=合計）
+    final dirs = map.keys.toList();
+    final size = {for (final d in dirs) d: map[d]!.fold<int>(0, (a, e) => a + e.size)};
+    final date = {for (final d in dirs) d: map[d]!.fold<int>(0, (a, e) => e.mtime > a ? e.mtime : a)};
+    dirs.sort((a, b) {
+      final r = _sort == 'date'
+          ? date[a]!.compareTo(date[b]!)
+          : _sort == 'size'
+              ? size[a]!.compareTo(size[b]!)
+              : fs.basename(a).toLowerCase().compareTo(fs.basename(b).toLowerCase());
+      return _asc ? r : -r;
+    });
+    return RefreshIndicator(
+      color: kCyan,
+      backgroundColor: kBg,
+      onRefresh: _load,
+      child: ListView.builder(
+        key: const PageStorageKey<String>('folders'), // 戻ったときに同じ位置にする
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: dirs.length,
+        itemBuilder: (c, i) => _folderRow(dirs[i], map[dirs[i]]!, size[dirs[i]]!),
+      ),
+    );
+  }
+
+  Widget _folderRow(String dir, List<FEntry> files, int size) {
+    final sample = files.firstWhere((e) => kindOf(e.name) == 'image', orElse: () => files.first);
+    final name = dir == Cfg.root ? '（直下）' : fs.basename(dir);
+    return InkWell(
+      onTap: () => setState(() => _folder = dir),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 66),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF262626)))),
+        child: Row(
+          children: [
+            kindOf(sample.name) == 'image'
+                ? _thumb(sample, 50)
+                : const SizedBox(width: 50, height: 50, child: Center(child: Px('folder', color: kYellow, size: 32))),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kYellow, fontSize: 16)),
+                  const SizedBox(height: 2),
+                  Text('${files.length}件   ${fmtSize(size)}\n${_where(files.first)}',
+                      maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMut, fontSize: 12)),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -901,6 +986,7 @@ class _BrowserPageState extends State<BrowserPage> {
         child: Text(_query.isNotEmpty ? '見つかりません' : 'ファイルがありません', style: const TextStyle(color: kMut, fontSize: 16)),
       );
     }
+    if (_folderList) return _folders(shown);
     Widget list;
     if (_grid) {
       list = GridView.builder(

@@ -23,6 +23,7 @@ class TabSpec {
     required this.key,
     this.loader,
     this.grid = false,
+    this.folders = false,
     this.pinned = false,
     this.pinPath = '',
   });
@@ -34,6 +35,7 @@ class TabSpec {
   final String key;
   final Future<List<FEntry>> Function()? loader;
   final bool grid;
+  final bool folders; // 最初にフォルダごとにまとめて出す
   bool pinned;
   String pinPath;
 
@@ -151,6 +153,7 @@ class TabsModel extends ChangeNotifier {
           root: '',
           key: k,
           grid: grid,
+          folders: catKey != 'recent',
           loader: () async {
             if (!Scan.i.ready && !Scan.i.scanning) Scan.i.run();
             await Scan.i.whenReady();
@@ -375,6 +378,7 @@ class _TabsPageState extends State<TabsPage> {
       rootPath: t.root,
       loader: t.loader,
       grid: t.grid,
+      folders: t.folders,
       embedded: true,
       active: act,
       pinned: t.pinned,
