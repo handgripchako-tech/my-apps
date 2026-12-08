@@ -28,6 +28,10 @@ PERMS = [
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.WAKE_LOCK",
+    # 掃除: APKがインストール済みか調べる・アンインストール画面・アプリの容量と最後に使った日
+    "android.permission.QUERY_ALL_PACKAGES",
+    "android.permission.REQUEST_DELETE_PACKAGES",
+    "android.permission.PACKAGE_USAGE_STATS",
 ]
 
 SERVICE = """<service
@@ -350,7 +354,7 @@ class MainActivity : FlutterActivity() {
                     ShareService.stop(this)
                     result.success(true)
                 }
-                else -> result.notImplemented()
+                else -> if (!Cleaner.handle(this, call, result)) result.notImplemented()
             }
         }
     }
@@ -369,6 +373,7 @@ def patch_sources():
             os.remove(os.path.join(KOTLIN_DIR, name))
     with open(os.path.join(KOTLIN_DIR, "MainActivity.kt"), "w", encoding="utf-8") as f:
         f.write(MAIN_ACTIVITY)
+    shutil.copy(os.path.join("native", "Cleaner.kt"), os.path.join(KOTLIN_DIR, "Cleaner.kt"))
     # 共有サーバー（Java）は native/ にあるものを入れる
     java_dir = "android/app/src/main/java/com/chako/filer_app"
     os.makedirs(java_dir, exist_ok=True)

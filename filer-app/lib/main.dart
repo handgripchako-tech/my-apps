@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'browser.dart';
+import 'clean.dart';
+import 'cleanscan.dart';
 import 'fs.dart';
 import 'hot.dart';
 import 'launch.dart';
@@ -25,6 +27,7 @@ Future<void> main() async {
   await Cfg.load();
   await TabsModel.i.load();
   await Launch.load();
+  unawaited(cleanTemp());
   runApp(const FilerApp());
 }
 
@@ -351,6 +354,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (h == null || !mounted) return;
     TabsModel.i.openPath(serverFs, h.name, h.path, '');
     await _showTabs();
+  }
+
+  Future<void> _openClean() async {
+    if (_needPerm()) return;
+    await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => const CleanPage()));
+    if (Changes.dirty) {
+      Changes.dirty = false;
+      unawaited(Scan.i.run());
+    }
+    unawaited(_storage());
   }
 
   Widget _driveTile() {
@@ -685,6 +698,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  _remoteTile('delete', '掃除', kYellow, '古いAPK・ゴミ・重複・アプリ整理',
+                      _total > 0 ? used.toDouble() : null, _openClean),
                   for (final v in Cfg.volumes) ...[
                     const SizedBox(height: 8),
                     _remoteTile('sd_storage', v.name, kYellow, '空き ${fmtSize(v.free)} / ${fmtSize(v.total)}',
