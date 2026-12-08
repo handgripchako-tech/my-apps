@@ -176,7 +176,10 @@ Future<void> _replace(Fs src, Fs dst, FEntry it, String destDir, FEntry old, boo
     }
     // 新しいほうが書けたのを確かめてから、古いほうを消す
     final made = await dst.list(destDir);
-    if (!made.any((e) => e.name == dst.basename(tmp))) throw FsError('書き込めませんでした');
+    if (!made.any((e) => e.name == dst.basename(tmp))) {
+      if (p.cancel) return; // 中止した。古いほうはそのまま
+      throw FsError('書き込めませんでした');
+    }
     await dst.delete([old.path]);
     removed = true;
     await dst.rename(tmp, it.name);
@@ -216,7 +219,19 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
   } else if (src is ServerFs && !dst.isServer) {
     await src.download(e.path, to);
   } else if (src is ServerFs && dst is ServerFs) {
-    // サーバーとサブ機の間は、この端末を通す（受け取りながら送る）
+    // サーバーとサブ機の間は、まず直接。だめならこの端末を通す
+    final pull = src is ShareFs && dst is! ShareFs;
+    final push = dst is ShareFs && src is! ShareFs;
+    if (pull || push) {
+      final server = pull ? dst : src;
+      final done = await server.direct(pull ? 'pull' : 'push', e.path, to, () => p.cancel, (b, t) {
+        p.text = '${e.name}\n直接転送 ${fmtSize(b)} / ${fmtSize(t)}';
+        p.update();
+      });
+      if (done) return;
+    }
+    p.text = '${e.name}\nメイン機を経由して転送';
+    p.update();
     await src.relayTo(e.path, dst, to);
   } else {
     throw FsError('この組み合わせはまだ対応していません');

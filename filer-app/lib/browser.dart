@@ -237,7 +237,7 @@ class _BrowserPageState extends State<BrowserPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(p.text.isEmpty ? '準備中…' : p.text,
-                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTxt, fontSize: 14)),
+                    maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTxt, fontSize: 14)),
                 const SizedBox(height: 10),
                 BlockBar(p.total == 0 ? 0.0 : p.done / p.total, color: kCyan),
                 const SizedBox(height: 6),

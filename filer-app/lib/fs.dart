@@ -81,7 +81,8 @@ class Cfg {
 
 class FsError implements Exception {
   final String msg;
-  FsError(this.msg);
+  final int code; // 通信先が返した番号（分からなければ 0）
+  FsError(this.msg, [this.code = 0]);
   @override
   String toString() => msg;
 }
@@ -414,7 +415,7 @@ class ServerFs extends Fs {
       if (d is Map<String, dynamic>) j = d;
     } catch (_) {}
     if (r.statusCode != 200) {
-      throw FsError('${j['error'] ?? 'サーバーのエラー (${r.statusCode})'}');
+      throw FsError('${j['error'] ?? 'サーバーのエラー (${r.statusCode})'}', r.statusCode);
     }
     return j;
   }
@@ -542,6 +543,45 @@ class ServerFs extends Fs {
           throw FsError(m);
         }
       });
+
+  /// サーバーに、サブ機と直接やり取りしてもらう（この端末は指示と見守りだけ）。
+  /// pull はサブ機→サーバー、push はサーバー→サブ機。
+  /// 直接できない（サーバーが古い・サブ機に届かない）ときは false
+  Future<bool> direct(String mode, String srcPath, String destPath, bool Function() cancelled,
+      void Function(int bytes, int total) onBytes) async {
+    String id;
+    try {
+      final j = await _post('/fm/direct',
+          {'mode': mode, 'host': Cfg.subHost, 'key': Cfg.subKey, 'src': srcPath, 'dst': destPath}, 40);
+      id = '${j['id']}';
+    } on FsError catch (e) {
+      if (e.code == 404 || e.code == 405 || e.code == 502) return false;
+      rethrow;
+    }
+    var lost = 0;
+    var told = false;
+    while (true) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      Map<String, dynamic> s;
+      try {
+        if (cancelled() && !told) {
+          await _post('/fm/direct_cancel', {'id': id}, 15);
+          told = true;
+        }
+        s = await _get('/fm/direct', {'id': id});
+        lost = 0;
+      } on FsError catch (e) {
+        // 一瞬切れただけなら待つ
+        if (e.code != 0 || ++lost >= 10) rethrow;
+        continue;
+      }
+      onBytes((s['bytes'] as num?)?.toInt() ?? 0, (s['total'] as num?)?.toInt() ?? 0);
+      if (s['done'] != true) continue;
+      final err = '${s['error'] ?? ''}';
+      if (err.isNotEmpty) throw FsError(err);
+      return true;
+    }
+  }
 
   /// こちらのファイルを、受け取りながら別の通信先（dst）へ送る
   Future<void> relayTo(String srcPath, ServerFs dst, String destPath) async {
