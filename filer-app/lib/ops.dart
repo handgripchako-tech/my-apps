@@ -9,6 +9,7 @@ class Progress {
   int done = 0;
   int total = 0;
   bool cancel = false;
+  int skipped = 0;
   final ValueNotifier<int> tick = ValueNotifier<int>(0);
   void update() => tick.value++;
 }
@@ -47,8 +48,23 @@ class Changes {
   }
 }
 
-String _unique(String name, Set<String> exist, bool isDir) {
-  if (!exist.contains(name)) return name;
+/// 同じ名前があったときの選び方
+enum Clash { both, overwrite, skip, stop }
+
+class ClashAnswer {
+  final Clash how;
+  final bool all; // 残りも同じにする
+  const ClashAnswer(this.how, [this.all = false]);
+}
+
+/// 画面で聞く。canOverwrite はファイル同士のときだけ true
+typedef AskClash = Future<ClashAnswer> Function(String name, bool canOverwrite);
+
+// スマホ本体やUSBは大文字・小文字を区別しないので、小文字にそろえて比べる
+String _key(String name) => name.toLowerCase();
+
+String _unique(String name, Set<String> used, bool isDir) {
+  if (!used.contains(_key(name))) return name;
   var base = name;
   var ext = '';
   final i = name.lastIndexOf('.');
@@ -58,18 +74,22 @@ String _unique(String name, Set<String> exist, bool isDir) {
   }
   for (var n = 1; n < 10000; n++) {
     final c = '$base ($n)$ext';
-    if (!exist.contains(c)) return c;
+    if (!used.contains(_key(c))) return c;
   }
-  return name;
+  throw FsError('同じ名前が多すぎます: $name');
 }
 
-/// src の items を dst の destDir へ。move なら元を消す
-Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool move, Progress p) async {
-  final exist = <String>{};
+/// src の items を dst の destDir へ。move なら元を消す。
+/// 同じ名前があるときは ask で聞く（ask がなければ両方残す）
+Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool move, Progress p, {AskClash? ask}) async {
+  final found = <String, FEntry>{}; // もとから置き先にあるもの
+  final used = <String>{};
   for (final e in await dst.list(destDir)) {
-    exist.add(e.name);
+    found[_key(e.name)] = e;
+    used.add(_key(e.name));
   }
   final sameKind = identical(src, dst);
+  ClashAnswer? forAll;
   p.total = items.length;
   p.update();
   for (final it in items) {
@@ -85,22 +105,94 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
         continue; // 同じ場所への移動は何もしない
       }
     }
-    final name = _unique(it.name, exist, it.isDir);
-    exist.add(name);
-    final to = dst.join(destDir, name);
-    if (sameKind) {
-      if (move) {
-        await dst.moveOne(it.path, to);
-      } else {
-        await dst.copyOne(it.path, to);
+    var name = it.name;
+    FEntry? old;
+    if (used.contains(_key(name))) {
+      final hit = found[_key(name)];
+      // 自分自身や、今回入れたばかりのものは上書きの相手にしない
+      final self = hit != null && sameKind && _key(hit.path) == _key(it.path);
+      var how = Clash.both;
+      if (hit != null && !self && ask != null) {
+        final can = !it.isDir && !hit.isDir;
+        var a = forAll;
+        if (a == null || (a.how == Clash.overwrite && !can)) {
+          a = await ask(hit.name, can);
+          if (a.all) forAll = a;
+        }
+        how = a.how;
       }
+      if (how == Clash.stop) {
+        p.cancel = true;
+        break;
+      }
+      if (how == Clash.skip) {
+        p.skipped++;
+        p.done++;
+        p.update();
+        continue;
+      }
+      if (how == Clash.overwrite) {
+        old = hit;
+        found.remove(_key(name));
+      } else {
+        name = _unique(name, used, it.isDir);
+      }
+    }
+    used.add(_key(name));
+    if (old != null) {
+      await _replace(src, dst, it, destDir, old, move, p);
     } else {
-      await _across(src, dst, it, to, p);
-      if (move && !p.cancel) await src.delete([it.path]);
+      final to = dst.join(destDir, name);
+      if (sameKind) {
+        if (move) {
+          await dst.moveOne(it.path, to);
+        } else {
+          await dst.copyOne(it.path, to);
+        }
+      } else {
+        await _across(src, dst, it, to, p);
+        if (move && !p.cancel) await src.delete([it.path]);
+      }
     }
     p.done++;
     p.update();
   }
+}
+
+/// 上書き。先に仮の名前で書き終えてから古いほうを消すので、途中で失敗しても古いほうは残る
+Future<void> _replace(Fs src, Fs dst, FEntry it, String destDir, FEntry old, bool move, Progress p) async {
+  final sameKind = identical(src, dst);
+  final tmp = dst.join(destDir, '.fmtmp${DateTime.now().microsecondsSinceEpoch}');
+  var removed = false;
+  if (p.cancel) return;
+  try {
+    if (!sameKind) {
+      await _across(src, dst, it, tmp, p);
+    } else if (move) {
+      await dst.moveOne(it.path, tmp);
+    } else {
+      await dst.copyOne(it.path, tmp);
+    }
+    // 新しいほうが書けたのを確かめてから、古いほうを消す
+    final made = await dst.list(destDir);
+    if (!made.any((e) => e.name == dst.basename(tmp))) throw FsError('書き込めませんでした');
+    await dst.delete([old.path]);
+    removed = true;
+    await dst.rename(tmp, it.name);
+  } catch (e) {
+    if (removed) {
+      throw FsError('名前を戻せませんでした。中身は「${dst.basename(tmp)}」（隠しファイル）に残っています\n$e');
+    }
+    try {
+      if (sameKind && move) {
+        await dst.moveOne(tmp, it.path); // 元の場所へ戻す
+      } else {
+        await dst.delete([tmp]); // 書きかけを片づける
+      }
+    } catch (_) {}
+    rethrow;
+  }
+  if (!sameKind && move) await src.delete([it.path]);
 }
 
 Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
@@ -109,8 +201,12 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
   p.update();
   if (e.isDir) {
     await dst.mkdir(to);
+    final used = <String>{};
     for (final k in await src.list(e.path)) {
-      await _across(src, dst, k, dst.join(to, k.name), p);
+      // 大文字・小文字だけ違う名前が並んでいても、上書きし合わないように
+      final n = _unique(k.name, used, k.isDir);
+      used.add(_key(n));
+      await _across(src, dst, k, dst.join(to, n), p);
     }
     return;
   }

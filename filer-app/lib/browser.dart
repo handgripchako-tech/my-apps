@@ -260,6 +260,47 @@ class _BrowserPageState extends State<BrowserPage> {
     return err == null;
   }
 
+  // ---------- 同じ名前があるとき ----------
+  Future<ClashAnswer> _askClash(Fs dst, String dir, String name, bool canOverwrite) async {
+    var all = false;
+    final r = await showDialog<Clash>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: StatefulBuilder(builder: (ctx, set) {
+          Widget b(String label, Clash how, Color bg) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: PcBtn(label, bg: bg, onTap: () => Navigator.pop(ctx, how)),
+              );
+          return pcDialog(
+            ctx,
+            '同じ名前があります',
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(name, style: const TextStyle(color: kTxt, fontSize: 15)),
+                const SizedBox(height: 12),
+                b('両方残す（番号を付ける）', Clash.both, kCyan),
+                if (canOverwrite) b('上書きする', Clash.overwrite, kRed),
+                b('飛ばす', Clash.skip, kYellow),
+                if (canOverwrite)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 6),
+                    child: Text('上書きすると、古いほうは: ${dst.deleteNoteFor(dst.join(dir, name))}',
+                        style: const TextStyle(color: kMut, fontSize: 12)),
+                  ),
+                PcBtn(all ? '■ 残りも同じにする' : '□ 残りも同じにする', onTap: () => set(() => all = !all)),
+              ],
+            ),
+            [PcBtn('中止', onTap: () => Navigator.pop(ctx, Clash.stop))],
+          );
+        }),
+      ),
+    );
+    return ClashAnswer(r ?? Clash.stop, all);
+  }
+
   // ---------- 開く ----------
   Future<void> _tap(FEntry e, List<FEntry> shown) async {
     if (_sel.isNotEmpty) {
@@ -398,12 +439,14 @@ class _BrowserPageState extends State<BrowserPage> {
     final items = Clip.items;
     final cut = Clip.cut;
     var stopped = false;
+    var skipped = 0;
     final ok = await _busy(Launch.saving ? '保存中' : (cut ? '移動中' : 'コピー中'), (p) async {
-      await transfer(src, fs, items, _cur, cut, p);
+      await transfer(src, fs, items, _cur, cut, p, ask: (n, can) => _askClash(fs, _cur, n, can));
       stopped = p.cancel;
+      skipped = p.skipped;
     }, cancelable: true);
     if (Launch.saving && ok && !stopped && mounted) {
-      await pcAlert(context, '保存しました', '${items.length}件');
+      await pcAlert(context, '保存しました', '${items.length - skipped}件');
       await Launch.close();
       return;
     }
@@ -477,7 +520,9 @@ class _BrowserPageState extends State<BrowserPage> {
     final items = _selected();
     if (items.isEmpty) return;
     final dest = '${Cfg.root}/Download';
-    final ok = await _busy('端末へ保存中', (p) => transfer(fs, localFs, items, dest, false, p), cancelable: true);
+    final ok = await _busy('端末へ保存中',
+        (p) => transfer(fs, localFs, items, dest, false, p, ask: (n, can) => _askClash(localFs, dest, n, can)),
+        cancelable: true);
     if (ok && mounted) {
       setState(_sel.clear);
       pcToast(context, '端末の Download に保存しました');
