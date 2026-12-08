@@ -1,18 +1,22 @@
 // 掃除の画面（前の「掃除」アプリの機能を取り込んだもの）
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'browser.dart' show iconFor;
 import 'cleanscan.dart';
 import 'fs.dart';
 import 'ops.dart';
 import 'ui.dart';
+import 'viewers.dart';
 
-const _labels = ['APK', 'ゴミ', '重複', '大きい', '空フォルダ', 'アプリ'];
-const _apk = 0, _dup = 2, _empty = 4, _appsTab = 5;
+const _labels = ['APK', 'ゴミ', '重複', '大きい', '空フォルダ', 'アプリ', '画像', '動画', '音楽', '文書', '圧縮'];
+const _apk = 0, _dup = 2, _empty = 4, _appsTab = 5, _kindTab = 6; // _kindTab 以降は cleanKinds の順
+const _sorts = ['大きい順', '新しい順', '古い順', '名前順'];
 
 class _App {
   _App(Map m)
@@ -49,14 +53,16 @@ class CleanPage extends StatefulWidget {
 }
 
 class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
-  final List<List<Found>?> _res = List<List<Found>?>.filled(5, null);
+  final List<List<Found>?> _res = List<List<Found>?>.filled(_labels.length, null); // _appsTab の分は使わない
+  final Map<String, Future<Uint8List?>> _videoThumbs = {};
+  int _sort = 0;
   List<_App>? _apps;
   bool _usage = false;
   bool _loadingApps = false;
   bool _scanning = false;
   bool _deleting = false;
   int _tab = _apk;
-  String _status = '「スキャン」で古いAPK・ゴミ・重複・大きいファイル・空フォルダを探します。';
+  String _status = '古いAPK・ゴミ・重複などと、種類ごとのファイルを調べます。';
   int _free = 0;
   int _total = 0;
   Isolate? _iso;
@@ -135,6 +141,12 @@ class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
           _res[1] = (m[2] as List).cast<Found>();
           _res[3] = (m[3] as List).cast<Found>();
           _res[_empty] = (m[4] as List).cast<Found>();
+          final kinds = m[5] as List;
+          for (var k = 0; k < cleanKinds.length; k++) {
+            final l = (kinds[k] as List).cast<Found>();
+            _applySort(l);
+            _res[_kindTab + k] = l;
+          }
         });
         final done = await _analyzeApks(apks);
         if (run == _run && mounted) setState(() => _res[_apk] = done);
@@ -254,6 +266,90 @@ class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
       if (mounted) pcToast(context, 'アプリを調べられませんでした: $e');
     }
     if (mounted) setState(() => _loadingApps = false);
+  }
+
+  void _applySort(List<Found> l) {
+    switch (_sort) {
+      case 1:
+        l.sort((a, b) => b.mtime.compareTo(a.mtime));
+      case 2:
+        l.sort((a, b) => a.mtime.compareTo(b.mtime));
+      case 3:
+        l.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      default:
+        l.sort((a, b) => b.size.compareTo(a.size));
+    }
+  }
+
+  Future<void> _pickSort() async {
+    final r = await pcPick<int>(context, '並べ替え', [for (var i = 0; i < _sorts.length; i++) MapEntry(_sorts[i], i)]);
+    if (r == null || !mounted) return;
+    setState(() {
+      _sort = r;
+      for (var i = _kindTab; i < _res.length; i++) {
+        final l = _res[i];
+        if (l != null) _applySort(l);
+      }
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  /// 消す前に中身を確かめる
+  Future<void> _preview(Found f) async {
+    if (kindOf(f.name) == 'image') {
+      final imgs = [
+        for (final x in _items)
+          if (kindOf(x.name) == 'image') FEntry(x.name, x.path, false, x.size, x.mtime)
+      ];
+      final i = imgs.indexWhere((x) => x.path == f.path);
+      await Navigator.push(context,
+          MaterialPageRoute<void>(builder: (_) => ImageViewerPage(fs: localFs, items: imgs, index: i < 0 ? 0 : i)));
+      return;
+    }
+    try {
+      final r = await channel.invokeMethod('open', {'path': f.path, 'mime': mimeOf(f.name)});
+      if (r != 'ok' && mounted) pcToast(context, '開けるアプリがありません');
+    } catch (e) {
+      if (mounted) pcToast(context, '開けませんでした: $e');
+    }
+  }
+
+  Future<Uint8List?> _videoThumb(String path) => _videoThumbs.putIfAbsent(path, () async {
+        try {
+          return await channel.invokeMethod<Uint8List>('videoThumb', {'path': path});
+        } catch (_) {
+          return null;
+        }
+      });
+
+  Widget _thumb(Found f) {
+    const size = 52.0;
+    final ic = iconFor(FEntry(f.name, f.path, false, f.size, f.mtime));
+    final mark = Px(ic.icon, color: ic.color, size: 30);
+    final kind = kindOf(f.name);
+    Widget inner = mark;
+    if (kind == 'image') {
+      inner = Image.file(File(f.path),
+          width: size, height: size, fit: BoxFit.cover, cacheWidth: 130, errorBuilder: (c, e, s) => mark);
+    } else if (kind == 'video') {
+      inner = FutureBuilder<Uint8List?>(
+        future: _videoThumb(f.path),
+        builder: (c, s) => s.data == null
+            ? mark
+            : Image.memory(s.data!, width: size, height: size, fit: BoxFit.cover, gaplessPlayback: true),
+      );
+    }
+    return GestureDetector(
+      onTap: _deleting ? null : () => _preview(f),
+      child: Container(
+        width: size,
+        height: size,
+        margin: const EdgeInsets.only(right: 10),
+        alignment: Alignment.center,
+        decoration: bevel(color: const Color(0xFF555555)),
+        child: inner,
+      ),
+    );
   }
 
   List<Found> get _items => _tab == _appsTab ? const [] : (_res[_tab] ?? const []);
@@ -376,7 +472,7 @@ class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _row({bool? checked, Uint8List? icon, required String title, required String note,
+  Widget _row({bool? checked, Uint8List? icon, Widget? leading, required String title, required String note,
       required VoidCallback onTap, VoidCallback? onLongPress}) {
     return InkWell(
       onTap: onTap,
@@ -396,6 +492,7 @@ class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
                 decoration: BoxDecoration(border: Border.all(color: checked ? kYellow : kLine, width: 2)),
                 child: checked ? const Px('check', color: kYellow, size: 16) : null,
               ),
+            if (leading != null) leading,
             if (icon != null)
               Padding(
                 padding: const EdgeInsets.only(right: 10),
@@ -448,11 +545,13 @@ class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
       itemBuilder: (_, i) {
         final f = items[i];
         final title = f.title ?? (f.emptyDir ? '${f.name}/' : f.name);
+        final byKind = _tab >= _kindTab;
         return _row(
           checked: f.checked,
           icon: f.icon,
+          leading: byKind ? _thumb(f) : null,
           title: f.emptyDir ? title : '$title　${fmtSize(f.size)}',
-          note: f.note,
+          note: byKind ? '${_day(f.mtime)}\n${f.note}' : f.note,
           onTap: () {
             if (!_deleting) setState(() => f.checked = !f.checked);
           },
@@ -482,8 +581,17 @@ class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('選択中 ${sel.length}件・${fmtSize(sel.fold<int>(0, (a, f) => a + f.size))}　（長押しで詳細）',
-            style: const TextStyle(color: kTxt, fontSize: 13)),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                  '選択中 ${sel.length}件・${fmtSize(sel.fold<int>(0, (a, f) => a + f.size))}\n'
+                  '${_tab >= _kindTab ? '絵をタップで中身・長押しで詳細' : '長押しで詳細'}',
+                  style: const TextStyle(color: kTxt, fontSize: 13)),
+            ),
+            if (_tab >= _kindTab) PcBtn(_sorts[_sort], width: 100, onTap: ready ? _pickSort : null),
+          ],
+        ),
         const SizedBox(height: 6),
         Row(
           children: [
@@ -528,7 +636,12 @@ class _CleanPageState extends State<CleanPage> with WidgetsBindingObserver {
                     const SizedBox(height: 6),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      child: Row(children: [for (var i = 0; i < _labels.length; i++) _tabButton(i)]),
+                      child: Row(children: [for (var i = 0; i < _kindTab; i++) _tabButton(i)]),
+                    ),
+                    const SizedBox(height: 4),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: [for (var i = _kindTab; i < _labels.length; i++) _tabButton(i)]),
                     ),
                   ],
                 ),

@@ -699,7 +699,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  _remoteTile('delete', '掃除', kYellow, '古いAPK・ゴミ・重複・アプリ整理',
+                  _remoteTile('delete', '掃除', kYellow, 'ゴミ・重複・種類別の削除・アプリ整理',
                       _total > 0 ? used.toDouble() : null, _openClean),
                   for (final v in Cfg.volumes) ...[
                     const SizedBox(height: 8),

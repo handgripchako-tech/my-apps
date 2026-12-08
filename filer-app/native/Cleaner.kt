@@ -13,14 +13,17 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.media.MediaScannerConnection
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.storage.StorageManager
+import android.provider.MediaStore
 import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 
 /** 掃除画面で使う、Android 側でしか分からないこと（APKの中身・入っているアプリ） */
 object Cleaner {
@@ -31,6 +34,7 @@ object Cleaner {
                 bg(a, result) { paths.map { apkInfo(a, it) } }
             }
             "apps" -> bg(a, result) { mapOf("usage" to hasUsage(a), "list" to apps(a)) }
+            "videoThumb" -> videoThumb(a, call.argument<String>("path") ?: "", result)
             "usageSettings" -> open(a, result, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             "uninstall" -> open(a, result, Intent(Intent.ACTION_DELETE, Uri.parse("package:" + call.argument<String>("pkg"))))
             "appInfo" -> open(a, result, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -54,6 +58,26 @@ object Cleaner {
                 a.runOnUiThread { result.error("cleaner", e.message, null) }
             }
         }.start()
+    }
+
+    /** 動画の小さい絵。一覧で一度に呼ばれるので2本ずつ作る */
+    private val thumbPool = Executors.newFixedThreadPool(2)
+
+    @Suppress("DEPRECATION")
+    private fun videoThumb(a: Activity, path: String, result: MethodChannel.Result) {
+        thumbPool.execute {
+            val data: ByteArray? = try {
+                ThumbnailUtils.createVideoThumbnail(path, MediaStore.Images.Thumbnails.MICRO_KIND)?.let { b ->
+                    val out = ByteArrayOutputStream()
+                    b.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                    b.recycle()
+                    out.toByteArray()
+                }
+            } catch (e: Throwable) {
+                null
+            }
+            a.runOnUiThread { result.success(data) }
+        }
     }
 
     private fun open(a: Activity, result: MethodChannel.Result, i: Intent) {

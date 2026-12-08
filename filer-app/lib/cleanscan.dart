@@ -5,7 +5,12 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'fs.dart' show kindOf;
+
 const int kBigSize = 100 * 1024 * 1024;
+/// 種類別タブの並び（fs.dart の kindOf の名前）
+const cleanKinds = ['image', 'video', 'audio', 'doc', 'zip'];
+
 const int _dupMin = 1024 * 1024;
 const int _fullHashMax = 64 * 1024 * 1024;
 
@@ -108,7 +113,7 @@ String _hash(String path, int len) {
   return '${out.value}';
 }
 
-/// 送るもの: ['p', 進み具合] / ['files', apk, junk, big, empty] / ['dup', dup]
+/// 送るもの: ['p', 進み具合] / ['files', apk, junk, big, empty, 種類別] / ['dup', dup]
 void scanIsolate(List<Object> args) {
   final port = args[0] as SendPort;
   final root = args[1] as String;
@@ -116,12 +121,13 @@ void scanIsolate(List<Object> args) {
   final junk = <Found>[];
   final big = <Found>[];
   final empties = <Found>[];
+  final kinds = [for (final _ in cleanKinds) <Found>[]];
   final bySize = <int, List<(String, int)>>{};
   final dayAgo = DateTime.now().millisecondsSinceEpoch - 24 * 3600 * 1000;
   var count = 0;
 
   /// 戻り値: このフォルダが（空フォルダしか含まず）空かどうか
-  bool walk(Directory dir, int depth) {
+  bool walk(Directory dir, int depth, bool hidden) {
     List<FileSystemEntity> kids;
     try {
       kids = dir.listSync(followLinks: false);
@@ -145,7 +151,7 @@ void scanIsolate(List<Object> args) {
           }
           continue;
         }
-        if (walk(c, depth + 1)) {
+        if (walk(c, depth + 1, hidden || name.startsWith('.'))) {
           if (depth == 0 && _protected.contains(name)) {
             empty = false;
           } else {
@@ -170,6 +176,9 @@ void scanIsolate(List<Object> args) {
         if (size < 0) continue;
         final n = name.toLowerCase();
         final where = relPath(root, _parent(c.path));
+        // 種類別には隠しファイル（アプリの内部データが多い）を出さない
+        final k = hidden || name.startsWith('.') ? -1 : cleanKinds.indexOf(kindOf(name));
+        if (k >= 0) kinds[k].add(Found(c.path, size, mt, where, false));
         if (n.endsWith('.apk')) apks.add(Found(c.path, size, mt, where, false));
         if (size >= kBigSize) big.add(Found(c.path, size, mt, where, false));
         final j = _junkNote(n, mt, dayAgo);
@@ -188,11 +197,14 @@ void scanIsolate(List<Object> args) {
   }
 
   port.send(['p', '調べています…']);
-  walk(Directory(root), 0);
+  walk(Directory(root), 0, false);
   big.sort((a, b) => b.size.compareTo(a.size));
   junk.sort((a, b) => b.size.compareTo(a.size));
   empties.sort((a, b) => a.path.compareTo(b.path));
-  port.send(['files', apks, junk, big, empties]);
+  for (final l in kinds) {
+    l.sort((a, b) => b.size.compareTo(a.size));
+  }
+  port.send(['files', apks, junk, big, empties, kinds]);
 
   final dup = <Found>[];
   final cands = bySize.entries.where((e) => e.value.length >= 2).toList()..sort((a, b) => b.key.compareTo(a.key));
