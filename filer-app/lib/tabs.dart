@@ -43,14 +43,14 @@ class TabSpec {
   String get label {
     if (flat) return title;
     final p = pinned ? pinPath : path;
-    if (fs.isServer && p.isEmpty) return 'サーバー';
+    if (fs.isServer && p.isEmpty) return fs.label;
     if (!fs.isServer && p == Cfg.root) return 'メイン';
     return fs.basename(p);
   }
 
   String get icon {
     if (pinned) return 'push_pin';
-    if (fs.isServer) return 'dns';
+    if (fs.isServer) return fs.id == 'B' ? 'phone' : 'dns';
     return flat ? 'view_list' : 'folder';
   }
 }
@@ -74,14 +74,15 @@ class TabsModel extends ChangeNotifier {
       for (final m in (jsonDecode(s) as List)) {
         final mm = m as Map;
         final server = mm['s'] == true;
+        final fs = mm['b'] == true ? subFs : (server ? serverFs : localFs);
         final path = '${mm['p']}';
         tabs.add(TabSpec(
           id: _nid++,
-          fs: server ? serverFs : localFs,
+          fs: fs,
           title: '${mm['t'] ?? ''}',
           path: path,
           root: server ? '' : Cfg.root,
-          key: 'pin:${server ? 'S' : 'L'}:$path',
+          key: 'pin:${fs.id}:$path',
           pinned: true,
           pinPath: path,
         ));
@@ -94,7 +95,7 @@ class TabsModel extends ChangeNotifier {
       final p = await SharedPreferences.getInstance();
       final l = [
         for (final t in tabs)
-          if (t.pinned) {'s': t.fs.isServer, 'p': t.pinPath, 't': t.label}
+          if (t.pinned) {'s': t.fs.isServer, 'b': t.fs.id == 'B', 'p': t.pinPath, 't': t.label}
       ];
       await p.setString('pins', jsonEncode(l));
     } catch (_) {}
@@ -114,8 +115,8 @@ class TabsModel extends ChangeNotifier {
 
   /// フォルダを開く（同じ場所のタブがあればそれに切り替える）
   void openPath(Fs fs, String title, String path, String root) {
-    final k = '${fs.isServer ? 'S' : 'L'}:$path';
-    var n = _indexOf((t) => !t.flat && t.fs.isServer == fs.isServer && (t.key == k || (t.pinned && t.pinPath == path)));
+    final k = '${fs.id}:$path';
+    var n = _indexOf((t) => !t.flat && identical(t.fs, fs) && (t.key == k || (t.pinned && t.pinPath == path)));
     if (n < 0) {
       if (tabs.length >= kMaxTabs) {
         n = active.clamp(0, tabs.length - 1);
@@ -257,6 +258,7 @@ class _TabsPageState extends State<TabsPage> {
     items.add(const MapEntry('メインストレージ', 'main'));
     items.add(const MapEntry('ダウンロード', 'dl'));
     items.add(const MapEntry('サーバー', 'srv'));
+    if (Cfg.subHost.isNotEmpty) items.add(const MapEntry('サブ機', 'sub'));
     final r = await pcPick<String>(context, '新しいタブ', items);
     if (r == null) return;
     switch (r) {
@@ -268,6 +270,9 @@ class _TabsPageState extends State<TabsPage> {
         break;
       case 'dl':
         m.duplicate(TabSpec(id: 0, fs: localFs, title: 'ダウンロード', path: '${Cfg.root}/Download', root: Cfg.root, key: ''));
+        break;
+      case 'sub':
+        m.duplicate(TabSpec(id: 0, fs: subFs, title: 'サブ機', path: '', root: '', key: ''));
         break;
       case 'srv':
         m.duplicate(TabSpec(id: 0, fs: serverFs, title: 'サーバー', path: '', root: '', key: ''));

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'fs.dart';
@@ -68,7 +69,7 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
   for (final e in await dst.list(destDir)) {
     exist.add(e.name);
   }
-  final sameKind = src.isServer == dst.isServer;
+  final sameKind = identical(src, dst);
   p.total = items.length;
   p.update();
   for (final it in items) {
@@ -117,6 +118,16 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
     await dst.upload(e.path, to);
   } else if (src is ServerFs && !dst.isServer) {
     await src.download(e.path, to);
+  } else if (src is ServerFs && dst is ServerFs) {
+    // サーバーとサブ機の間は、いったんこの端末を通す
+    final dir = Directory.systemTemp.createTempSync('fm_relay');
+    try {
+      final tmp = '${dir.path}/relay';
+      await src.download(e.path, tmp);
+      await dst.upload(tmp, to);
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
   } else {
     throw FsError('この組み合わせはまだ対応していません');
   }

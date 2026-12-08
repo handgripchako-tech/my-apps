@@ -16,12 +16,16 @@ class Cfg {
   static bool showHidden = false;
   static String start = 'home'; // 起動時に開く画面: home / server
   static String root = '/storage/emulated/0';
+  static String subHost = ''; // サブ機の Tailscale の IP
+  static String subKey = ''; // サブ機の画面に出る合言葉
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     server = p.getString('server') ?? defaultServer;
     showHidden = p.getBool('hidden') ?? false;
     start = p.getString('start') ?? 'home';
+    subHost = p.getString('subHost') ?? '';
+    subKey = p.getString('subKey') ?? '';
     try {
       final r = await channel.invokeMethod('root');
       if (r is String && r.isNotEmpty) root = r;
@@ -33,6 +37,8 @@ class Cfg {
     await p.setString('server', server);
     await p.setBool('hidden', showHidden);
     await p.setString('start', start);
+    await p.setString('subHost', subHost);
+    await p.setString('subKey', subKey);
   }
 }
 
@@ -162,7 +168,8 @@ String mimeOf(String name) {
 
 // ---------- 場所（端末 / サーバー）の共通の形 ----------
 abstract class Fs {
-  bool get isServer;
+  bool get isServer; // 通信ごしの場所（サーバー・サブ機）
+  String get id; // L=この端末 S=サーバー B=サブ機
   String get label;
   String get deleteNote;
   Future<List<FEntry>> list(String path);
@@ -184,6 +191,8 @@ abstract class Fs {
 class LocalFs extends Fs {
   @override
   bool get isServer => false;
+  @override
+  String get id => 'L';
   @override
   String get label => '端末';
   @override
@@ -298,11 +307,16 @@ class ServerFs extends Fs {
   @override
   bool get isServer => true;
   @override
+  String get id => 'S';
+  @override
   String get label => 'サーバー';
+  String get base => Cfg.server;
+  Map<String, String> get headers => const {};
+  String get offline => 'サーバーに繋がりません（Tailscaleがオンか確認してください）';
   @override
   String get deleteNote => 'サーバーのゴミ箱（~/.fm_trash）へ移します。';
 
-  Uri _u(String p, [Map<String, String>? q]) => Uri.parse(Cfg.server).replace(path: p, queryParameters: q);
+  Uri _u(String p, [Map<String, String>? q]) => Uri.parse(base).replace(path: p, queryParameters: q);
 
   String urlFor(String path) => _u('/fm/download', {'path': path}).toString();
 
@@ -310,11 +324,11 @@ class ServerFs extends Fs {
     try {
       return await f();
     } on TimeoutException {
-      throw FsError('サーバーに繋がりません（Tailscaleがオンか確認してください）');
+      throw FsError(offline);
     } on SocketException {
-      throw FsError('サーバーに繋がりません（Tailscaleがオンか確認してください）');
+      throw FsError(offline);
     } on http.ClientException {
-      throw FsError('サーバーに繋がりません（Tailscaleがオンか確認してください）');
+      throw FsError(offline);
     }
   }
 
@@ -331,13 +345,13 @@ class ServerFs extends Fs {
   }
 
   Future<Map<String, dynamic>> _get(String p, [Map<String, String>? q, int sec = 12]) => _wrap(() async {
-        final r = await http.get(_u(p, q)).timeout(Duration(seconds: sec));
+        final r = await http.get(_u(p, q), headers: headers).timeout(Duration(seconds: sec));
         return _parse(r);
       });
 
   Future<Map<String, dynamic>> _post(String p, Map<String, dynamic> body, [int sec = 600]) => _wrap(() async {
         final r = await http
-            .post(_u(p), headers: {'content-type': 'application/json'}, body: jsonEncode(body))
+            .post(_u(p), headers: {...headers, 'content-type': 'application/json'}, body: jsonEncode(body))
             .timeout(Duration(seconds: sec));
         return _parse(r);
       });
@@ -411,7 +425,7 @@ class ServerFs extends Fs {
 
   @override
   List<Crumb> crumbs(String path) {
-    final c = <Crumb>[const Crumb('サーバー', '')];
+    final c = <Crumb>[Crumb(label, '')];
     if (path.isEmpty) return c;
     for (final r in roots) {
       if (path == r.path || path.startsWith('${r.path}/')) {
@@ -434,6 +448,7 @@ class ServerFs extends Fs {
         final len = f.lengthSync();
         final req = http.StreamedRequest('PUT', _u('/fm/upload', {'path': destPath}));
         req.contentLength = len;
+        req.headers.addAll(headers);
         final fut = req.send();
         await req.sink.addStream(f.openRead());
         await req.sink.close();
@@ -453,18 +468,42 @@ class ServerFs extends Fs {
   Future<void> download(String srcPath, String localPath) => _wrap(() async {
         final client = http.Client();
         try {
-          final resp = await client.send(http.Request('GET', _u('/fm/download', {'path': srcPath})));
+          final req = http.Request('GET', _u('/fm/download', {'path': srcPath}));
+          req.headers.addAll(headers);
+          final resp = await client.send(req);
           if (resp.statusCode != 200) {
             throw FsError('ダウンロードに失敗 (${resp.statusCode})');
           }
           final sink = File(localPath).openWrite();
           await resp.stream.pipe(sink);
+          // 途中で切れたものを成功にしない（移動だと元を消すため）
+          final want = resp.contentLength;
+          if (want != null && File(localPath).lengthSync() != want) {
+            throw FsError('途中で切れました。もう一度試してください');
+          }
         } finally {
           client.close();
         }
       });
 }
 
+/// 共有をオンにしたサブ機。通信の形はサーバーと同じで、合言葉を付ける
+class ShareFs extends ServerFs {
+  @override
+  String get id => 'B';
+  @override
+  String get label => 'サブ機';
+  @override
+  String get base => 'http://${Cfg.subHost}:5077';
+  @override
+  Map<String, String> get headers => {'x-fm-key': Cfg.subKey};
+  @override
+  String get offline => 'サブ機に繋がりません（サブ機の共有と、両方のTailscaleを確認してください）';
+  @override
+  String get deleteNote => 'サブ機から完全に消します。元に戻せません。';
+}
+
 /// 共有の ServerFs（ホームの接続確認と画面で同じものを使う）
 final ServerFs serverFs = ServerFs();
+final ShareFs subFs = ShareFs();
 final LocalFs localFs = LocalFs();

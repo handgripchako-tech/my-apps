@@ -7,6 +7,7 @@ import 'browser.dart';
 import 'fs.dart';
 import 'ops.dart';
 import 'scan.dart';
+import 'share.dart';
 import 'tabs.dart';
 import 'ui.dart';
 
@@ -108,6 +109,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _srvChecked = false;
   int _srvFree = 0;
   int _srvTotal = 0;
+  bool _subOk = false;
+  bool _subChecked = false;
+  String _subErr = '';
+  int _subFree = 0;
+  int _subTotal = 0;
 
   @override
   void initState() {
@@ -174,7 +180,60 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  Future<void> _subCheck() async {
+    if (Cfg.subHost.isEmpty) {
+      if (mounted) setState(() => _subChecked = false);
+      return;
+    }
+    try {
+      final r = await subFs.loadRoots();
+      if (!mounted) return;
+      setState(() {
+        _subOk = r.isNotEmpty;
+        _subChecked = true;
+        _subFree = r.isNotEmpty ? r.first.free : 0;
+        _subTotal = r.isNotEmpty ? r.first.total : 0;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _subOk = false;
+        _subChecked = true;
+        _subErr = '$e';
+      });
+    }
+  }
+
+  Future<void> _openSub() async {
+    if (Cfg.subHost.isEmpty) {
+      await _editSub();
+      return;
+    }
+    if (_subChecked && !_subOk) {
+      final r = await pcPick<String>(context, _subErr.isEmpty ? 'サブ機に繋がりません' : _subErr,
+          const [MapEntry('もう一度つなぐ', 'retry'), MapEntry('宛先と合言葉を直す', 'edit')]);
+      if (r == 'retry') await _subCheck();
+      if (r == 'edit') await _editSub();
+      return;
+    }
+    TabsModel.i.openPath(subFs, 'サブ機', '', '');
+    await _showTabs();
+  }
+
+  Future<void> _editSub() async {
+    final host = await pcPrompt(context, 'サブ機のIP（100.で始まる）', initial: Cfg.subHost, hint: 'サブ機の設定画面に出ます', ok: '次へ');
+    if (host == null || !mounted) return;
+    final key = await pcPrompt(context, 'サブ機の合言葉', initial: Cfg.subKey, ok: '保存');
+    if (key == null || !mounted) return;
+    Cfg.subHost = host.trim();
+    Cfg.subKey = key.trim().toLowerCase();
+    await Cfg.save();
+    if (mounted) setState(() => _subChecked = false);
+    await _subCheck();
+  }
+
   Future<void> _srvCheck() async {
+    unawaited(_subCheck());
     try {
       final r = await serverFs.loadRoots();
       if (!mounted) return;
@@ -350,6 +409,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       const MapEntry('ダウンロード', -1),
       const MapEntry('メインストレージ', -2),
       const MapEntry('サーバー', -3),
+      if (Cfg.subHost.isNotEmpty) const MapEntry('サブ機', -4),
     ];
     final r = await pcPick<int>(context, 'どこに貼り付けますか', items);
     if (r == null || !mounted) return;
@@ -359,8 +419,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await _openLocal('ダウンロード', '${Cfg.root}/Download');
     } else if (r == -2) {
       await _openLocal('メインストレージ', Cfg.root);
-    } else {
+    } else if (r == -3) {
       await _openServer();
+    } else {
+      await _openSub();
     }
   }
 
@@ -386,43 +448,66 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _serverTile() {
-    final color = !_srvChecked ? kMut : (_srvOk ? kGreen : kRed);
-    final status = !_srvChecked
-        ? '確認中…'
-        : (_srvOk ? 'つながっています  空き ${fmtSize(_srvFree)}' : 'つながりません（Tailscaleをオンに）');
-    final used = _srvTotal > 0 ? (_srvTotal - _srvFree) / _srvTotal : 0.0;
+  Widget _remoteTile(String icon, String name, Color color, String status, double? used, VoidCallback onTap,
+      {VoidCallback? onLongPress}) {
     return InkWell(
-      onTap: _openServer,
+      onTap: onTap,
+      onLongPress: onLongPress,
       child: Frame98(
-        padding: const EdgeInsets.all(8),
-        child: Row(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        child: Column(
           children: [
-            Container(
-              width: 60,
-              height: 60,
-              alignment: Alignment.center,
-              decoration: bevel(color: const Color(0xFF666666)),
-              child: Px('dns', color: color, size: 36),
+            Row(
+              children: [
+                Px(icon, color: color, size: 32),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name, maxLines: 1, style: const TextStyle(color: kTxt, fontSize: 15, fontWeight: FontWeight.bold)),
+                      Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: 11)),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('サーバー (test-server)', style: TextStyle(color: kTxt, fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 3),
-                  Text(status, style: TextStyle(color: color, fontSize: 12)),
-                  if (_srvOk && _srvTotal > 0) ...[
-                    const SizedBox(height: 6),
-                    BlockBar(used.toDouble(), color: used > 0.9 ? kRed : kCyan, height: 6),
-                  ],
-                ],
-              ),
-            ),
+            const SizedBox(height: 6),
+            BlockBar(used ?? 0, color: (used ?? 0) > 0.9 ? kRed : kCyan, height: 6),
           ],
         ),
       ),
+    );
+  }
+
+  /// サーバーとサブ機を横に並べる
+  Widget _remoteRow() {
+    final set = Cfg.subHost.isNotEmpty;
+    return Row(
+      children: [
+        Expanded(
+          child: _remoteTile(
+            'dns',
+            'サーバー',
+            !_srvChecked ? kMut : (_srvOk ? kGreen : kRed),
+            !_srvChecked ? '確認中…' : (_srvOk ? '空き ${fmtSize(_srvFree)}' : 'つながりません'),
+            _srvOk && _srvTotal > 0 ? (_srvTotal - _srvFree) / _srvTotal : null,
+            _openServer,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _remoteTile(
+            'phone',
+            'サブ機',
+            !set || !_subChecked ? kMut : (_subOk ? kGreen : kRed),
+            !set ? 'タップして設定' : (!_subChecked ? '確認中…' : (_subOk ? '空き ${fmtSize(_subFree)}' : 'つながりません')),
+            set && _subOk && _subTotal > 0 ? (_subTotal - _subFree) / _subTotal : null,
+            _openSub,
+            onLongPress: _editSub,
+          ),
+        ),
+      ],
     );
   }
 
@@ -492,7 +577,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 padding: const EdgeInsets.all(8),
                 children: [
                   if (!_perm) _permBanner(),
-                  _serverTile(),
+                  _remoteRow(),
                   const SizedBox(height: 8),
                   GridView.count(
                     crossAxisCount: 3,
@@ -790,6 +875,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           style: TextStyle(color: _result.startsWith('接続OK') ? kGreen : kYellow, fontSize: 14, height: 1.4)),
                     ),
                   const SizedBox(height: 20),
+                  const ShareSection(),
+                  const SizedBox(height: 12),
                   _toggle('起動したらサーバーを開く', 'Tailscale がオンのとき便利です', Cfg.start == 'server', (v) async {
                     setState(() => Cfg.start = v ? 'server' : 'home');
                     await Cfg.save();

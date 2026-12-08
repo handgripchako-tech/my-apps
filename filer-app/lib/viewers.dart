@@ -59,6 +59,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     if (fs is ServerFs) {
       w = Image.network(
         fs.urlFor(e.path),
+        headers: fs.headers,
         fit: BoxFit.contain,
         loadingBuilder: (c, child, p) => p == null
             ? child
@@ -141,7 +142,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
       List<int> bytes;
       final fs = widget.fs;
       if (fs is ServerFs) {
-        final r = await http.get(Uri.parse(fs.urlFor(widget.entry.path))).timeout(const Duration(seconds: 20));
+        final r = await http.get(Uri.parse(fs.urlFor(widget.entry.path)), headers: fs.headers).timeout(const Duration(seconds: 20));
         if (r.statusCode != 200) throw FsError('読み込めません (${r.statusCode})');
         bytes = r.bodyBytes;
       } else {

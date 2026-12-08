@@ -299,7 +299,7 @@ class _BrowserPageState extends State<BrowserPage> {
         if (!ok) return;
       }
       final tmp = '${Directory.systemTemp.path}/fm_open_${e.name}';
-      final ok = await _busy('サーバーから取得中', (p) async {
+      final ok = await _busy('${f.label}から取得中', (p) async {
         p.text = e.name;
         p.update();
         await f.download(e.path, tmp);
@@ -332,7 +332,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _paste() async {
     if (!Clip.has || _flat) return;
     if (fs.isServer && _cur.isEmpty) {
-      pcToast(context, 'サーバーはホームかNASの中を開いてから貼り付けてください');
+      pcToast(context, '${fs.label}は、中のフォルダを開いてから貼り付けてください');
       return;
     }
     final src = Clip.fs!;
@@ -504,7 +504,7 @@ class _BrowserPageState extends State<BrowserPage> {
     items.add(MapEntry(_grid ? 'リスト表示にする' : 'サムネイル表示にする', 'view'));
     items.add(MapEntry(Cfg.showHidden ? '隠しファイルを隠す' : '隠しファイルを表示', 'hidden'));
     items.add(const MapEntry('更新', 'reload'));
-    if (fs.isServer) items.add(const MapEntry('サーバーのゴミ箱を空にする', 'trash'));
+    if (fs.id == 'S') items.add(const MapEntry('サーバーのゴミ箱を空にする', 'trash'));
     final r = await pcPick<String>(context, 'メニュー', items);
     if (r == null) return;
     switch (r) {

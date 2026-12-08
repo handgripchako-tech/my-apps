@@ -10,6 +10,7 @@
 """
 import os
 import re
+import shutil
 import sys
 
 MANIFEST = "android/app/src/main/AndroidManifest.xml"
@@ -22,7 +23,21 @@ PERMS = [
     "android.permission.READ_EXTERNAL_STORAGE",
     "android.permission.WRITE_EXTERNAL_STORAGE",
     "android.permission.REQUEST_INSTALL_PACKAGES",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.WAKE_LOCK",
 ]
+
+SERVICE = """<service
+            android:name=".ShareService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="share storage with my own device over VPN" />
+        </service>
+        """
 
 PROVIDER = """<provider
             android:name="androidx.core.content.FileProvider"
@@ -51,6 +66,8 @@ def patch_manifest():
         s = s.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
     if "FileProvider" not in s:
         s = s.replace("</application>", PROVIDER + "</application>", 1)
+    if "ShareService" not in s:
+        s = s.replace("</application>", SERVICE + "</application>", 1)
     open(MANIFEST, "w", encoding="utf-8").write(s)
     print("manifest: 設定を追加しました")
 
@@ -166,6 +183,19 @@ class MainActivity : FlutterActivity() {
                         result.success("error:" + e.message)
                     }
                 }
+                "shareInfo" -> result.success(ShareService.info(this))
+                "shareStart" -> {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+                    }
+                    ShareService.start(this)
+                    result.success(true)
+                }
+                "shareStop" -> {
+                    ShareService.stop(this)
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -185,7 +215,12 @@ def patch_sources():
             os.remove(os.path.join(KOTLIN_DIR, name))
     with open(os.path.join(KOTLIN_DIR, "MainActivity.kt"), "w", encoding="utf-8") as f:
         f.write(MAIN_ACTIVITY)
-    print("kotlin / xml: 作成しました")
+    # 共有サーバー（Java）は native/ にあるものを入れる
+    java_dir = "android/app/src/main/java/com/chako/filer_app"
+    os.makedirs(java_dir, exist_ok=True)
+    for name in ("FmServer.java", "ShareService.java"):
+        shutil.copy(os.path.join("native", name), os.path.join(java_dir, name))
+    print("kotlin / java / xml: 作成しました")
 
 
 INIT = """allprojects {
