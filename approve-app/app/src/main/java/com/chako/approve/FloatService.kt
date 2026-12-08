@@ -43,6 +43,16 @@ class FloatService : Service() {
     private var problem: String? = null
     private var polling = false
     private var added = false
+    private var shown = true
+    private val foregroundApp by lazy { Foreground(this) }
+
+    // Claude（と確認用にこのアプリ）が前面のときだけボタンを出す
+    private val watch = object : Runnable {
+        override fun run() {
+            follow()
+            ui.postDelayed(this, 700)
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -62,16 +72,31 @@ class FloatService : Service() {
         if (!added) {
             addBubble()
             ui.post(tick)
+            ui.post(watch)
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         ui.removeCallbacks(tick)
+        ui.removeCallbacks(watch)
         closePanel()
         if (added) wm.removeView(bubble)
         added = false
         super.onDestroy()
+    }
+
+    private fun follow() {
+        // 画面が消えている間は調べない
+        if (!getSystemService(PowerManager::class.java).isInteractive) return
+        // 設定がオフか、許可がないときは常に出す
+        val show = !prefs(this).getBoolean("onlyClaude", true) || !hasUsageAccess(this) ||
+            foregroundApp.app().let { it == CLAUDE_PACKAGE || it == packageName }
+        if (show == shown) return
+        shown = show
+        if (!show) closePanel()
+        bubble.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) poll()
     }
 
     private fun foreground() {
@@ -165,7 +190,7 @@ class FloatService : Service() {
 
     private fun poll() {
         // 画面が消えている間は通信しない
-        if (polling || !getSystemService(PowerManager::class.java).isInteractive) return
+        if (polling || !shown || !getSystemService(PowerManager::class.java).isInteractive) return
         polling = true
         thread {
             val result = runCatching { api(this, "/approve/api/state") }

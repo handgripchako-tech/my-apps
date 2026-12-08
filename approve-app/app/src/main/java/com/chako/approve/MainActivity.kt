@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -54,6 +55,14 @@ class MainActivity : Activity() {
         }
         button("「他のアプリの上に表示」を許可") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        box.addView(CheckBox(this).apply {
+            text = "Claudeを開いているときだけ出す"
+            isChecked = prefs(context).getBoolean("onlyClaude", true)
+            setOnCheckedChangeListener { _, on -> prefs(context).edit().putBoolean("onlyClaude", on).apply() }
+        })
+        button("「使用状況へのアクセス」を許可") {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
         button("ボタンを出す") {
             save()
