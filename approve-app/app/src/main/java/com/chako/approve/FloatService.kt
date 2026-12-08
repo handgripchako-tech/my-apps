@@ -14,11 +14,14 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -42,6 +45,7 @@ class FloatService : Service() {
     private var last: JSONObject? = null
     private var problem: String? = null
     private var polling = false
+    private var buzzed: String? = null
     private var added = false
     private var shown = true
     private val foregroundApp by lazy { Foreground(this) }
@@ -155,13 +159,36 @@ class FloatService : Service() {
                     }
                 }
                 MotionEvent.ACTION_UP ->
-                    if (moved) prefs(this).edit().putInt("x", bubbleAt.x).putInt("y", bubbleAt.y).apply()
+                    if (moved) snap()
                     else if (panel == null) openPanel() else closePanel()
             }
             true
         }
         wm.addView(bubble, bubbleAt)
         added = true
+    }
+
+    /** 指を離したら近い方の左右の端へ寄せて、位置を覚える。 */
+    private fun snap() {
+        val m = resources.displayMetrics
+        val right = (m.widthPixels - bubbleAt.width).coerceAtLeast(0)
+        bubbleAt.x = if (bubbleAt.x < right / 2) 0 else right
+        bubbleAt.y = bubbleAt.y.coerceIn(0, (m.heightPixels - bubbleAt.height).coerceAtLeast(0))
+        wm.updateViewLayout(bubble, bubbleAt)
+        prefs(this).edit().putInt("x", bubbleAt.x).putInt("y", bubbleAt.y).apply()
+    }
+
+    /** 新しい承認待ちが来たら1回だけ震える。危ない操作は2回。 */
+    private fun buzz() {
+        val p = pending ?: return
+        val id = p.optString("id")
+        if (id == buzzed) return
+        buzzed = id
+        val pattern = if (p.optBoolean("danger")) longArrayOf(0, 150, 120, 150) else longArrayOf(0, 150)
+        // 通知扱いにすると、他のアプリが前面でも震える
+        val usage = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+        @Suppress("DEPRECATION")
+        getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createWaveform(pattern, -1), usage)
     }
 
     private fun paint(text: String, color: Int) {
@@ -206,6 +233,7 @@ class FloatService : Service() {
                     pending = null
                 }
                 refresh()
+                buzz()
             }
         }
     }
