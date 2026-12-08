@@ -1,5 +1,5 @@
 // MUSIC - test-server 音楽プレーヤー (Flutter / just_audio / audio_service)
-// サーバー側は music.py の /music/api/* を使う。リストはウェブ版と共通 (state.json)。
+// サーバー側は music.py の /music/api/* を使う。リストはスマホ側が正で、サーバーの state.json は控え。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -242,10 +242,11 @@ class Api {
   }
 
   Future<void> saveState(Map<String, dynamic> s) async {
-    await c
+    final r = await c
         .post(_u('state'),
             headers: {'Content-Type': 'application/json'}, body: jsonEncode(s))
         .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw ApiError('HTTP ${r.statusCode}');
   }
 
   Future<Map<String, dynamic>> ls(String d) async {
@@ -437,6 +438,7 @@ class Offline {
     try {
       Connectivity().onConnectivityChanged.listen((r) {
         if (_isWifi(r)) requestSync();
+        if (!r.contains(ConnectivityResult.none)) unawaited(h.pushPending());
       });
     } catch (_) {}
   }
@@ -1121,30 +1123,71 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     if (fail > 0) toast('$fail曲は取り込めませんでした');
   }
 
-  Future<void> reload() async {
+  // true = このスマホのリストが正 (一度サーバーから読み込めた後)。サーバーは控え
+  bool _master = false;
+
+  // 起動時はスマホのリストをそのまま使う。サーバーから読むのは初回と、手動の読み込みだけ
+  Future<bool> reload({bool fromServer = false}) async {
     loading = true;
     error = null;
     _notify();
-    Map<String, dynamic>? j;
+    SharedPreferences? prefs;
+    Map<String, dynamic>? local;
     try {
-      j = await api.loadState();
-    } catch (e) {
-      error = 'サーバーに接続できません';
-    }
-    if (j == null) {
+      prefs = await SharedPreferences.getInstance();
+      _master = prefs.getBool('master') ?? false;
+      final c = prefs.getString('state');
+      if (c != null) local = (jsonDecode(c) as Map).cast<String, dynamic>();
+    } catch (_) {}
+    bool hasPls(Map<String, dynamic>? m) =>
+        m != null && m['pls'] is List && (m['pls'] as List).isNotEmpty;
+    Map<String, dynamic>? j = local;
+    var pulled = false;
+    if (fromServer || !_master || !hasPls(local)) {
       try {
-        final prefs = await SharedPreferences.getInstance();
-        final c = prefs.getString('state');
-        if (c != null) j = (jsonDecode(c) as Map).cast<String, dynamic>();
-      } catch (_) {}
+        final r = await api.loadState();
+        _master = true;
+        await prefs?.setBool('master', true);
+        if (hasPls(r)) {
+          j = r;
+          pulled = true;
+        }
+      } catch (e) {
+        error = 'サーバーに接続できません';
+      }
     }
-    final got = j != null && j['pls'] is List && (j['pls'] as List).isNotEmpty;
+    if (pulled) _saveT?.cancel();
+    // 手動の読み込みに失敗したときは、今のリストをそのまま残す
+    if (fromServer && !pulled) {
+      loading = false;
+      _notify();
+      return false;
+    }
     S = AppState.fromJson(j ?? {});
     _ensureDefault();
-    stateReady = got;
+    if (pulled) {
+      try {
+        await prefs?.setString('state', jsonEncode(S.toJson()));
+        await prefs?.setBool('pending', false);
+      } catch (_) {}
+    }
+    stateReady = hasPls(j);
     loading = false;
     _notify();
     unawaited(off.requestSync());
+    unawaited(pushPending());
+    return true;
+  }
+
+  // 圏外で送れなかったリストの控えを、つながったときに送る
+  Future<void> pushPending() async {
+    if (!_master || !stateReady) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!(prefs.getBool('pending') ?? false)) return;
+      await api.saveState(S.toJson());
+      await prefs.setBool('pending', false);
+    } catch (_) {}
   }
 
   Future<void> setBase(String s) async {
@@ -1206,11 +1249,16 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('state', jsonEncode(js));
+        await prefs.setBool('pending', true);
       } catch (_) {}
       unawaited(off.requestSync());
       unawaited(off.gcPhone());
+      // 一度もサーバーを読めていないうちは、控えを上書きしない
+      if (!_master) return;
       try {
         await api.saveState(js);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('pending', false);
       } catch (_) {}
     });
   }
@@ -2418,6 +2466,7 @@ class _HomePageState extends State<HomePage> {
           mi(c, 'MIDIの音色（SoundFont）', 'sf'),
           mi(c, '重複チェック（同じ曲を消す）', 'dup'),
           mi(c, '名前を変更', 'ren'),
+          mi(c, 'サーバーの控えからリストを読み込む', 'pull'),
           mi(c, h.curPl.offline ? 'スマホに保存: ON（タップでOFF）' : 'スマホに保存: OFF（タップでON）', 'off'),
           if (h.curPl.offline) mi(c, '今すぐ保存（回線を問わない）', 'now'),
           mi(c, '曲を全部消す', 'clr', fg: const Color(0xFF8A0000)),
@@ -2430,6 +2479,11 @@ class _HomePageState extends State<HomePage> {
     if (a == 'ren') {
       final r = await promptText(context, '[ 名前を変更 ]', h.curPl.name, ok: '変更');
       if (r != null) h.renamePl(r);
+    } else if (a == 'pull') {
+      if (await confirmBox(context, 'すべてのリストを、サーバーの控えの内容に置き換えますか？')) {
+        await h.stop();
+        toast(await h.reload(fromServer: true) ? '読み込みました' : '読み込めませんでした');
+      }
     } else if (a == 'phone') {
       h.addPhoneFiles();
     } else if (a == 'stock') {
