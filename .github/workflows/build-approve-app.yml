@@ -1,0 +1,81 @@
+name: build-approve-app
+
+on:
+  push:
+    paths:
+      - 'approve-app/**'
+      - '.github/workflows/build-approve-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_DEBUG }}
+          path: approve-app/debug.keystore
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.9'
+
+      - name: アイコンを作る
+        run: |
+          python3 -m pip install -q pillow
+          python3 tools/make_icon.py approve approve-app/app/src/main/res
+
+      - name: Build APK
+        working-directory: approve-app
+        run: gradle --no-daemon assembleRelease
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: approve-app
+
+      - name: Publish release (latest APK)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp approve-app/app/build/outputs/apk/release/app-release.apk approve.apk
+          cp approve.apk approve-v${{ github.run_number }}.apk
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: approve-latest
+          apk: approve-v${{ github.run_number }}.apk
+          title: 最新の承認ボタンAPK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: 承認ボタン
+          tag: approve-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: 承認ボタン
+          tag: approve-latest
+          status: failure
+
+# ビルドは my-apps（公開リポジトリ）で行う

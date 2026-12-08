@@ -1,0 +1,70 @@
+package com.chako.approve
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.concurrent.thread
+
+class MainActivity : Activity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 96, 48, 48)
+        }
+        fun label(t: String) = box.addView(TextView(this).apply { text = t; setPadding(0, 24, 0, 0) })
+        fun button(t: String, f: () -> Unit) =
+            box.addView(Button(this).apply { text = t; setOnClickListener { f() } })
+
+        label("サーバーのURL")
+        val url = EditText(this).apply {
+            setText(prefs(context).getString("url", DEFAULT_URL))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        box.addView(url)
+        label("合言葉")
+        val key = EditText(this).apply {
+            setText(prefs(context).getString("key", ""))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        box.addView(key)
+
+        fun save() = prefs(this).edit()
+            .putString("url", url.text.toString().trim())
+            .putString("key", key.text.toString().trim()).apply()
+
+        button("保存して接続テスト") {
+            save()
+            thread {
+                val msg = runCatching { api(this, "/approve/api/state"); "接続できました" }
+                    .getOrElse { "失敗: ${it.message}" }
+                runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+            }
+        }
+        button("「他のアプリの上に表示」を許可") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        button("ボタンを出す") {
+            save()
+            if (Settings.canDrawOverlays(this)) startForegroundService(Intent(this, FloatService::class.java))
+            else Toast.makeText(this, "先に上の許可をしてください", Toast.LENGTH_LONG).show()
+        }
+        button("ボタンを消す") { stopService(Intent(this, FloatService::class.java)) }
+        val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+        label("v" + version.substringAfterLast('.'))
+        setContentView(ScrollView(this).apply { addView(box) })
+
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+}

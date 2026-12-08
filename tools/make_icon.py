@@ -191,8 +191,14 @@ def g_letter(d, label=""):  # 文字だけ（予備）
     d.text((432, 432), (label or "?")[0], font=f, fill=WHITE, anchor="mm")
 
 
+def g_approve(d):  # 丸いボタン + チェック
+    d.ellipse([180, 180, 684, 684], outline=WHITE, width=40)
+    line(d, [(300, 440), (400, 540), (575, 335)], 62)
+
+
 # キー: (絵, 背景の色1, 背景の色2)
 SPECS = {
+    "approve":  (g_approve,  "#2E9E4F", "#0E4D2A"),
     "gallery":  (g_gallery,  "#1F8A70", "#0B4F3F"),
     "filer":    (g_filer,    "#2B55C7", "#0A1A55"),
     "memo":     (g_memo,     "#F2A93B", "#D2691E"),
