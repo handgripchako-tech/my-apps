@@ -328,6 +328,17 @@ class _TabsPageState extends State<TabsPage> {
       padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
       child: Row(
         children: [
+          // ホームへ戻る（タブは開いたまま残る）
+          InkWell(
+            onTap: () => Navigator.pop(context, Changes.dirty),
+            child: Container(
+              width: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(border: Border.all(color: kYellow, width: 2)),
+              child: const Px('home', size: 24, color: kYellow),
+            ),
+          ),
+          const SizedBox(width: 4),
           Expanded(
             child: ListView(
               scrollDirection: Axis.horizontal,
