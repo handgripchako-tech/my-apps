@@ -44,7 +44,7 @@ class TabSpec {
     if (flat) return title;
     final p = pinned ? pinPath : path;
     if (fs.isServer && p.isEmpty) return fs.label;
-    if (!fs.isServer && p == Cfg.root) return 'メイン';
+    if (!fs.isServer && p == Cfg.rootOf(p)) return Cfg.rootName(p);
     return fs.basename(p);
   }
 
@@ -81,7 +81,7 @@ class TabsModel extends ChangeNotifier {
           fs: fs,
           title: '${mm['t'] ?? ''}',
           path: path,
-          root: server ? '' : Cfg.root,
+          root: server ? '' : Cfg.rootOf(path),
           key: 'pin:${fs.id}:$path',
           pinned: true,
           pinPath: path,
@@ -257,10 +257,18 @@ class _TabsPageState extends State<TabsPage> {
     if (!cur.flat) items.add(const MapEntry('今のフォルダを複製', 'dup'));
     items.add(const MapEntry('メインストレージ', 'main'));
     items.add(const MapEntry('ダウンロード', 'dl'));
+    for (final v in Cfg.volumes) {
+      items.add(MapEntry(v.name, 'vol:${v.path}'));
+    }
     items.add(const MapEntry('サーバー', 'srv'));
     if (Cfg.subHost.isNotEmpty) items.add(const MapEntry('サブ機', 'sub'));
     final r = await pcPick<String>(context, '新しいタブ', items);
     if (r == null) return;
+    if (r.startsWith('vol:')) {
+      final path = r.substring(4);
+      m.duplicate(TabSpec(id: 0, fs: localFs, title: Cfg.rootName(path), path: path, root: path, key: ''));
+      return;
+    }
     switch (r) {
       case 'dup':
         m.duplicate(cur);
@@ -370,7 +378,7 @@ class _TabsPageState extends State<TabsPage> {
           pcToast(context, 'タブは$kMaxTabs個までです。どれか閉じてください');
           return;
         }
-        m.openPath(t.fs, e.name, e.path, Cfg.root);
+        m.openPath(t.fs, e.name, e.path, Cfg.rootOf(e.path));
       },
       onPath: (p) {
         t.path = p;

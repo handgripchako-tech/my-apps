@@ -114,6 +114,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String _subErr = '';
   int _subFree = 0;
   int _subTotal = 0;
+  Timer? _volTimer;
+  String _volSig = '';
+
+  Future<void> _volumes() async {
+    final s = WidgetsBinding.instance.lifecycleState;
+    if (s != null && s != AppLifecycleState.resumed) return;
+    await Cfg.loadVolumes();
+    final sig = Cfg.volumes.map((v) => '${v.path}:${v.name}:${v.free}').join('|');
+    if (sig != _volSig && mounted) setState(() => _volSig = sig);
+  }
 
   @override
   void initState() {
@@ -124,10 +134,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     Clip.tick.addListener(_onScan);
     Scan.i.loadCache();
     _init();
+    _volumes();
+    // 抜き差しに気づけるように、ときどき見直す
+    _volTimer = Timer.periodic(const Duration(seconds: 3), (_) => _volumes());
   }
 
   @override
   void dispose() {
+    _volTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     Scan.i.removeListener(_onScan);
     TabsModel.i.removeListener(_onScan);
@@ -278,7 +292,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _openLocal(String title, String path) async {
     if (_needPerm()) return;
-    TabsModel.i.openPath(localFs, title, path, Cfg.root);
+    TabsModel.i.openPath(localFs, title, path, Cfg.rootOf(path));
     await _showTabs();
   }
 
@@ -411,10 +425,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       const MapEntry('サーバー', -3),
       if (Cfg.subHost.isNotEmpty) const MapEntry('サブ機', -4),
     ];
+    // USB などは -10 から下の番号にする
+    final vols = List<Volume>.of(Cfg.volumes);
+    for (var i = 0; i < vols.length; i++) {
+      items.add(MapEntry(vols[i].name, -10 - i));
+    }
     final r = await pcPick<int>(context, 'どこに貼り付けますか', items);
     if (r == null || !mounted) return;
     if (r >= 0) {
       await _openPinned(pins[r]);
+    } else if (r <= -10) {
+      final v = vols[-10 - r];
+      await _openLocal(v.name, v.path);
     } else if (r == -1) {
       await _openLocal('ダウンロード', '${Cfg.root}/Download');
     } else if (r == -2) {
@@ -578,6 +600,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 children: [
                   if (!_perm) _permBanner(),
                   _remoteRow(),
+                  for (final v in Cfg.volumes) ...[
+                    const SizedBox(height: 8),
+                    _remoteTile('sd_storage', v.name, kYellow, '空き ${fmtSize(v.free)} / ${fmtSize(v.total)}',
+                        v.total > 0 ? (v.total - v.free) / v.total : null, () => _openLocal(v.name, v.path)),
+                  ],
                   const SizedBox(height: 8),
                   GridView.count(
                     crossAxisCount: 3,

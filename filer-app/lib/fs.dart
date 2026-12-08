@@ -11,7 +11,44 @@ const channel = MethodChannel('chako/filer');
 const defaultServer = 'http://100.102.7.80:5000';
 
 /// 設定（端末に覚えておく）
+/// 挿してある USBメモリ・SDカード
+class Volume {
+  final String name;
+  final String path;
+  final int total;
+  final int free;
+  const Volume(this.name, this.path, this.total, this.free);
+}
+
 class Cfg {
+  static List<Volume> volumes = [];
+
+  static Future<void> loadVolumes() async {
+    try {
+      final l = await channel.invokeMethod('volumes');
+      if (l is! List) return;
+      volumes = [
+        for (final m in l)
+          Volume('${(m as Map)['name']}', '${m['path']}', (m['total'] as num?)?.toInt() ?? 0, (m['free'] as num?)?.toInt() ?? 0)
+      ];
+    } catch (_) {}
+  }
+
+  /// そのパスがある場所（本体か USB など）のいちばん上
+  static String rootOf(String p) {
+    if (p == root || p.startsWith('$root/')) return root;
+    final m = RegExp(r'^/storage/(?!emulated(?:/|$))[^/]+').firstMatch(p);
+    return m?.group(0) ?? root;
+  }
+
+  static String rootName(String r) {
+    if (r == root) return 'メイン';
+    for (final v in volumes) {
+      if (v.path == r) return v.name;
+    }
+    return 'USB';
+  }
+
   static String server = defaultServer;
   static bool showHidden = false;
   static String start = 'home'; // 起動時に開く画面: home / server
@@ -247,20 +284,32 @@ class LocalFs extends Fs {
     }
   }
 
-  void _copyRec(String from, String to) {
+  // 大きいファイルでも画面が固まらないように、非同期でコピーする
+  Future<void> _copyRec(String from, String to) async {
     final t = FileSystemEntity.typeSync(from, followLinks: false);
     if (t == FileSystemEntityType.directory) {
       Directory(to).createSync();
       for (final e in Directory(from).listSync(followLinks: false)) {
-        _copyRec(e.path, join(to, basename(e.path)));
+        await _copyRec(e.path, join(to, basename(e.path)));
       }
     } else if (t == FileSystemEntityType.file) {
-      File(from).copySync(to);
+      final existed = File(to).existsSync();
+      try {
+        await File(from).copy(to);
+      } on FileSystemException {
+        // 空き不足や抜いたときに、書きかけを残さない
+        if (!existed) {
+          try {
+            File(to).deleteSync();
+          } catch (_) {}
+        }
+        rethrow;
+      }
     }
   }
 
   @override
-  Future<void> copyOne(String from, String to) async => _copyRec(from, to);
+  Future<void> copyOne(String from, String to) => _copyRec(from, to);
 
   @override
   Future<void> moveOne(String from, String to) async {
@@ -272,15 +321,15 @@ class LocalFs extends Fs {
       }
     } on FileSystemException {
       // 別のドライブなどで名前の付け替えができないときは、コピーして消す
-      _copyRec(from, to);
+      await _copyRec(from, to);
       await delete([from]);
     }
   }
 
   @override
   List<Crumb> crumbs(String path) {
-    final root = Cfg.root;
-    final c = <Crumb>[Crumb('メイン', root)];
+    final root = Cfg.rootOf(path);
+    final c = <Crumb>[Crumb(Cfg.rootName(root), root)];
     if (path.startsWith(root) && path.length > root.length) {
       var acc = root;
       for (final s in path.substring(root.length).split('/')) {

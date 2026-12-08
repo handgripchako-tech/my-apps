@@ -89,6 +89,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -134,6 +135,24 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.success(null)
                     }
+                }
+                "volumes" -> {
+                    // 挿してある USBメモリ・SDカード
+                    val out = ArrayList<Map<String, Any>>()
+                    val sm = getSystemService(StorageManager::class.java)
+                    for (v in sm.storageVolumes) {
+                        if (v.isPrimary || !v.isRemovable) continue
+                        if (v.state != Environment.MEDIA_MOUNTED && v.state != Environment.MEDIA_MOUNTED_READ_ONLY) continue
+                        try {
+                            val dir = (if (Build.VERSION.SDK_INT >= 30) v.directory else v.uuid?.let { File("/storage/" + it) })
+                                ?: continue
+                            val s = StatFs(dir.absolutePath)
+                            out.add(mapOf("name" to v.getDescription(this), "path" to dir.absolutePath,
+                                "total" to s.totalBytes, "free" to s.availableBytes))
+                        } catch (e: Exception) {
+                        }
+                    }
+                    result.success(out)
                 }
                 "open" -> {
                     val path = call.argument<String>("path") ?: ""
