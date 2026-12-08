@@ -177,7 +177,7 @@ class FloatService : Service() {
         val state = last?.optString("state")
         when {
             problem != null -> paint("？", Color.GRAY)
-            pending != null -> paint("1", if (pending!!.optBoolean("danger")) 0xFFD32F2F.toInt() else 0xFFF57C00.toInt())
+            pending != null -> paint(pending!!.optInt("count", 1).toString(), if (pending!!.optBoolean("danger")) 0xFFD32F2F.toInt() else 0xFFF57C00.toInt())
             state == "running" -> paint("…", 0xFF1976D2.toInt())
             // 結果の印は2分だけ出す
             recent() && state == "done" -> paint("✅", 0xFF2E7D32.toInt())
@@ -248,19 +248,21 @@ class FloatService : Service() {
         if (p != null && problem == null) {
             val row = LinearLayout(this)
             row.addView(button("却下") { decide(p, "ng") }, LinearLayout.LayoutParams(0, -2, 1f))
-            val danger = p.optBoolean("danger")
-            val ok = button(if (danger) "長押しで承認" else "承認") {
-                if (danger) Toast.makeText(this, "長押ししてください", Toast.LENGTH_SHORT).show()
+            val batch = p.optBoolean("batch")
+            // 危ない操作と、まとめて承認は長押し
+            val hold = batch || p.optBoolean("danger")
+            val label = if (batch) "長押しで${p.optInt("count")}件承認" else if (hold) "長押しで承認" else "承認"
+            val ok = button(label) {
+                if (hold) Toast.makeText(this, "長押ししてください", Toast.LENGTH_SHORT).show()
                 else decide(p, "ok")
             }
-            if (danger) ok.setOnLongClickListener { decide(p, "ok"); true }
+            if (hold) ok.setOnLongClickListener { decide(p, "ok"); true }
             row.addView(ok, LinearLayout.LayoutParams(0, -2, 1f))
             box.addView(row)
         }
         val row = LinearLayout(this)
-        row.addView(button("「見て」をコピー") {
-            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("見て", "見て"))
-            closePanel()
+        row.addView(button(if (PasteService.instance != null) "「見て」を入力" else "「見て」をコピー") {
+            putLook()
         }, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(button("閉じる") { closePanel() }, LinearLayout.LayoutParams(0, -2, 1f))
         box.addView(row)
@@ -269,6 +271,17 @@ class FloatService : Service() {
         val params = windowParams((m.widthPixels * 0.92).toInt(), (m.heightPixels * 0.55).toInt())
         wm.addView(box, params)
         panel = box
+    }
+
+    /** 入力欄へ入れる。できないときはコピーだけ残す。 */
+    private fun putLook() {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("見て", "見て"))
+        closePanel()
+        val service = PasteService.instance ?: return
+        // パネルが閉じるのを待つ
+        ui.postDelayed({
+            if (!service.put("見て")) Toast.makeText(this, "入力できないのでコピーしました", Toast.LENGTH_SHORT).show()
+        }, 300)
     }
 
     private fun closePanel() {

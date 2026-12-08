@@ -64,6 +64,10 @@ class MainActivity : Activity() {
         button("「使用状況へのアクセス」を許可") {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
+        label("「見て」を入力欄に直接入れる（任意）。グレーで押せないときは、アプリ情報の「⋮」→「制限付き設定を許可」")
+        button("ユーザー補助の設定を開く") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
         button("ボタンを出す") {
             save()
             if (Settings.canDrawOverlays(this)) startForegroundService(Intent(this, FloatService::class.java))
