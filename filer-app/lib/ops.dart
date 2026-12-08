@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'fs.dart';
@@ -10,6 +9,7 @@ class Progress {
   int total = 0;
   bool cancel = false;
   int skipped = 0;
+  final List<String> placed = <String>[]; // 置き終わったものの名前
   final ValueNotifier<int> tick = ValueNotifier<int>(0);
   void update() => tick.value++;
 }
@@ -154,6 +154,7 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
         if (move && !p.cancel) await src.delete([it.path]);
       }
     }
+    if (!p.cancel) p.placed.add(old != null ? it.name : name);
     p.done++;
     p.update();
   }
@@ -215,15 +216,8 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
   } else if (src is ServerFs && !dst.isServer) {
     await src.download(e.path, to);
   } else if (src is ServerFs && dst is ServerFs) {
-    // サーバーとサブ機の間は、いったんこの端末を通す
-    final dir = Directory.systemTemp.createTempSync('fm_relay');
-    try {
-      final tmp = '${dir.path}/relay';
-      await src.download(e.path, tmp);
-      await dst.upload(tmp, to);
-    } finally {
-      dir.deleteSync(recursive: true);
-    }
+    // サーバーとサブ機の間は、この端末を通す（受け取りながら送る）
+    await src.relayTo(e.path, dst, to);
   } else {
     throw FsError('この組み合わせはまだ対応していません');
   }

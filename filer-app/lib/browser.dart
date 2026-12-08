@@ -91,6 +91,9 @@ class _BrowserPageState extends State<BrowserPage> {
   bool _changed = false;
   final TextEditingController _qc = TextEditingController();
   final ScrollController _cc = ScrollController();
+  final ScrollController _lc = ScrollController(); // 一覧
+  final Set<String> _hit = <String>{}; // 貼り付けたばかりのもの（色を付ける）
+  final Map<int, BuildContext> _ctx = <int, BuildContext>{};
 
   Fs get fs => widget.fs;
   bool get _flat => widget.loader != null;
@@ -128,6 +131,7 @@ class _BrowserPageState extends State<BrowserPage> {
     Changes.tick.removeListener(_onChange);
     _qc.dispose();
     _cc.dispose();
+    _lc.dispose();
     super.dispose();
   }
 
@@ -157,6 +161,7 @@ class _BrowserPageState extends State<BrowserPage> {
     setState(() {
       _cur = path;
       _sel.clear();
+      _hit.clear();
       _query = '';
       _searching = false;
       _qc.clear();
@@ -440,20 +445,59 @@ class _BrowserPageState extends State<BrowserPage> {
     final cut = Clip.cut;
     var stopped = false;
     var skipped = 0;
+    var placed = <String>[];
     final ok = await _busy(Launch.saving ? '保存中' : (cut ? '移動中' : 'コピー中'), (p) async {
       await transfer(src, fs, items, _cur, cut, p, ask: (n, can) => _askClash(fs, _cur, n, can));
       stopped = p.cancel;
       skipped = p.skipped;
+      placed = p.placed;
     }, cancelable: true);
     if (Launch.saving && ok && !stopped && mounted) {
       await pcAlert(context, '保存しました', '${items.length - skipped}件');
       await Launch.close();
       return;
     }
-    if (cut) Clip.clear();
+    // 終わったら下の貼り付けの帯を閉じる。コピーが失敗・中止のときは、やり直せるように残す
+    if (cut || (ok && !stopped)) Clip.clear();
     _markChanged();
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      _query = '';
+      _searching = false;
+      _qc.clear();
+      _hit
+        ..clear()
+        ..addAll([for (final n in placed) fs.join(_cur, n)]);
+    });
     await _load();
+    await _reveal();
+  }
+
+  /// 貼り付けたもののうち、一覧でいちばん上にあるところまでスクロールする
+  Future<void> _reveal() async {
+    if (_hit.isEmpty) return;
+    for (var i = 0; i < 20; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_lc.hasClients) return;
+      final shown = _visible();
+      final at = shown.indexWhere((e) => _hit.contains(e.path));
+      if (at < 0) return;
+      final c = _ctx[at];
+      if (c != null && c.mounted) {
+        await Scrollable.ensureVisible(c, alignment: 0.4, duration: const Duration(milliseconds: 250));
+        return;
+      }
+      // まだ画面に作られていないので、見当をつけて近づく
+      final built = [
+        for (final k in _ctx.entries)
+          if (k.value.mounted) k.key
+      ];
+      if (built.isEmpty) return;
+      final mid = built.reduce((a, b) => a + b) / built.length;
+      final pos = _lc.position;
+      final each = (pos.maxScrollExtent + pos.viewportDimension) / shown.length;
+      _lc.jumpTo((pos.pixels + (at - mid) * each).clamp(0.0, pos.maxScrollExtent).toDouble());
+    }
   }
 
   Future<void> _delete() async {
@@ -700,7 +744,7 @@ class _BrowserPageState extends State<BrowserPage> {
     var sub = e.isDir ? fmtDate(e.mtime) : '${fmtSize(e.size)}   ${fmtDate(e.mtime)}';
     if (_flat) sub = '$sub\n${_where(e)}';
     return Material(
-      color: on ? kSel : kBg,
+      color: on || _hit.contains(e.path) ? kSel : kBg,
       child: InkWell(
         onTap: () => _tap(e, shown),
         onLongPress: () => _toggle(e),
@@ -745,7 +789,7 @@ class _BrowserPageState extends State<BrowserPage> {
       child: Container(
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: on ? kSel : kBg,
+          color: on || _hit.contains(e.path) ? kSel : kBg,
           border: Border.all(color: on ? kCyan : const Color(0xFF262626), width: on ? 2 : 1),
         ),
         child: Column(
@@ -839,14 +883,22 @@ class _BrowserPageState extends State<BrowserPage> {
         padding: const EdgeInsets.all(6),
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6, childAspectRatio: 0.82),
+        controller: _lc,
         itemCount: shown.length,
-        itemBuilder: (c, i) => _cell(shown[i], shown),
+        itemBuilder: (c, i) => Builder(builder: (x) {
+          _ctx[i] = x;
+          return _cell(shown[i], shown);
+        }),
       );
     } else {
       list = ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
+        controller: _lc,
         itemCount: shown.length,
-        itemBuilder: (c, i) => _row(shown[i], shown),
+        itemBuilder: (c, i) => Builder(builder: (x) {
+          _ctx[i] = x;
+          return _row(shown[i], shown);
+        }),
       );
     }
     return RefreshIndicator(color: kCyan, backgroundColor: kBg, onRefresh: _load, child: list);

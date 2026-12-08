@@ -519,15 +519,18 @@ class ServerFs extends Fs {
   }
 
   /// 端末のファイルをサーバーへ置く
-  Future<void> upload(String localPath, String destPath) => _wrap(() async {
-        final f = File(localPath);
-        final len = f.lengthSync();
+  Future<void> upload(String localPath, String destPath) async {
+    final f = File(localPath);
+    await _put(destPath, f.lengthSync(), f.openRead());
+  }
+
+  Future<void> _put(String destPath, int len, Stream<List<int>> data) => _wrap(() async {
         final req = http.StreamedRequest('PUT', _u('/fm/upload', {'path': destPath}));
         req.contentLength = len;
         req.headers.addAll(headers);
         final fut = req.send();
-        await req.sink.addStream(f.openRead());
-        await req.sink.close();
+        // 送り先が先に断ることがあるので、送り終わりは待たずに返事を待つ
+        unawaited(req.sink.addStream(data).then((_) => req.sink.close()));
         final resp = await fut;
         final body = await resp.stream.bytesToString();
         if (resp.statusCode != 200) {
@@ -539,6 +542,33 @@ class ServerFs extends Fs {
           throw FsError(m);
         }
       });
+
+  /// こちらのファイルを、受け取りながら別の通信先（dst）へ送る
+  Future<void> relayTo(String srcPath, ServerFs dst, String destPath) async {
+    final client = http.Client();
+    try {
+      final get = http.Request('GET', _u('/fm/download', {'path': srcPath}));
+      get.headers.addAll(headers);
+      final from = await _wrap(() => client.send(get));
+      if (from.statusCode != 200) {
+        throw FsError('ダウンロードに失敗 (${from.statusCode})');
+      }
+      final want = from.contentLength;
+      if (want == null) throw FsError('大きさが分からないので送れません');
+      var got = 0;
+      await dst._put(
+          destPath,
+          want,
+          from.stream.map((b) {
+            got += b.length;
+            return b;
+          }));
+      // 途中で切れたものを成功にしない（移動だと元を消すため）
+      if (got != want) throw FsError('途中で切れました。もう一度試してください');
+    } finally {
+      client.close();
+    }
+  }
 
   /// サーバーのファイルを端末へ落とす
   Future<void> download(String srcPath, String localPath) => _wrap(() async {
