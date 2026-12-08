@@ -209,6 +209,7 @@ abstract class Fs {
   String get id; // L=この端末 S=サーバー B=サブ機
   String get label;
   String get deleteNote;
+  String deleteNoteFor(String path) => deleteNote;
   Future<List<FEntry>> list(String path);
   Future<void> mkdir(String path);
   Future<String> rename(String path, String newName);
@@ -350,8 +351,33 @@ class SrvRoot {
   const SrvRoot(this.name, this.path, this.total, this.free);
 }
 
+const gdriveName = 'Googleドライブ';
+
 class ServerFs extends Fs {
   List<SrvRoot> roots = [];
+
+  /// サーバーがつないでいる Googleドライブ（なければ null）
+  SrvRoot? get gdrive {
+    for (final r in roots) {
+      if (r.name == gdriveName) return r;
+    }
+    return null;
+  }
+
+  /// パスが入っている場所（いちばん深いもの）
+  SrvRoot? rootFor(String path) {
+    SrvRoot? best;
+    for (final r in roots) {
+      if (path == r.path || path.startsWith('${r.path}/')) {
+        if (best == null || r.path.length > best.path.length) best = r;
+      }
+    }
+    return best;
+  }
+
+  @override
+  String deleteNoteFor(String path) =>
+      rootFor(path)?.name == gdriveName ? 'Googleドライブのゴミ箱へ移します。' : deleteNote;
 
   @override
   bool get isServer => true;
@@ -479,16 +505,14 @@ class ServerFs extends Fs {
   List<Crumb> crumbs(String path) {
     final c = <Crumb>[Crumb(label, '')];
     if (path.isEmpty) return c;
-    for (final r in roots) {
-      if (path == r.path || path.startsWith('${r.path}/')) {
-        c.add(Crumb(r.name, r.path));
-        var acc = r.path;
-        for (final s in path.substring(r.path.length).split('/')) {
-          if (s.isEmpty) continue;
-          acc = '$acc/$s';
-          c.add(Crumb(s, acc));
-        }
-        break;
+    final r = rootFor(path);
+    if (r != null) {
+      c.add(Crumb(r.name, r.path));
+      var acc = r.path;
+      for (final s in path.substring(r.path.length).split('/')) {
+        if (s.isEmpty) continue;
+        acc = '$acc/$s';
+        c.add(Crumb(s, acc));
       }
     }
     return c;

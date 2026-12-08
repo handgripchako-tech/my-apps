@@ -44,6 +44,12 @@ class TabSpec {
     if (flat) return title;
     final p = pinned ? pinPath : path;
     if (fs.isServer && p.isEmpty) return fs.label;
+    final f = fs;
+    if (f is ServerFs) {
+      for (final r in f.roots) {
+        if (r.path == p) return r.name;
+      }
+    }
     if (!fs.isServer && p == Cfg.rootOf(p)) return Cfg.rootName(p);
     return fs.basename(p);
   }

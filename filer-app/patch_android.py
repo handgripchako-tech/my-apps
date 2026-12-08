@@ -6,6 +6,7 @@
  - アプリ名を「ファイルマネージャ」に
  - 他のアプリでファイルを開く・共有するための FileProvider
  - MainActivity に root / hasAll / requestAll / storage / open / share のチャンネル
+ - 他のアプリの「ファイルを選ぶ」の候補に出る・「共有」で受け取る（intent-filter）
  - 部品(プラグイン)の compileSdk を 36 に揃える Gradle 初期スクリプト
 """
 import os
@@ -51,6 +52,21 @@ PROVIDER = """<provider
         """
 
 
+FILTERS = """    <intent-filter>
+                <action android:name="android.intent.action.GET_CONTENT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.OPENABLE"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+        """
+
+
 def patch_manifest():
     s = open(MANIFEST, encoding="utf-8").read()
     if s.count("<application") != 1 or s.count("</application>") != 1:
@@ -66,6 +82,10 @@ def patch_manifest():
         s = s.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
     if "FileProvider" not in s:
         s = s.replace("</application>", PROVIDER + "</application>", 1)
+    if "GET_CONTENT" not in s:
+        if s.count("</activity>") != 1:
+            sys.exit("manifest: </activity> の位置が想定と違います")
+        s = s.replace("</activity>", FILTERS + "</activity>", 1)
     if "ShareService" not in s:
         s = s.replace("</application>", SERVICE + "</application>", 1)
     open(MANIFEST, "w", encoding="utf-8").write(s)
@@ -83,6 +103,8 @@ FILE_PATHS = """<?xml version="1.0" encoding="utf-8"?>
 MAIN_ACTIVITY = """package com.chako.filer_app
 
 import android.Manifest
+import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -90,7 +112,9 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -107,10 +131,121 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun launchMode(): String {
+        // 最近使ったアプリから開き直したときは、ふつうの起動にする
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return "main"
+        return when (intent.action) {
+            Intent.ACTION_GET_CONTENT -> "pick"
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> "save"
+            else -> "main"
+        }
+    }
+
+    private fun safeName(raw: String?, mime: String?): String {
+        var n = (raw ?: "").replace('/', '_').replace('\\\\', '_').replace('\\u0000', '_').trim()
+        if (n.isEmpty() || n == "." || n == "..") n = "file"
+        if (!n.contains('.') && mime != null) {
+            val e = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            if (e != null) n = n + "." + e
+        }
+        return if (n.length > 120) n.takeLast(120) else n
+    }
+
+    private fun unique(dir: File, name: String): File {
+        var f = File(dir, name)
+        var i = 1
+        while (f.exists()) {
+            f = File(dir, "(" + i + ") " + name)
+            i++
+        }
+        return f
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sharedUris(): List<Uri> {
+        val out = ArrayList<Uri>()
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { out.addAll(it) }
+        } else {
+            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    // 共有で届いたものを、いったんキャッシュに写す
+    private fun copyIncoming(): List<String> {
+        val base = File(cacheDir, "incoming")
+        base.listFiles()?.forEach {
+            if (System.currentTimeMillis() - it.lastModified() > 86400000L) it.deleteRecursively()
+        }
+        val dir = File(base, System.currentTimeMillis().toString())
+        dir.mkdirs()
+        val out = ArrayList<String>()
+        val uris = sharedUris()
+        for (u in uris) {
+            // このアプリ自身の中身を指すものは受け取らない
+            if (u.scheme != "content" || u.authority == packageName + ".fileprovider") continue
+            var name: String? = null
+            contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0)
+            }
+            val f = unique(dir, safeName(name ?: u.lastPathSegment, contentResolver.getType(u)))
+            val input = contentResolver.openInputStream(u) ?: continue
+            input.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            out.add(f.absolutePath)
+        }
+        if (uris.isEmpty()) {
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            if (text != null) {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                val f = File(dir, "共有テキスト_" + stamp + ".txt")
+                f.writeText(text)
+                out.add(f.absolutePath)
+            }
+        }
+        return out
+    }
+
+    private fun pickDone(paths: List<String>) {
+        val uris = paths.map { FileProvider.getUriForFile(this, packageName + ".fileprovider", File(it)) }
+        val data = Intent()
+        data.data = uris[0]
+        val clip = ClipData.newUri(contentResolver, "file", uris[0])
+        for (u in uris.drop(1)) clip.addItem(ClipData.Item(u))
+        data.clipData = clip
+        data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        setResult(Activity.RESULT_OK, data)
+        finish()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chako/filer").setMethodCallHandler { call, result ->
             when (call.method) {
+                "intentInfo" -> result.success(mapOf(
+                    "mode" to launchMode(),
+                    "multiple" to intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
+                    "mime" to (intent.type ?: "*/*")))
+                "incoming" -> Thread {
+                    try {
+                        val l = copyIncoming()
+                        runOnUiThread { result.success(l) }
+                    } catch (e: Exception) {
+                        runOnUiThread { result.error("incoming", e.message, null) }
+                    }
+                }.start()
+                "pickDone" -> {
+                    try {
+                        pickDone(call.argument<List<String>>("paths") ?: listOf())
+                        result.success("ok")
+                    } catch (e: Exception) {
+                        result.success("error:" + e.message)
+                    }
+                }
+                "close" -> {
+                    result.success(true)
+                    finish()
+                }
                 "root" -> result.success(Environment.getExternalStorageDirectory().absolutePath)
                 "hasAll" -> result.success(hasAll())
                 "requestAll" -> {

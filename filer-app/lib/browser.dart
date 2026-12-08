@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'fs.dart';
+import 'launch.dart';
 import 'ops.dart';
 import 'ui.dart';
 import 'viewers.dart';
@@ -273,6 +274,10 @@ class _BrowserPageState extends State<BrowserPage> {
       }
       return;
     }
+    if (Launch.picking) {
+      await _give([e]);
+      return;
+    }
     final k = kindOf(e.name);
     if (k == 'image') {
       final imgs = shown.where((x) => !x.isDir && kindOf(x.name) == 'image').toList();
@@ -320,6 +325,60 @@ class _BrowserPageState extends State<BrowserPage> {
     }
   }
 
+  // ---------- 他のアプリへ渡す ----------
+  Future<void> _give(List<FEntry> items) async {
+    if (items.isEmpty) return;
+    if (items.any((e) => e.isDir)) {
+      pcToast(context, '渡せるのはファイルだけです');
+      return;
+    }
+    if (!Launch.multiple && items.length > 1) {
+      pcToast(context, '渡せるのは1件だけです');
+      return;
+    }
+    if (!items.every((e) => Launch.accepts(e.name))) {
+      pcToast(context, '相手のアプリが受け取れない種類のファイルです');
+      return;
+    }
+    var paths = [for (final e in items) e.path];
+    final f = fs;
+    if (f is ServerFs) {
+      final dir = Directory.systemTemp.createTempSync('fm_pick');
+      paths = [for (var i = 0; i < items.length; i++) '${dir.path}/$i/${items[i].name}'];
+      final ok = await _busy('${f.label}から取得中', (p) async {
+        p.total = items.length;
+        for (var i = 0; i < items.length; i++) {
+          p.text = items[i].name;
+          p.update();
+          Directory('${dir.path}/$i').createSync();
+          await f.download(items[i].path, paths[i]);
+          p.done++;
+        }
+      });
+      if (!ok) return;
+    }
+    try {
+      final r = await channel.invokeMethod('pickDone', {'paths': paths});
+      if (r != 'ok' && mounted) pcToast(context, '渡せませんでした: $r');
+    } catch (err) {
+      if (mounted) pcToast(context, '渡せませんでした: $err');
+    }
+  }
+
+  Widget _pickBar() {
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: const BoxDecoration(color: kBg, border: Border(top: BorderSide(color: kYellow, width: 2))),
+      child: Row(
+        children: [
+          Expanded(child: PcBtn('これを渡す（${_sel.length}件）', bg: kYellow, onTap: () => _give(_selected()))),
+          const SizedBox(width: 6),
+          PcBtn('取消', onTap: () => setState(_sel.clear)),
+        ],
+      ),
+    );
+  }
+
   // ---------- 操作 ----------
   void _copy(bool cut) {
     final items = _selected();
@@ -338,7 +397,16 @@ class _BrowserPageState extends State<BrowserPage> {
     final src = Clip.fs!;
     final items = Clip.items;
     final cut = Clip.cut;
-    await _busy(cut ? '移動中' : 'コピー中', (p) => transfer(src, fs, items, _cur, cut, p), cancelable: true);
+    var stopped = false;
+    final ok = await _busy(Launch.saving ? '保存中' : (cut ? '移動中' : 'コピー中'), (p) async {
+      await transfer(src, fs, items, _cur, cut, p);
+      stopped = p.cancel;
+    }, cancelable: true);
+    if (Launch.saving && ok && !stopped && mounted) {
+      await pcAlert(context, '保存しました', '${items.length}件');
+      await Launch.close();
+      return;
+    }
     if (cut) Clip.clear();
     _markChanged();
     if (mounted) setState(() {});
@@ -349,7 +417,7 @@ class _BrowserPageState extends State<BrowserPage> {
     final items = _selected();
     if (items.isEmpty) return;
     final one = items.length == 1 ? '\n${items.first.name}' : '';
-    final ok = await pcConfirm(context, '削除', '${items.length}件を削除しますか？$one\n${fs.deleteNote}', ok: '削除', danger: true);
+    final ok = await pcConfirm(context, '削除', '${items.length}件を削除しますか？$one\n${fs.deleteNoteFor(items.first.path)}', ok: '削除', danger: true);
     if (!ok) return;
     final paths = [for (final e in items) e.path];
     await _busy('削除中', (p) => fs.delete(paths));
@@ -767,13 +835,16 @@ class _BrowserPageState extends State<BrowserPage> {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(left: 4),
-              child: Text('${Clip.cut ? '移動' : 'コピー'} ${Clip.items.length}件\n（${Clip.fs!.label}から）',
+              child: Text(
+                  Launch.saving
+                      ? '受け取った ${Clip.items.length}件'
+                      : '${Clip.cut ? '移動' : 'コピー'} ${Clip.items.length}件\n（${Clip.fs!.label}から）',
                   style: const TextStyle(color: kYellow, fontSize: 13, height: 1.3)),
             ),
           ),
-          PcBtn('ここに貼付', bg: kYellow, onTap: _paste),
+          PcBtn(Launch.saving ? 'ここに保存' : 'ここに貼付', bg: kYellow, onTap: _paste),
           const SizedBox(width: 6),
-          PcBtn('取消', onTap: Clip.clear),
+          PcBtn('取消', onTap: Launch.saving ? Launch.close : Clip.clear),
         ],
       ),
     );
@@ -809,6 +880,14 @@ class _BrowserPageState extends State<BrowserPage> {
                         BarIcon('more_vert', onTap: _menu),
                       ],
               ),
+              if (Launch.mode != 'main')
+                Container(
+                  width: double.infinity,
+                  color: kYellow,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  child: Text(Launch.banner,
+                      style: const TextStyle(color: Colors.black, fontSize: 13, fontWeight: FontWeight.bold)),
+                ),
               if (!_flat) _crumbs(),
               if (_searching)
                 Container(
@@ -831,7 +910,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 ),
               Expanded(child: _body(shown)),
               if (selecting)
-                _selBar()
+                Launch.picking ? _pickBar() : _selBar()
               else if (Clip.has && !_flat)
                 _pasteBar(),
             ],

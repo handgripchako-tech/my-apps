@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'browser.dart';
 import 'fs.dart';
+import 'launch.dart';
 import 'ops.dart';
 import 'scan.dart';
 import 'share.dart';
@@ -21,6 +23,7 @@ Future<void> main() async {
   ));
   await Cfg.load();
   await TabsModel.i.load();
+  await Launch.load();
   runApp(const FilerApp());
 }
 
@@ -161,10 +164,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  /// 他のアプリから「共有」で来たファイルを受け取り、保存先を選んでもらう
+  Future<void> _receive() async {
+    try {
+      final l = await channel.invokeMethod('incoming');
+      final items = <FEntry>[
+        for (final p in (l as List))
+          FEntry(localFs.basename('$p'), '$p', false, File('$p').lengthSync(), 0)
+      ];
+      if (items.isEmpty) throw FsError('受け取れるファイルがありませんでした');
+      Clip.set(localFs, items, false);
+    } catch (e) {
+      if (!mounted) return;
+      await pcAlert(context, '受け取れませんでした', '$e');
+      await Launch.close();
+    }
+  }
+
   Future<void> _init() async {
     await _checkPerm();
     unawaited(_srvCheck());
-    if (Cfg.start == 'server' && mounted) {
+    if (Launch.saving) {
+      await _receive();
+    } else if (Cfg.start == 'server' && mounted) {
       _openServer();
     }
   }
@@ -307,6 +329,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await _showTabs();
   }
 
+  Future<void> _openDrive() async {
+    var g = serverFs.gdrive;
+    if (g == null) {
+      await _srvCheck();
+      g = serverFs.gdrive;
+    }
+    if (!mounted) return;
+    if (g == null) {
+      await pcAlert(context, 'Googleドライブにつながっていません',
+          'サーバーの電源と Tailscale を確認してください。初めて使うときは、サーバーで setup_gdrive.sh を実行します。');
+      return;
+    }
+    TabsModel.i.openPath(serverFs, gdriveName, g.path, '');
+    await _showTabs();
+  }
+
+  Widget _driveTile() {
+    final g = _srvOk ? serverFs.gdrive : null;
+    final total = g?.total ?? 0;
+    final free = g?.free ?? 0;
+    return _remoteTile(
+      'dns',
+      gdriveName,
+      !_srvChecked ? kMut : (g != null ? kGreen : kRed),
+      !_srvChecked ? '確認中…' : (g == null ? 'つながっていません' : (total > 0 ? '空き ${fmtSize(free)} / ${fmtSize(total)}' : 'つながっています')),
+      total > 0 ? (total - free) / total : null,
+      _openDrive,
+    );
+  }
+
   Future<void> _openPinned(TabSpec t) async {
     if (!t.fs.isServer && _needPerm()) return;
     TabsModel.i.activate(t);
@@ -423,6 +475,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       const MapEntry('ダウンロード', -1),
       const MapEntry('メインストレージ', -2),
       const MapEntry('サーバー', -3),
+      if (serverFs.gdrive != null) const MapEntry(gdriveName, -5),
       if (Cfg.subHost.isNotEmpty) const MapEntry('サブ機', -4),
     ];
     // USB などは -10 から下の番号にする
@@ -443,6 +496,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await _openLocal('メインストレージ', Cfg.root);
     } else if (r == -3) {
       await _openServer();
+    } else if (r == -5) {
+      await _openDrive();
     } else {
       await _openSub();
     }
@@ -599,7 +654,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 padding: const EdgeInsets.all(8),
                 children: [
                   if (!_perm) _permBanner(),
+                  if (Launch.mode != 'main')
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(8),
+                      color: kYellow,
+                      child: Text(Launch.banner,
+                          style: const TextStyle(color: Colors.black, fontSize: 14, fontWeight: FontWeight.bold)),
+                    ),
                   _remoteRow(),
+                  const SizedBox(height: 8),
+                  _driveTile(),
                   for (final v in Cfg.volumes) ...[
                     const SizedBox(height: 8),
                     _remoteTile('sd_storage', v.name, kYellow, '空き ${fmtSize(v.free)} / ${fmtSize(v.total)}',
