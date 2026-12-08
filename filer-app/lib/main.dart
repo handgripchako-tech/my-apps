@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'browser.dart';
 import 'fs.dart';
+import 'hot.dart';
 import 'launch.dart';
 import 'ops.dart';
 import 'scan.dart';
@@ -345,6 +346,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await _showTabs();
   }
 
+  Future<void> _openHot() async {
+    final h = await Navigator.push<HotDir>(context, MaterialPageRoute<HotDir>(builder: (_) => const HotPage()));
+    if (h == null || !mounted) return;
+    TabsModel.i.openPath(serverFs, h.name, h.path, '');
+    await _showTabs();
+  }
+
   Widget _driveTile() {
     final g = _srvOk ? serverFs.gdrive : null;
     final total = g?.total ?? 0;
@@ -477,6 +485,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       const MapEntry('サーバー', -3),
       if (serverFs.gdrive != null) const MapEntry(gdriveName, -5),
       if (Cfg.subHost.isNotEmpty) const MapEntry('サブ機', -4),
+      const MapEntry('ホットフォルダ', -6),
     ];
     // USB などは -10 から下の番号にする
     final vols = List<Volume>.of(Cfg.volumes);
@@ -496,6 +505,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await _openLocal('メインストレージ', Cfg.root);
     } else if (r == -3) {
       await _openServer();
+    } else if (r == -6) {
+      await _openHot();
     } else if (r == -5) {
       await _openDrive();
     } else {
@@ -664,7 +675,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
                   _remoteRow(),
                   const SizedBox(height: 8),
-                  _driveTile(),
+                  Row(
+                    children: [
+                      Expanded(child: _driveTile()),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _remoteTile('folder_open', 'ホット', !_srvChecked ? kMut : (_srvOk ? kGreen : kRed),
+                            '入れると自動変換', null, _openHot),
+                      ),
+                    ],
+                  ),
                   for (final v in Cfg.volumes) ...[
                     const SizedBox(height: 8),
                     _remoteTile('sd_storage', v.name, kYellow, '空き ${fmtSize(v.free)} / ${fmtSize(v.total)}',
