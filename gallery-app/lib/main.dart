@@ -1148,6 +1148,9 @@ BookSrc _bookFor(String src, String title) {
 
 // 端末内の PDF・epub・zip を開く（前回のページから）
 Future<void> openLocalBook(NavigatorState nav, String src, String title) async {
+  var kind = _extOf(title);
+  if (!_bookExts.contains(kind)) kind = _extOf(src);
+  if ((kind == 'zip' || kind == 'cbz') && await _openZipVideo(nav, src)) return;
   final h = await Hist.find('lbook', src);
   final sp = h?.page ?? 0;
   await nav.push(MaterialPageRoute<dynamic>(
@@ -1158,6 +1161,61 @@ Future<void> openLocalBook(NavigatorState nav, String src, String title) async {
           resumed: sp > 0,
           book: _bookFor(src, title),
           histType: 'lbook')));
+}
+
+// zip の中に動画があれば、選んで取り出して再生する。画像を見る場合は false
+Future<bool> _openZipVideo(NavigatorState nav, String src) async {
+  List<String> all;
+  try {
+    all = await _bookCh.invokeListMethod<String>('zipList', {'src': src}) ?? [];
+  } catch (_) {
+    return false; // 開けない理由は画像ビューア側で表示する
+  }
+  bool real(String n) =>
+      !n.toLowerCase().contains('__macosx/') &&
+      !n.split('/').last.startsWith('._');
+  final vids = all.where((n) => real(n) && _videoExts.contains(_extOf(n))).toList()
+    ..sort(_natCmp);
+  if (vids.isEmpty) return false;
+  final hasImg = all.any((n) => real(n) && _imgExts.contains(_extOf(n)));
+  var pick = vids.first;
+  if (hasImg || vids.length > 1) {
+    final r = await showDialog<String>(
+        context: nav.context,
+        builder: (c) => SimpleDialog(title: const Text('どれを開きますか'), children: [
+              if (hasImg)
+                SimpleDialogOption(
+                    onPressed: () => Navigator.pop(c, ''),
+                    child: const Text('画像を見る')),
+              for (final v in vids)
+                SimpleDialogOption(
+                    onPressed: () => Navigator.pop(c, v),
+                    child: Text('▶ ${v.split('/').last}')),
+            ]));
+    if (r == null) return true;
+    if (r.isEmpty) return false;
+    pick = r;
+  }
+  showDialog<void>(
+      context: nav.context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()));
+  String path;
+  try {
+    path = (await _bookCh
+        .invokeMethod<String>('zipExtract', {'src': src, 'name': pick}))!;
+  } catch (e) {
+    nav.pop();
+    await showDialog<void>(
+        context: nav.context,
+        builder: (_) => AlertDialog(content: Text('取り出せませんでした: $e')));
+    return true;
+  }
+  nav.pop();
+  await nav.push(MaterialPageRoute<dynamic>(
+      builder: (_) => PlayerPage(
+          videos: [Entry(pick.split('/').last, 'video', path, 0, 0)], start: 0)));
+  return true;
 }
 
 // サーバーの PDF を開く
@@ -1174,7 +1232,7 @@ Future<void> openServerPdf(NavigatorState nav, String rel, String title) async {
           histType: 'pdf')));
 }
 
-// 他のアプリから渡されたものが PDF・epub なら開いて true
+// 他のアプリから渡されたものが PDF・epub・zip なら開いて true
 Future<bool> _openExternalBook(NavigatorState nav, String src) async {
   var title = src.split('/').last;
   var ext = _extOf(src);
@@ -1189,13 +1247,16 @@ Future<bool> _openExternalBook(NavigatorState nav, String src) async {
         final mt = await _bookCh.invokeMethod<String>('mime', {'src': src});
         if (mt == 'application/pdf') ext = 'pdf';
         if (mt == 'application/epub+zip') ext = 'epub';
+        if (mt == 'application/zip' || mt == 'application/x-zip-compressed') {
+          ext = 'zip';
+        }
       } catch (_) {}
-      if (ext == 'pdf' || ext == 'epub') title = '$title.$ext';
+      if (_bookExts.contains(ext)) title = '$title.$ext';
     }
   } else {
     title = _unq(title);
   }
-  if (ext != 'pdf' && ext != 'epub') return false;
+  if (!_bookExts.contains(ext)) return false;
   if (src.startsWith('/')) await ensureLocalAccess();
   await openLocalBook(nav, src, title);
   return true;

@@ -50,6 +50,9 @@ OPEN_FILTERS = """<intent-filter>
                 <data android:mimeType="application/mp4" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -57,6 +60,9 @@ OPEN_FILTERS = """<intent-filter>
                 <data android:mimeType="video/*" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
             </intent-filter>
         """
 
@@ -162,6 +168,19 @@ class MainActivity : AudioServiceActivity() {
                         val z = zipOf(src)
                         val e = z.getEntry(call.argument<String>("name")!!) ?: throw Exception("中にありません")
                         z.getInputStream(e).use { it.readBytes() }
+                    }
+                    "zipExtract" -> {
+                        val z = zipOf(src)
+                        val name = call.argument<String>("name")!!
+                        val e = z.getEntry(name) ?: throw Exception("中にありません")
+                        // 取り出した動画は1本だけ残す（容量を食わないように）
+                        val dir = File(cacheDir, "zipvid")
+                        dir.mkdirs()
+                        dir.listFiles()?.forEach { it.delete() }
+                        if (e.size > dir.usableSpace) throw Exception("端末の空き容量が足りません")
+                        val out = File(dir, name.substringAfterLast('/'))
+                        z.getInputStream(e).use { i -> out.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+                        out.path
                     }
                     "zipClose" -> {
                         zips.remove(src)?.close()
