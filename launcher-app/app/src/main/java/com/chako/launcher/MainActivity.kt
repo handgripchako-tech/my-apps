@@ -60,6 +60,10 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ScrollView
+import android.graphics.PixelFormat
+import android.graphics.ColorFilter
 import android.widget.LinearLayout
 import android.widget.GridView
 import android.widget.ImageView
@@ -139,6 +143,71 @@ class MainActivity : Activity() {
     )
 
     private val prefs by lazy { getSharedPreferences("launcher", MODE_PRIVATE) }
+
+    // ---------- テーマ（"98"=PC98風 / "win"=Windows クラシック風。長押しメニューで切り替え） ----------
+
+    private var win = false
+    private val W_TEAL = 0xFF008080.toInt()
+    private val W_GRAY = 0xFFC0C0C0.toInt()
+    private val W_NAVY = 0xFF000080.toInt()
+
+    private fun switchTheme(name: String) {
+        prefs.edit().putString("theme", name).apply()
+        recreate()
+    }
+
+    /** Windows 風の「出っ張り／へこみ」の縁取り */
+    private class Bevel(val fill: Int, val raised: Boolean, val px: Int) : Drawable() {
+        private val p = Paint()
+        override fun draw(c: Canvas) {
+            val b = bounds
+            p.style = Paint.Style.FILL
+            p.color = fill
+            c.drawRect(b, p)
+            val tl1 = if (raised) 0xFFFFFFFF.toInt() else 0xFF808080.toInt()
+            val br1 = if (raised) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+            val tl2 = if (raised) 0xFFDFDFDF.toInt() else 0xFF000000.toInt()
+            val br2 = if (raised) 0xFF808080.toInt() else 0xFFDFDFDF.toInt()
+            fun frame(i: Int, tl: Int, br: Int) {
+                val l = (b.left + i).toFloat()
+                val t = (b.top + i).toFloat()
+                val r = (b.right - i).toFloat()
+                val bo = (b.bottom - i).toFloat()
+                p.color = tl
+                c.drawRect(l, t, r, t + px, p)
+                c.drawRect(l, t, l + px, bo, p)
+                p.color = br
+                c.drawRect(l, bo - px, r, bo, p)
+                c.drawRect(r - px, t, r, bo, p)
+            }
+            frame(0, tl1, br1)
+            frame(px, tl2, br2)
+        }
+        override fun setAlpha(a: Int) {}
+        override fun setColorFilter(f: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.OPAQUE
+    }
+
+    private fun btnBg(fill: Int = W_GRAY) = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), Bevel(fill, false, dp(1)))
+        addState(intArrayOf(), Bevel(fill, true, dp(1)))
+    }
+
+    private fun selBg() = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(W_NAVY))
+        addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+    }
+
+    private fun selFg() = ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+        intArrayOf(Color.WHITE, Color.BLACK)
+    )
+
+    /** 98風ならドット文字、Windows風なら普通の文字 */
+    private fun TextView.uiFont(sp: Float) {
+        if (win) setTextSize(TypedValue.COMPLEX_UNIT_SP, sp) else dot(sp)
+    }
     private val ui = Handler(Looper.getMainLooper())
     private val reload = Runnable { loadApps() }
 
@@ -310,6 +379,7 @@ class MainActivity : Activity() {
     private lateinit var sysInfo: TextView
     private val sysRun = object : Runnable {
         override fun run() {
+            if (win) return
             updateSys()
             updateHoliday()
             ui.postDelayed(this, 30000)
@@ -388,6 +458,7 @@ class MainActivity : Activity() {
         override fun getItemViewType(position: Int) = if (rows[position].kind == 6) 1 else 0
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             if (rows[position].kind == 6) return thumbCell(rows[position], position, convertView)
+            if (win) return winCell(rows[position], position, convertView)
             val cell = (convertView as? LinearLayout) ?: makeRowCell()
             cell.minimumHeight = rowH()
             val icon = cell.getChildAt(0) as ImageView
@@ -495,6 +566,98 @@ class MainActivity : Activity() {
         tv.text = gameTitle(g)
         val base = if (!Launch.installed(this, gamePlayer(g))) C_CYAN else C_WHITE
         tv.setTextColor(revColors(base))
+        return cell
+    }
+
+    // ---------- Windows 風デスクトップのアイコン ----------
+
+    private val winCache = LruCache<String, Bitmap>(150)
+    private val winMisc = HashMap<String, Bitmap>()
+
+    private fun winIcon(app: App): Bitmap? {
+        winCache.get(app.pkg)?.let { return it }
+        return try {
+            val d = packageManager.getActivityIcon(app.cn)
+            val s = dp(44)
+            val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+            d.setBounds(0, 0, s, s)
+            d.draw(Canvas(b))
+            winCache.put(app.pkg, b)
+            b
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun winFolder(): Bitmap = winMisc.getOrPut("folder") {
+        val s = dp(44)
+        val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint().apply { isAntiAlias = true }
+        val u = s / 16f
+        p.color = 0xFF808000.toInt()
+        c.drawRect(1 * u, 3 * u, 7 * u, 5 * u, p)
+        c.drawRect(1 * u, 4 * u, 15 * u, 14 * u, p)
+        p.color = 0xFFFFE860.toInt()
+        c.drawRect(1.6f * u, 3.6f * u, 6.4f * u, 5 * u, p)
+        c.drawRect(1.6f * u, 5 * u, 14.4f * u, 13.4f * u, p)
+        p.color = 0xFFFFF8B0.toInt()
+        c.drawRect(1.6f * u, 5 * u, 14.4f * u, 6 * u, p)
+        b
+    }
+
+    private fun winGeneric(kind: Int): Bitmap = winMisc.getOrPut("g$kind") {
+        val s = dp(44)
+        val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val m = s / 8
+        Bevel(W_GRAY, true, maxOf(1, s / 22)).apply { setBounds(m, m, s - m, s - m) }.draw(c)
+        val p = Paint().apply {
+            isAntiAlias = true
+            color = Color.BLACK
+            textSize = s * 0.5f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val ch = when (kind) { 3 -> "+"; 4 -> "…"; 7 -> "↻"; 8 -> "⌕"; 9 -> "!"; else -> "?" }
+        c.drawText(ch, s / 2f, s / 2f + p.textSize * 0.35f, p)
+        b
+    }
+
+    private fun winCell(r: Row, position: Int, convertView: View?): View {
+        val sz = dp(44)
+        val cell = (convertView as? LinearLayout) ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(2), dp(8), dp(2), dp(6))
+            isSoundEffectsEnabled = false
+            addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_CENTER },
+                LinearLayout.LayoutParams(sz, sz))
+            addView(TextView(this@MainActivity).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.WHITE)
+                setShadowLayer(2f, 1f, 1f, Color.BLACK)
+                setPadding(dp(2), dp(1), dp(2), dp(1))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
+        }
+        cell.minimumHeight = dp(96)
+        val icon = cell.getChildAt(0) as ImageView
+        val tv = cell.getChildAt(1) as TextView
+        if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(0x77000090))
+            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+        }
+        tv.text = r.text.replace("[", "").replace("]", "")
+        icon.setImageBitmap(
+            when (r.kind) {
+                0 -> r.app?.let { winIcon(it) }
+                1, 2, 5 -> winFolder()
+                else -> winGeneric(r.kind)
+            }
+        )
         return cell
     }
 
@@ -643,9 +806,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        win = prefs.getString("theme", "98") == "win"
         initBeep()
         buildUi()
-        if (savedInstanceState == null) showBoot()
+        if (savedInstanceState == null && !win) showBoot()
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -705,6 +869,10 @@ class MainActivity : Activity() {
     // ---------- 画面 ----------
 
     private fun buildUi() {
+        if (win) {
+            buildWinUi()
+            return
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
@@ -738,9 +906,7 @@ class MainActivity : Activity() {
             setPadding(dp(6), dp(2), dp(6), dp(2))
             // 長押しでピッ音の入/切
             setOnLongClickListener {
-                prefs.edit().putBoolean("beep", !beepOn()).apply()
-                setTitleText()
-                beep()
+                themeMenu()
                 true
             }
         }
@@ -878,7 +1044,247 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    // ---------- Windows クラシック風の画面（デスクトップ＋タスクバー） ----------
+
+    private var taskbarH = 0
+
+    private fun buildWinUi() {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(W_TEAL)
+        }
+        // 他の処理が使う部品（画面には出さない）
+        titleBar = TextView(this)
+        setTitleText()
+        sysInfo = TextView(this)
+        fbar = LinearLayout(this)
+
+        list = GridView(this).apply {
+            numColumns = 4
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            selector = ColorDrawable(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            verticalSpacing = dp(2)
+            setPadding(dp(4), dp(8), dp(4), dp(4))
+            clipToPadding = false
+            adapter = this@MainActivity.adapter
+            setOnItemClickListener { _, _, pos, _ -> onRowClick(rows[pos]) }
+            setOnItemLongClickListener { _, v, pos, _ -> startRowDrag(v, pos); true }
+            setOnDragListener { _, e -> onGridDrag(e) }
+        }
+        root.addView(list, LinearLayout.LayoutParams(match, 0, 1f))
+
+        // タスクバー
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Bevel(W_GRAY, true, dp(1))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setOnLongClickListener { themeMenu(); true }
+        }
+        // スタートボタン
+        val start = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = btnBg()
+            setPadding(dp(8), dp(6), dp(10), dp(6))
+            setOnClickListener { startMenu() }
+            setOnLongClickListener { themeMenu(); true }
+        }
+        val flag = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (rowColors in listOf(intArrayOf(0xFFFF0000.toInt(), 0xFF00A000.toInt()), intArrayOf(0xFF0000FF.toInt(), 0xFFFFD000.toInt()))) {
+            val fr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (cc in rowColors) fr.addView(View(this).apply { setBackgroundColor(cc) }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { setMargins(dp(1) / 2, dp(1) / 2, dp(1) / 2, dp(1) / 2) })
+            flag.addView(fr)
+        }
+        start.addView(flag, LinearLayout.LayoutParams(wrap, wrap).apply { marginEnd = dp(5) })
+        start.addView(TextView(this).apply {
+            text = "スタート"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+        }, LinearLayout.LayoutParams(wrap, wrap))
+        bar.addView(start, LinearLayout.LayoutParams(wrap, wrap))
+
+        // 今いる場所（押すと一つ戻る）
+        prompt = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.BLACK)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.START
+            maxWidth = dp(76)
+            gravity = Gravity.CENTER
+            background = Bevel(W_GRAY, false, dp(1))
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            setOnClickListener {
+                beep()
+                onBackPressed()
+            }
+        }
+        bar.addView(prompt, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(4) })
+
+        // コマンド行（入力すると絞り込み。? で質問）
+        search = EditText(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Color.BLACK)
+            setHintTextColor(0xFF707070.toInt())
+            background = Bevel(Color.WHITE, false, dp(1))
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            hint = "検索 / ? で質問"
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) = buildRows()
+            })
+            setOnEditorActionListener { _, _, _ ->
+                onEnter()
+                true
+            }
+        }
+        bar.addView(search, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = dp(4) })
+
+        // 通知領域（上=時刻 → 時計アプリ、下=日付 → カレンダー）
+        val tray = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = Bevel(W_GRAY, false, dp(1))
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        }
+        val tm = TextClock(this).apply {
+            format24Hour = "HH:mm"
+            format12Hour = "HH:mm"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            setOnClickListener { beep(); openClock() }
+            setOnLongClickListener { pickClockApp(); true }
+        }
+        val dt = TextClock(this).apply {
+            format24Hour = "M/d(E)"
+            format12Hour = "M/d(E)"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            setOnClickListener { beep(); showCalendar() }
+        }
+        tray.addView(tm, LinearLayout.LayoutParams(wrap, wrap))
+        tray.addView(dt, LinearLayout.LayoutParams(wrap, wrap))
+        bar.addView(tray, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(4) })
+
+        root.addView(bar, LinearLayout.LayoutParams(match, wrap))
+        bar.post { taskbarH = bar.height }
+        quiet(root)
+        setContentView(root)
+    }
+
+    /** スタートメニュー（Fキーの割り当て、カレンダー、時計、隠しアプリ、システム情報、表示の切り替え） */
+    private fun startMenu() {
+        beep()
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val items = ArrayList<Pair<String, (() -> Unit)?>>()
+        for (i in 0 until FKEYS) {
+            val v = fkey(i)
+            if (v.isNotEmpty()) items.add("F${i + 1}  ${fLabel(v)}" to { runF(i) })
+        }
+        if (items.isNotEmpty()) items.add("" to null)
+        items.add("カレンダー" to { showCalendar() })
+        items.add("時計・アラーム" to { openClock() })
+        items.add("隠しアプリ" to { enter(HIDDEN) })
+        items.add("システム情報" to { sysDialog() })
+        items.add("" to null)
+        items.add("表示の切り替え..." to { themeMenu() })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(this).apply {
+            text = "CHAKO HOME  Ver$VER"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setBackgroundColor(W_NAVY)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
+        for ((label, f) in items) {
+            if (f == null) {
+                col.addView(View(this).apply { background = Bevel(W_GRAY, false, dp(1) / 2 + 1) },
+                    LinearLayout.LayoutParams(match, dp(4)).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+                continue
+            }
+            col.addView(TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(selFg())
+                background = selBg()
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                setOnClickListener {
+                    beep()
+                    d.dismiss()
+                    f()
+                }
+            }, LinearLayout.LayoutParams(match, wrap))
+        }
+        val sv = ScrollView(this).apply {
+            background = Bevel(W_GRAY, true, dp(1))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+        d.setContentView(sv)
+        d.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(dp(240), wrap)
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            val lp = attributes
+            lp.gravity = Gravity.BOTTOM or Gravity.START
+            lp.x = 0
+            lp.y = taskbarH
+            attributes = lp
+        }
+        d.window?.decorView?.let { quiet(it) }
+        d.show()
+    }
+
+    private fun sysDialog() {
+        updateSys()
+        val tv = TextView(this).apply {
+            dot(14f)
+            setTextColor(C_WHITE)
+            text = sysInfo.text
+            setPadding(dp(8), dp(6), dp(8), dp(8))
+        }
+        val d = pcFrame("SYSTEM", tv)
+        tv.setOnClickListener { d.dismiss() }
+        d.show()
+    }
+
+    /** タイトル／タスクバー／スタートの長押しで出る、表示の切り替えメニュー */
+    private fun themeMenu() {
+        val items = listOf(
+            "ピッ音: " + if (beepOn()) "ON → OFFにする" else "OFF → ONにする",
+            if (win) "PC98風に切り替える" else "Windows風に切り替える"
+        )
+        pcMenu("表示の切り替え", items) { w ->
+            when (w) {
+                0 -> {
+                    prefs.edit().putBoolean("beep", !beepOn()).apply()
+                    setTitleText()
+                    beep()
+                }
+                1 -> switchTheme(if (win) "98" else "win")
+            }
+        }
+    }
+
     private fun buildFkeys() {
+        if (win) return
         fbar.removeAllViews()
         for (line in 0..1) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1009,6 +1415,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 all = l
                 pixCache.evictAll()
+                winCache.evictAll()
                 buildRows()
                 buildFkeys()
             }
@@ -1079,7 +1486,7 @@ class MainActivity : Activity() {
             }
         }
         rows = out
-        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) 3 else 2
+        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) 3 else if (win) 4 else 2
         adapter.notifyDataSetChanged()
         val name = when (cur) {
             null -> ""
@@ -1933,7 +2340,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun pcFrame(title: String, body: View): Dialog {
+    private fun pcFrame(title: String, body: View, light: Boolean = false): Dialog {
         val d = Dialog(this)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1948,21 +2355,40 @@ class MainActivity : Activity() {
                 setColor(Color.TRANSPARENT)
                 setStroke(dp(1), C_WHITE)
             }
-            background = LayerDrawable(arrayOf(outer, inner)).apply {
-                setLayerInset(1, dp(3), dp(3), dp(3), dp(3))
+            if (win) {
+                background = Bevel(W_GRAY, true, dp(1))
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            } else {
+                background = LayerDrawable(arrayOf(outer, inner)).apply {
+                    setLayerInset(1, dp(3), dp(3), dp(3), dp(3))
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(8))
             }
-            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         box.addView(TextView(this).apply {
-            text = " $title"
-            dot(14f)
-            setTextColor(Color.BLACK)
-            setBackgroundColor(C_WHITE)
+            text = if (win) "  $title" else " $title"
+            if (win) {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+                setBackgroundColor(W_NAVY)
+                setPadding(dp(4), dp(5), dp(4), dp(5))
+            } else {
+                dot(14f)
+                setTextColor(Color.BLACK)
+                setBackgroundColor(C_WHITE)
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+            }
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(4), dp(2), dp(4), dp(2))
         }, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(4) })
-        box.addView(body, LinearLayout.LayoutParams(match, wrap))
+        if (win) {
+            val holder = FrameLayout(this).apply { setBackgroundColor(if (light) W_GRAY else Color.BLACK) }
+            holder.addView(body, FrameLayout.LayoutParams(match, wrap))
+            box.addView(holder, LinearLayout.LayoutParams(match, wrap))
+        } else {
+            box.addView(body, LinearLayout.LayoutParams(match, wrap))
+        }
         d.setContentView(box)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -1978,19 +2404,19 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-        val d = pcFrame(title, lv)
+        val d = pcFrame(title, lv, win)
         lv.adapter = object : BaseAdapter() {
             override fun getCount() = items.size
             override fun getItem(position: Int) = items[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val t = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                    dot(17f)
+                    uiFont(if (win) 15f else 17f)
                     setPadding(dp(8), dp(10), dp(8), dp(10))
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(revColors(C_WHITE))
-                    background = pressBg()
+                    setTextColor(if (win) selFg() else revColors(C_WHITE))
+                    background = if (win) selBg() else pressBg()
                     isSoundEffectsEnabled = false
                 }
                 t.text = items[position]
@@ -2011,10 +2437,10 @@ class MainActivity : Activity() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val et = EditText(this).apply {
-            dot(17f)
-            setTextColor(C_WHITE)
-            setHintTextColor(C_CYAN)
-            background = GradientDrawable().apply {
+            uiFont(if (win) 15f else 17f)
+            setTextColor(if (win) Color.BLACK else C_WHITE)
+            setHintTextColor(if (win) 0xFF707070.toInt() else C_CYAN)
+            background = if (win) Bevel(Color.WHITE, false, dp(1)) else GradientDrawable().apply {
                 setColor(Color.BLACK)
                 setStroke(dp(1), C_WHITE)
             }
@@ -2025,14 +2451,14 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         col.addView(et, LinearLayout.LayoutParams(match, wrap))
-        val d = pcFrame(title, col)
+        val d = pcFrame(title, col, win)
         fun btn(label: String, f: () -> Unit) = TextView(this).apply {
-            this.text = "[$label]"
-            dot(17f)
+            this.text = if (win) label else "[$label]"
+            uiFont(if (win) 15f else 17f)
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(12), dp(8), dp(12))
-            setTextColor(revColors(C_YELLOW))
-            background = pressBg()
+            setTextColor(if (win) Color.BLACK else revColors(C_YELLOW))
+            background = if (win) btnBg() else pressBg()
             setOnClickListener {
                 beep()
                 f()
