@@ -126,7 +126,7 @@ class MacroService : AccessibilityService() {
         gesture(p, 300, done)
     }
 
-    private fun unlockWithPin(job: Job, force: Boolean, myGen: Int) {
+    private fun unlockWithPin(job: Job, force: Boolean, myGen: Int, attempt: Int = 0) {
         if (myGen != gen) return
         val pin = PinStore.load(this)
         if (pin.isNullOrEmpty()) {
@@ -134,8 +134,19 @@ class MacroService : AccessibilityService() {
             launchAndMacro(job, force, myGen)
             return
         }
+        pinTyped = 0
         typeDigits(pin, 0) { typedAll ->
             if (!typedAll) {
+                val km0 = getSystemService(android.app.KeyguardManager::class.java)
+                if (pinTyped == 0 && attempt < 5 && km0.isKeyguardLocked) {
+                    // 1桁目も押せない＝まだPIN画面が出ていない。上にスワイプし直して再試行
+                    Store.log(this, "PIN入力画面が出るのを待っています（${attempt + 1}回目）")
+                    wakeScreen()
+                    swipeUp {
+                        handler.postDelayed({ unlockWithPin(job, force, myGen, attempt + 1) }, 1500)
+                    }
+                    return@typeDigits
+                }
                 Store.log(this, "PIN入力画面が見つかりません（解除せず続行）")
                 launchAndMacro(job, force, myGen)
             } else {
@@ -156,6 +167,8 @@ class MacroService : AccessibilityService() {
         }
     }
 
+    private var pinTyped = 0
+
     private fun typeDigits(pin: String, i: Int, done: (Boolean) -> Unit) {
         if (i >= pin.length) {
             done(true)
@@ -165,6 +178,7 @@ class MacroService : AccessibilityService() {
             done(false)
             return
         }
+        pinTyped = i + 1
         handler.postDelayed({ typeDigits(pin, i + 1, done) }, 300)
     }
 
