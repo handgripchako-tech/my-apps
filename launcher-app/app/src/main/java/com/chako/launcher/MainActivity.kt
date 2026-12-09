@@ -619,7 +619,8 @@ class MainActivity : Activity() {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
-        val ch = when (kind) { 3 -> "+"; 4 -> "…"; 7 -> "↻"; 8 -> "⌕"; 9 -> "!"; else -> "?" }
+        val ch = when (kind) { 3 -> "+"; 4 -> "…"; 7 -> "↻"; 8 -> "⌕"; 9 -> "!"; 10 -> "TEL"; else -> "?" }
+        if (ch.length > 1) p.textSize = s * 0.28f
         c.drawText(ch, s / 2f, s / 2f + p.textSize * 0.35f, p)
         b
     }
@@ -1059,7 +1060,7 @@ class MainActivity : Activity() {
         titleBar = TextView(this)
         setTitleText()
         sysInfo = TextView(this)
-        fbar = LinearLayout(this)
+        fbar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         list = GridView(this).apply {
             numColumns = 4
@@ -1075,7 +1076,40 @@ class MainActivity : Activity() {
             setOnItemLongClickListener { _, v, pos, _ -> startRowDrag(v, pos); true }
             setOnDragListener { _, e -> onGridDrag(e) }
         }
-        root.addView(list, LinearLayout.LayoutParams(match, 0, 1f))
+        // 右のバー（上=時刻・日付、下=Fキーに割り当てたアプリ）
+        val side = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Bevel(W_GRAY, true, dp(1))
+            setPadding(dp(4), dp(6), dp(4), dp(4))
+        }
+        side.addView(TextClock(this).apply {
+            format24Hour = "HH:mm"
+            format12Hour = "HH:mm"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = btnBg()
+            setOnClickListener { beep(); openClock() }
+            setOnLongClickListener { pickClockApp(); true }
+        }, LinearLayout.LayoutParams(match, dp(46)))
+        side.addView(TextClock(this).apply {
+            format24Hour = "M/d'\n'(E)"
+            format12Hour = "M/d'\n'(E)"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = btnBg()
+            setOnClickListener { beep(); showCalendar() }
+        }, LinearLayout.LayoutParams(match, dp(54)).apply { topMargin = dp(10) })
+        side.addView(View(this).apply { background = Bevel(W_GRAY, false, 1) },
+            LinearLayout.LayoutParams(match, dp(4)).apply { setMargins(0, dp(10), 0, dp(6)) })
+        side.addView(fbar, LinearLayout.LayoutParams(match, 0, 1f))
+        val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        content.addView(list, LinearLayout.LayoutParams(0, match, 1f))
+        content.addView(side, LinearLayout.LayoutParams(dp(66), match))
+        root.addView(content, LinearLayout.LayoutParams(match, 0, 1f))
 
         // タスクバー
         val bar = LinearLayout(this).apply {
@@ -1147,34 +1181,6 @@ class MainActivity : Activity() {
             }
         }
         bar.addView(search, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = dp(4) })
-
-        // 通知領域（上=時刻 → 時計アプリ、下=日付 → カレンダー）
-        val tray = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = Bevel(W_GRAY, false, dp(1))
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-        }
-        val tm = TextClock(this).apply {
-            format24Hour = "HH:mm"
-            format12Hour = "HH:mm"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.BLACK)
-            gravity = Gravity.CENTER
-            setOnClickListener { beep(); openClock() }
-            setOnLongClickListener { pickClockApp(); true }
-        }
-        val dt = TextClock(this).apply {
-            format24Hour = "M/d(E)"
-            format12Hour = "M/d(E)"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            setTextColor(Color.BLACK)
-            gravity = Gravity.CENTER
-            setOnClickListener { beep(); showCalendar() }
-        }
-        tray.addView(tm, LinearLayout.LayoutParams(wrap, wrap))
-        tray.addView(dt, LinearLayout.LayoutParams(wrap, wrap))
-        bar.addView(tray, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(4) })
 
         root.addView(bar, LinearLayout.LayoutParams(match, wrap))
         bar.post { taskbarH = bar.height }
@@ -1283,8 +1289,45 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 右のバーに、Fキーに割り当てたアプリを縦に並べる（空きは押すと割り当て画面） */
+    private fun buildWinFkeys() {
+        fbar.removeAllViews()
+        val icon = dp(30)
+        for (i in 0 until FKEYS) {
+            val v = fkey(i)
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = btnBg()
+                setOnClickListener { beep(); runF(i) }
+                setOnLongClickListener { pickForF(i); true }
+            }
+            val bmp = when {
+                v.isEmpty() -> null
+                v == DIAL -> winGeneric(10)
+                else -> all.firstOrNull { it.pkg == v }?.let { winIcon(it) } ?: winGeneric(0)
+            }
+            cell.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                if (bmp != null) setImageBitmap(bmp)
+            }, LinearLayout.LayoutParams(icon, icon))
+            cell.addView(TextView(this).apply {
+                text = "F${i + 1}"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (v.isEmpty()) 0xFF707070.toInt() else Color.BLACK)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            quiet(cell)
+            fbar.addView(cell, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(3) })
+        }
+    }
+
     private fun buildFkeys() {
-        if (win) return
+        if (win) {
+            buildWinFkeys()
+            return
+        }
         fbar.removeAllViews()
         for (line in 0..1) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
