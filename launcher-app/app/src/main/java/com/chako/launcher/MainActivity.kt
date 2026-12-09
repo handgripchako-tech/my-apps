@@ -2457,7 +2457,7 @@ class MainActivity : Activity() {
             uiFont(if (win) 15f else 17f)
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(12), dp(8), dp(12))
-            setTextColor(if (win) Color.BLACK else revColors(C_YELLOW))
+            setTextColor(if (win) ColorStateList.valueOf(Color.BLACK) else revColors(C_YELLOW))
             background = if (win) btnBg() else pressBg()
             setOnClickListener {
                 beep()
