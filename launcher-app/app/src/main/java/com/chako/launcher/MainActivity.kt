@@ -52,6 +52,7 @@ import android.util.LruCache
 import android.util.TypedValue
 import android.view.DragEvent
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -557,7 +558,11 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
         }
         val g = r.game!!
-        if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = pressBg()
+        if (position == dragOver) cell.setBackgroundColor(if (win) 0xFFA0B8FF.toInt() else C_BLUE)
+        else cell.background = if (win) StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(0x440000A0))
+            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+        } else pressBg()
         val img = cell.getChildAt(0) as ImageView
         val tv = cell.getChildAt(1) as TextView
         val colW = if (::list.isInitialized && list.width > 0) list.width / list.numColumns else dp(170)
@@ -565,7 +570,7 @@ class MainActivity : Activity() {
         img.setImageDrawable(pixelDrawable(thumbOf(g) ?: placeholder(gameTag(g))))
         tv.text = gameTitle(g)
         val base = if (!Launch.installed(this, gamePlayer(g))) C_CYAN else C_WHITE
-        tv.setTextColor(revColors(base))
+        tv.setTextColor(if (win) ColorStateList.valueOf(if (base == C_CYAN) 0xFF808080.toInt() else Color.BLACK) else revColors(base))
         return cell
     }
 
@@ -639,16 +644,15 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setTextColor(Color.WHITE)
-                setShadowLayer(2f, 1f, 1f, Color.BLACK)
+                setTextColor(Color.BLACK)
                 setPadding(dp(2), dp(1), dp(2), dp(1))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
         }
         cell.minimumHeight = dp(96)
         val icon = cell.getChildAt(0) as ImageView
         val tv = cell.getChildAt(1) as TextView
-        if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(0x77000090))
+        if (position == dragOver) cell.setBackgroundColor(0xFFA0B8FF.toInt()) else cell.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(0x440000A0))
             addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
         }
         tv.text = r.text.replace("[", "").replace("]", "")
@@ -843,6 +847,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (sideOpen) {
+            closeSide()
+            return
+        }
         when {
             search.text.isNotEmpty() -> search.setText("")
             cur != null && cur!!.startsWith(GAMEP) -> enter(GAMES)
@@ -852,6 +860,7 @@ class MainActivity : Activity() {
     }
 
     private fun resetView() {
+        closeSide()
         search.requestFocus()
         hideKeyboard()
         if (search.text.isNotEmpty()) search.setText("")
@@ -1048,6 +1057,28 @@ class MainActivity : Activity() {
     // ---------- Windows クラシック風の画面（デスクトップ＋タスクバー） ----------
 
     private var taskbarH = 0
+    private var winTitle: TextView? = null
+    private var sideBar: View? = null
+    private var sideScrim: View? = null
+    private var sideHandle: View? = null
+    private var sideOpen = false
+
+    private fun openSide() {
+        val sb = sideBar ?: return
+        sideOpen = true
+        sideScrim?.visibility = View.VISIBLE
+        sideHandle?.visibility = View.GONE
+        sb.animate().translationX(0f).setDuration(140).start()
+    }
+
+    private fun closeSide() {
+        val sb = sideBar ?: return
+        if (!sideOpen) return
+        sideOpen = false
+        sideScrim?.visibility = View.GONE
+        sideHandle?.visibility = View.VISIBLE
+        sb.animate().translationX(dp(66).toFloat()).setDuration(120).start()
+    }
 
     private fun buildWinUi() {
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1069,14 +1100,54 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             verticalSpacing = dp(2)
-            setPadding(dp(4), dp(8), dp(4), dp(4))
+            setPadding(dp(2), dp(4), dp(2), dp(4))
             clipToPadding = false
             adapter = this@MainActivity.adapter
             setOnItemClickListener { _, _, pos, _ -> onRowClick(rows[pos]) }
             setOnItemLongClickListener { _, v, pos, _ -> startRowDrag(v, pos); true }
             setOnDragListener { _, e -> onGridDrag(e) }
         }
-        // 右のバー（上=時刻・日付、下=Fキーに割り当てたアプリ）
+
+        // アプリ一覧のウィンドウ（タイトルバー＋×＋へこんだ白い中身）
+        val frame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Bevel(W_GRAY, true, dp(1))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(W_NAVY)
+            setPadding(dp(6), dp(3), dp(3), dp(3))
+        }
+        winTitle = TextView(this).apply {
+            text = "アプリ"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleRow.addView(winTitle, LinearLayout.LayoutParams(0, wrap, 1f))
+        titleRow.addView(TextView(this).apply {
+            text = "×"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = btnBg()
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener { beep(); onBackPressed() } // フォルダの中なら一つ戻る
+        }, LinearLayout.LayoutParams(wrap, dp(26)))
+        frame.addView(titleRow, LinearLayout.LayoutParams(match, wrap))
+        val body = FrameLayout(this).apply {
+            background = Bevel(Color.WHITE, false, dp(1))
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        body.addView(list, FrameLayout.LayoutParams(match, match))
+        frame.addView(body, LinearLayout.LayoutParams(match, 0, 1f).apply { topMargin = dp(3) })
+
+        // 右のバー（上=時刻・日付、下=Fキーに割り当てたアプリ）。普段は隠れていて、右端のつまみで出る
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = Bevel(W_GRAY, true, dp(1))
@@ -1090,7 +1161,7 @@ class MainActivity : Activity() {
             setTextColor(Color.BLACK)
             gravity = Gravity.CENTER
             background = btnBg()
-            setOnClickListener { beep(); openClock() }
+            setOnClickListener { beep(); closeSide(); openClock() }
             setOnLongClickListener { pickClockApp(); true }
         }, LinearLayout.LayoutParams(match, dp(46)))
         side.addView(TextClock(this).apply {
@@ -1101,14 +1172,41 @@ class MainActivity : Activity() {
             setTextColor(Color.BLACK)
             gravity = Gravity.CENTER
             background = btnBg()
-            setOnClickListener { beep(); showCalendar() }
+            setOnClickListener { beep(); closeSide(); showCalendar() }
         }, LinearLayout.LayoutParams(match, dp(54)).apply { topMargin = dp(10) })
         side.addView(View(this).apply { background = Bevel(W_GRAY, false, 1) },
             LinearLayout.LayoutParams(match, dp(4)).apply { setMargins(0, dp(10), 0, dp(6)) })
         side.addView(fbar, LinearLayout.LayoutParams(match, 0, 1f))
-        val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        content.addView(list, LinearLayout.LayoutParams(0, match, 1f))
-        content.addView(side, LinearLayout.LayoutParams(dp(66), match))
+        side.translationX = dp(66).toFloat()
+        sideBar = side
+
+        // つまみ（触ると右のバーが出る）と、バーが出ている間の「閉じる」用の透明な幕
+        val handle = TextView(this).apply {
+            text = "◀"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = Bevel(W_GRAY, true, dp(1))
+            setOnTouchListener { _, e ->
+                if (e.action == MotionEvent.ACTION_DOWN) {
+                    beep()
+                    openSide()
+                }
+                true
+            }
+        }
+        sideHandle = handle
+        val scrim = View(this).apply {
+            visibility = View.GONE
+            setOnClickListener { closeSide() }
+        }
+        sideScrim = scrim
+
+        val content = FrameLayout(this)
+        content.addView(frame, FrameLayout.LayoutParams(match, match).apply { setMargins(dp(6), dp(6), dp(26), dp(6)) })
+        content.addView(handle, FrameLayout.LayoutParams(dp(20), dp(120), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(3) })
+        content.addView(scrim, FrameLayout.LayoutParams(match, match))
+        content.addView(side, FrameLayout.LayoutParams(dp(66), match, Gravity.END))
         root.addView(content, LinearLayout.LayoutParams(match, 0, 1f))
 
         // タスクバー
@@ -1181,6 +1279,17 @@ class MainActivity : Activity() {
             }
         }
         bar.addView(search, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = dp(4) })
+
+        // 通知領域の時計（表示だけ。押しても何も起きない）
+        bar.addView(TextClock(this).apply {
+            format24Hour = "HH:mm"
+            format12Hour = "HH:mm"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = Bevel(W_GRAY, false, dp(1))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(4) })
 
         root.addView(bar, LinearLayout.LayoutParams(match, wrap))
         bar.post { taskbarH = bar.height }
@@ -1299,7 +1408,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = btnBg()
-                setOnClickListener { beep(); runF(i) }
+                setOnClickListener { beep(); closeSide(); runF(i) }
                 setOnLongClickListener { pickForF(i); true }
             }
             val bmp = when {
@@ -1538,6 +1647,7 @@ class MainActivity : Activity() {
             else -> if (cur!!.startsWith(GAMEP)) "GAMES\\" + cur!!.removePrefix(GAMEP).let { if (it == "*") "ALL" else it } else cur!!.uppercase()
         }
         prompt.text = "A:\\$name>"
+        winTitle?.text = if (name.isEmpty()) "アプリ" else name
     }
 
     private fun enter(dir: String?) {
