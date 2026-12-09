@@ -47,8 +47,10 @@ class Recipe {
   final String point;
   final List<String> ingredients;
   final List<String> steps;
+  final bool old;
 
   Recipe({
+    this.old = false,
     required this.group,
     required this.name,
     required this.when,
@@ -70,6 +72,7 @@ Future<List<Recipe>> loadRecipes() async {
       final rm = r as Map<String, dynamic>;
       out.add(Recipe(
         group: gm['group'] as String,
+        old: (gm['old'] ?? false) as bool,
         name: rm['name'] as String,
         when: (rm['when'] ?? '') as String,
         point: (rm['point'] ?? '') as String,
@@ -578,25 +581,21 @@ class RecipesTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rows = <Widget>[];
-    String? lastGroup;
-    for (final r in recipes.where(_match)) {
-      if (r.group != lastGroup) {
-        lastGroup = r.group;
-        rows.add(Padding(
+    final primary = Theme.of(context).colorScheme.primary;
+    Widget header(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
           child: Text(
-            r.group,
+            text,
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: Theme.of(context).colorScheme.primary,
+              color: primary,
             ),
           ),
-        ));
-      }
+        );
+    Widget tile(Recipe r) {
       final fav = favs.contains(r.key);
-      rows.add(ListTile(
+      return ListTile(
         title: Text(r.name),
         subtitle: r.when.isEmpty ? null : Text(r.when, maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: IconButton(
@@ -604,7 +603,43 @@ class RecipesTab extends StatelessWidget {
           onPressed: () => onToggleFav(r),
         ),
         onTap: () => onOpen(r),
-      ));
+      );
+    }
+
+    // グループ見出し付きで並べる
+    List<Widget> grouped(Iterable<Recipe> list) {
+      final out = <Widget>[];
+      String? lastGroup;
+      for (final r in list) {
+        if (r.group != lastGroup) {
+          lastGroup = r.group;
+          out.add(header(r.group));
+        }
+        out.add(tile(r));
+      }
+      return out;
+    }
+
+    final matched = recipes.where(_match).toList();
+    final rows = <Widget>[];
+    if (query.isNotEmpty || onlyFav) {
+      // 検索中・★だけ表示中は、過去のレシピも含めてそのまま並べる
+      rows.addAll(grouped(matched));
+    } else {
+      final starred = matched.where((r) => favs.contains(r.key)).toList();
+      final current = matched.where((r) => !r.old && !favs.contains(r.key));
+      final past = matched.where((r) => r.old && !favs.contains(r.key)).toList();
+      if (starred.isNotEmpty) {
+        rows.add(header('★ お気に入り'));
+        rows.addAll(starred.map(tile));
+      }
+      rows.addAll(grouped(current));
+      if (past.isNotEmpty) {
+        rows.add(ExpansionTile(
+          title: Text('過去のレシピ（${past.length}品）', style: TextStyle(fontWeight: FontWeight.bold, color: primary)),
+          children: grouped(past),
+        ));
+      }
     }
     return Column(
       children: [
