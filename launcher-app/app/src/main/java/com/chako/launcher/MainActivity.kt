@@ -449,12 +449,14 @@ class MainActivity : Activity() {
         if (term) {
             NotifService.onChange = { ui.post { refreshNotif() } }
             refreshNotif()
+            npStart()
         }
         if (cur == GAMES) buildRows() // ファイルの許可から戻ったときなど
     }
 
     override fun onPause() {
         NotifService.onChange = null
+        npStop()
         ui.removeCallbacks(sysRun)
         super.onPause()
     }
@@ -1115,6 +1117,80 @@ class MainActivity : Activity() {
     private var taskbarH = 0
     private var termLs: TextView? = null
     private var notifBox: LinearLayout? = null
+    private var npBox: LinearLayout? = null
+    private val npCtrls = ArrayList<android.media.session.MediaController>()
+    private val npCb = object : android.media.session.MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: android.media.session.PlaybackState?) { refreshNow() }
+        override fun onMetadataChanged(metadata: android.media.MediaMetadata?) { refreshNow() }
+    }
+    private val npListener = android.media.session.MediaSessionManager.OnActiveSessionsChangedListener { watchSessions(it) }
+
+    private fun npCn() = ComponentName(this, NotifService::class.java)
+
+    private fun watchSessions(list: List<android.media.session.MediaController>?) {
+        npCtrls.forEach { try { it.unregisterCallback(npCb) } catch (e: Exception) {} }
+        npCtrls.clear()
+        list?.forEach { try { it.registerCallback(npCb, ui); npCtrls.add(it) } catch (e: Exception) {} }
+        refreshNow()
+    }
+
+    private fun npStart() {
+        if (!term || !notifAllowed()) return
+        try {
+            val m = getSystemService(Context.MEDIA_SESSION_SERVICE) as android.media.session.MediaSessionManager
+            m.addOnActiveSessionsChangedListener(npListener, npCn(), ui)
+            watchSessions(m.getActiveSessions(npCn()))
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun npStop() {
+        try {
+            val m = getSystemService(Context.MEDIA_SESSION_SERVICE) as android.media.session.MediaSessionManager
+            m.removeOnActiveSessionsChangedListener(npListener)
+        } catch (e: Exception) {
+        }
+        npCtrls.forEach { try { it.unregisterCallback(npCb) } catch (e: Exception) {} }
+        npCtrls.clear()
+    }
+
+    /** 音楽が再生中（または一時停止中）のときだけ、曲名と操作の文字ボタンを出す */
+    private fun refreshNow() {
+        val box = npBox ?: return
+        box.removeAllViews()
+        val c = npCtrls.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
+            ?: npCtrls.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PAUSED }
+        val md = c?.metadata
+        val title = md?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+        if (c == null || title.isNullOrEmpty()) {
+            box.visibility = View.GONE
+            return
+        }
+        val artist = md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST)
+        val playing = c.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+        box.visibility = View.VISIBLE
+        box.addView(termLabel("now playing"), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(TextView(this).apply {
+            dot(13f)
+            setTextColor(T_GREEN)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            text = "♪ $title" + if (artist.isNullOrEmpty()) "" else " - $artist"
+            setPadding(0, dp(4), 0, dp(2))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun b(label: String, f: () -> Unit) = TextView(this).apply {
+            dot(17f)
+            setTextColor(T_GREEN)
+            text = label
+            setPadding(0, dp(8), dp(22), dp(8))
+            setOnClickListener { beep(); try { f() } catch (e: Exception) {} }
+        }
+        row.addView(b("[<<]") { c.transportControls.skipToPrevious() })
+        row.addView(b(if (playing) "[||]" else "[>]") { if (playing) c.transportControls.pause() else c.transportControls.play() })
+        row.addView(b("[>>]") { c.transportControls.skipToNext() })
+        box.addView(row)
+    }
 
     private fun notifAllowed() =
         android.provider.Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
@@ -2160,6 +2236,10 @@ class MainActivity : Activity() {
         notifBox = nb
         root.addView(nb, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
         refreshNotif()
+        val np = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        npBox = np
+        root.addView(np, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
+        refreshNow()
         val lsl = termLabel("ls -F")
         termLs = lsl
         root.addView(lsl, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
