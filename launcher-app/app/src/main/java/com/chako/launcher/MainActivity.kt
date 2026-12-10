@@ -2255,22 +2255,27 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         clockRow.addView(TextClock(this).apply {
-            format24Hour = "HH:mm"
-            format12Hour = "HH:mm"
-            dot(34f)
+            format24Hour = "yyyy-MM-dd EEE"
+            format12Hour = "yyyy-MM-dd EEE"
+            dot(17f)
             setTextColor(T_GREEN)
-            setPadding(dp(4), dp(8), dp(12), dp(8))
-            setOnClickListener { beep(); openClock() }
-            setOnLongClickListener { pickClockApp(); true }
+            setPadding(dp(2), dp(10), dp(14), dp(10))
+            setOnClickListener { beep(); showCalendar() }
         }, LinearLayout.LayoutParams(wrap, wrap))
         clockRow.addView(TextClock(this).apply {
-            format24Hour = "yyyy/MM/dd EEE"
-            format12Hour = "yyyy/MM/dd EEE"
-            dot(15f)
+            format24Hour = "HH:mm"
+            format12Hour = "HH:mm"
+            dot(17f)
             setTextColor(T_GREEN)
-            setPadding(dp(16), dp(14), dp(12), dp(14))
-            setOnClickListener { beep(); showCalendar() }
-        }, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(20) })
+            setPadding(dp(14), dp(10), dp(6), dp(10))
+            setOnClickListener { beep(); openClock() }
+            setOnLongClickListener { pickClockApp(); true }
+        }, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(8) })
+        clockRow.addView(TextView(this).apply {
+            text = "JST"
+            dot(17f)
+            setTextColor(T_GREEN)
+        }, LinearLayout.LayoutParams(wrap, wrap))
         root.addView(clockRow, LinearLayout.LayoutParams(match, wrap))
         root.addView(termLabel("tail notify"), LinearLayout.LayoutParams(match, wrap))
         val nb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2329,7 +2334,7 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 29) {
                 setTextCursorDrawable(GradientDrawable().apply {
                     setColor(T_GREEN)
-                    setSize(fw / 2, -1)
+                    setSize(fw * 3 / 4, -1)
                 })
             }
             isSingleLine = true
@@ -2391,6 +2396,36 @@ class MainActivity : Activity() {
         }
     }
 
+    /** ターミナル風のFキー: 枠なしの文字だけ。押すと緑地に黒文字へ反転 */
+    private fun buildTermFkeys() {
+        fbar.removeAllViews()
+        for (line in 0..1) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0..4) {
+                val i = line * 5 + c
+                val v = fkey(i)
+                row.addView(TextView(this).apply {
+                    text = "F${i + 1} " + if (v.isEmpty()) "-" else fLabel(v)
+                    dot(12f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                        intArrayOf(Color.BLACK, T_GREEN)))
+                    background = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(T_GREEN))
+                        addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+                    }
+                    setPadding(dp(3), dp(11), dp(3), dp(11))
+                    setOnClickListener { beep(); runF(i) }
+                    setOnLongClickListener { pickForF(i); true }
+                    isSoundEffectsEnabled = false
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            fbar.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
     private fun buildFkeys() {
         if (mac) {
             buildMacFkeys()
@@ -2398,6 +2433,10 @@ class MainActivity : Activity() {
         }
         if (win) {
             if (t31) buildW31Fkeys() else buildWinFkeys()
+            return
+        }
+        if (term) {
+            buildTermFkeys()
             return
         }
         fbar.removeAllViews()
