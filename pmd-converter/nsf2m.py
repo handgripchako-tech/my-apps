@@ -16,7 +16,7 @@ def pulse(r,c):
     duty=r[12+c]
     voice={2:1,1:2,3:2,0:3}[duty]
     vol=max(1,min(127,round(115+20*math.log10(v/15)/0.75)+TRIM['p']))
-    vol-=(4 if voice==2 else 0)+(2 if c==1 else 0)
+    vol-=(4 if voice==2 else 0)+(2 if c==1 else 0)-(3 if c==0 else 0)
     return (nib(midi(p,16)),vol,voice,None)
 def tri(r):
     return (nib(midi(r[7],32)),max(1,min(127,120+TRIM['tri'])),0,None) if r[6] else None
