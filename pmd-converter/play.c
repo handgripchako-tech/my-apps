@@ -16,7 +16,7 @@ static void cb(void*u){
   int tb=opna_timer_status(&timer)&2; pmd_opna_cb: ; work.driver_opna_interrupt(&work);
   if(tb){ double fa=key?((reg[0xa4]&7)<<8|reg[0xa0])*7987200.0/144/(1<<(21-((reg[0xa4]>>3)&7))):0;
     double f[3]={fa,0,0}; for(int c=0;c<2;c++){int tp=reg[c*2]|(reg[c*2+1]&15)<<8; f[c+1]=(!(reg[7]>>c&1)&&(reg[8+c]&15)&&tp)?7987200.0/64/tp:0;}
-    printf("%.2f %.2f %.2f\n",f[0],f[1],f[2]); ticks++; } }
+    int nz=!(reg[7]&32)&&(reg[10]&15); printf("%.2f %.2f %.2f %d\n",f[0],f[1],f[2],nz?reg[6]&31:0); ticks++; } }
 int main(){FILE*f=fopen("TENCHI06.M","rb");int n=fread(data,1,sizeof data,f);fclose(f);
   opna_reset(&opna);opna_adpcm_set_ram_256k(&opna.adpcm,ram);opna_timer_reset(&timer,&opna);ppz8_init(&ppz8,55467,0xa000);
   work.opna_writereg=wr;work.opna_readreg=rr;work.opna_status=st;work.opna=&timer;work.ppz8=&ppz8;work.ppz8_functbl=&ppz8_functbl;

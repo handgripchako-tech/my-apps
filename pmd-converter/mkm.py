@@ -31,8 +31,25 @@ nib=lambda p,off:((p//12-off)<<4)|(p%12)
 A=bytes((0xFC,201,0xFF,0))+emit([(a,b,b'',nib(p,1),118) for a,b,p,v in Q[2]])
 G=emit([(a,b,b'',nib(p,2),v) for a,b,p,v in Q[0]])
 H=emit([(a,b,b'',nib(p,2),v) for a,b,p,v in Q[1]])
-k=sorted(D); bit={'b':1,'s':2,'h':8}
-I=emit([(a,k[i+1] if i+1<len(k) else END,bytes((0xEB,bit[D[a]])),None,None) for i,a in enumerate(k)])
+def drums():
+    # NES noise -> SSG noise, tick by tick (needs no rhythm ROM)
+    seq=[]
+    for t in range(END):
+        f=min(N-1,int(round(t*F16/6))+1); v,p,_=st[f][3]
+        cur=(min(15,v+2),max(1,min(31,round(124800*NP[p]/1789773)))) if v else None
+        if seq and seq[-1][0]==cur and t!=LOOP_AT: seq[-1][2]+=1
+        else: seq.append([cur,t,1])
+    out=bytearray((0xED,0x38)); vol=nf=None
+    for cur,t,d in seq:
+        if t==LOOP_AT: out.append(0xF6); vol=nf=None
+        if cur:
+            if cur[0]!=vol: vol=cur[0]; out.extend((0xFD,vol))
+            if cur[1]!=nf: nf=cur[1]; out.extend((0xEE,nf))
+        while d:
+            x=min(255,d); out.extend((0x40 if cur else 0x0F,x)); d-=x
+    out.append(0x80); return out
+NP=[4,8,16,32,64,96,128,160,202,254,380,508,762,1016,2034,4068]
+I=drums()
 parts=[A,b'\x80',b'\x80',b'\x80',b'\x80',b'\x80',G,H,I,b'\x80',b'\x80']
 pos=0x1A; off=[]; body=bytearray()
 for p in parts: off.append(pos); body+=p; pos+=len(p)
