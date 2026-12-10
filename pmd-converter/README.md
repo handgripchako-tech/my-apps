@@ -11,9 +11,16 @@
       $S/libopna/{opna,opnaadpcm,opnadrum,opnafm,opnassg,opnassg-sinc-c,opnatimer}.c -lm
     ./play > ticks.txt && python3 cmp.py   # m.raw = 再生音 (s16le 55467Hz 2ch)
 
+## かんたん変換 (任意の曲)
+    python3 convert.py song.nsf <曲番号> out.M    # 曲番号は1から。out.wav に元の音も出る
+ループは loopfind.py がログから自動検出 (単体: `python3 loopfind.py d.log`)。
+合成ログと自作の小さな NSF で試験済み。実際のゲーム曲では未確認。
+バンク切り替え / 拡張音源の NSF は未対応。
+
 ## 現行版: nsf2m.py (v3)
     python3 nsf2m.py d.log <イントロのフレーム数> <ループのフレーム数> out.M
     # d.log は nsf2wav の LOG=1 出力 (末尾 2 列が矩形波の duty)。6曲目は 369 1473
+ループ長は `python3 nsf2m.py d.log auto out.M` でも自動。
 1フレーム=1ティックで音量・duty を保持。FM A=三角波, B/C=矩形波, SSG I=ノイズ。
 conv.py / mk.py / mml.py / mkm.py は旧版 (強弱が失われる)。
 
@@ -25,4 +32,4 @@ conv.py / mk.py / mml.py / mkm.py は旧版 (強弱が失われる)。
 - ドラムは SSG ノイズ。OPNA リズムは音源データのない再生ソフトで無音になるため使わない
 
 ## 次
-テンポとループの自動検出 → 任意の曲を指定して変換 → アプリ化 → PSF 読み込み、NSF/PSF 書き出し
+実曲でループ自動検出を確認 (6曲目は 369 / 1473 が目安) → アプリ化 → PSF 読み込み、NSF/PSF 書き出し

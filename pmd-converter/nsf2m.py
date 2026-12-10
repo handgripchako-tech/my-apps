@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
 """NSF register log -> PMD .M, one tick per NES frame (envelopes and duty kept).
-usage: nsf2m.py log intro_frames loop_frames out.M [solo: tri|p1|p2|noise]"""
+usage: nsf2m.py log intro_frames loop_frames out.M [solo: tri|p1|p2|noise]
+       nsf2m.py log auto out.M [solo]        (loop found by loopfind.py)"""
 import sys,math,struct
-log,intro,loop,out=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4]
-solo=sys.argv[5] if len(sys.argv)>5 else None
-END=intro+loop
-rows=[list(map(int,l.split())) for l in open(log)][:END]
+import loopfind
+log=sys.argv[1]
+rows=[list(map(int,l.split())) for l in open(log)]
+if sys.argv[2]=='auto':
+    found=loopfind.find(rows); rest=sys.argv[3:]
+    if found: intro,loop=found; print('loop: intro %d, length %d frames'%found)
+    else:                                  # one-shot song: cut the trailing silence
+        silent=(None,)*4; end=len(rows)
+        while end and loopfind.state(rows[end-1])==silent: end-=1
+        intro,loop=None,0; print('no loop: %d frames'%end)
+else:
+    intro,loop=int(sys.argv[2]),int(sys.argv[3]); rest=sys.argv[4:]
+out=rest[0]
+solo=rest[1] if len(rest)>1 else None
+END=end if intro is None else intro+loop
+rows=rows[:END]
 NP=[4,8,16,32,64,96,128,160,202,254,380,508,762,1016,2034,4068]
 TRIM={'tri':-9,'p':0,'noise':-2}   # level trim measured against the NES mix
 def midi(p,div): return round(69+12*math.log2(1789773/(div*(p+1))/440))
