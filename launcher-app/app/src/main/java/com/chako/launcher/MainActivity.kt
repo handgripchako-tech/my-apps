@@ -1057,6 +1057,44 @@ class MainActivity : Activity() {
     // ---------- Windows クラシック風の画面（デスクトップ＋タスクバー） ----------
 
     private var taskbarH = 0
+    private var treeBox: LinearLayout? = null
+
+    /** 左のツリー（アプリ／フォルダ／隠しアプリ／GAMES とその中の種類）。今いる場所を紺で反転 */
+    private fun buildTree() {
+        val box = treeBox ?: return
+        box.removeAllViews()
+        val c = cur
+        fun node(label: String, depth: Int, dir: String?, sel: Boolean) {
+            box.addView(TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(if (sel) Color.WHITE else Color.BLACK)
+                if (sel) setBackgroundColor(W_NAVY)
+                val ic = BitmapDrawable(resources, winFolder()).apply { setBounds(0, 0, dp(16), dp(16)) }
+                setCompoundDrawables(ic, null, null, null)
+                compoundDrawablePadding = dp(4)
+                setPadding(dp(4 + 10 * depth), dp(8), dp(2), dp(8))
+                setOnClickListener { beep(); enter(dir) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        node("アプリ", 0, null, c == null)
+        loadFolders().keys.sorted().forEach { node(it, 1, it, c == it) }
+        node("隠しアプリ", 1, HIDDEN, c == HIDDEN)
+        node("GAMES", 0, GAMES, c == GAMES)
+        if (c == GAMES || (c != null && c.startsWith(GAMEP))) {
+            try {
+                val gh = gameHidden()
+                val vis = gameList().filter { gameShowHidden || it.path !in gh }
+                vis.groupBy { gameTag(it) }.toSortedMap().forEach { (t, l) ->
+                    node("$t (${l.size})", 1, GAMEP + t, c == GAMEP + t)
+                }
+                if (vis.isNotEmpty()) node("全部 (${vis.size})", 1, GAMEP + "*", c == GAMEP + "*")
+            } catch (e: Exception) {
+            }
+        }
+    }
     private var winTitle: TextView? = null
     private var sideBar: View? = null
     private var sideScrim: View? = null
@@ -1144,7 +1182,20 @@ class MainActivity : Activity() {
             background = Bevel(Color.WHITE, false, dp(1))
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
-        body.addView(list, FrameLayout.LayoutParams(match, match))
+        // 左にフォルダのツリー、右にアイコン一覧（エクスプローラー風）
+        val tree = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        treeBox = tree
+        val treeScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setBackgroundColor(Color.WHITE)
+            addView(tree, FrameLayout.LayoutParams(match, wrap))
+        }
+        val split = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        split.addView(treeScroll, LinearLayout.LayoutParams(dp(104), match))
+        split.addView(View(this).apply { setBackgroundColor(0xFF808080.toInt()) }, LinearLayout.LayoutParams(dp(1), match))
+        split.addView(list, LinearLayout.LayoutParams(0, match, 1f))
+        body.addView(split, FrameLayout.LayoutParams(match, match))
         frame.addView(body, LinearLayout.LayoutParams(match, 0, 1f).apply { topMargin = dp(3) })
 
         // 右のバー（上=時刻・日付、下=Fキーに割り当てたアプリ）。普段は隠れていて、右端のつまみで出る
@@ -1638,7 +1689,7 @@ class MainActivity : Activity() {
             }
         }
         rows = out
-        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) 3 else if (win) 4 else 2
+        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) (if (win) 2 else 3) else if (win) 3 else 2
         adapter.notifyDataSetChanged()
         val name = when (cur) {
             null -> ""
@@ -1648,6 +1699,7 @@ class MainActivity : Activity() {
         }
         prompt.text = "A:\\$name>"
         winTitle?.text = if (name.isEmpty()) "アプリ" else name
+        if (win) buildTree()
     }
 
     private fun enter(dir: String?) {
