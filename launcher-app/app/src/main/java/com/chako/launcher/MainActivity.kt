@@ -446,10 +446,15 @@ class MainActivity : Activity() {
         super.onResume()
         ui.removeCallbacks(sysRun)
         ui.post(sysRun)
+        if (term) {
+            NotifService.onChange = { ui.post { refreshNotif() } }
+            refreshNotif()
+        }
         if (cur == GAMES) buildRows() // ファイルの許可から戻ったときなど
     }
 
     override fun onPause() {
+        NotifService.onChange = null
         ui.removeCallbacks(sysRun)
         super.onPause()
     }
@@ -844,6 +849,13 @@ class MainActivity : Activity() {
         t31 = theme == "w31"
         term = theme == "term"
         mac = theme == "mac"
+        // ステータスバーの色をテーマに合わせる
+        try {
+            window.statusBarColor = if (mac) Color.WHITE else if (term) Color.BLACK else window.statusBarColor
+            if (mac && Build.VERSION.SDK_INT >= 23)
+                window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        } catch (e: Exception) {
+        }
         initBeep()
         buildUi()
         if (savedInstanceState == null && !win && !term && !mac) showBoot()
@@ -1102,6 +1114,57 @@ class MainActivity : Activity() {
 
     private var taskbarH = 0
     private var termLs: TextView? = null
+    private var notifBox: LinearLayout? = null
+
+    private fun notifAllowed() =
+        android.provider.Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+            ?.contains(packageName) == true
+
+    /** 通知を最新4件まで、ログの行として並べる。押すとそのアプリの通知を開き、長押しで消す */
+    private fun refreshNotif() {
+        val box = notifBox ?: return
+        box.removeAllViews()
+        fun line(t: String, color: Int = 0xFF1FBF1F.toInt()) = TextView(this).apply {
+            dot(13f)
+            setTextColor(color)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            text = t
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        if (!notifAllowed()) {
+            box.addView(line("tail: 通知を読む許可がありません（タップで設定）", T_GREEN).apply {
+                setOnClickListener {
+                    beep()
+                    try { startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) } catch (e: Exception) {}
+                }
+            })
+            return
+        }
+        val now = synchronized(NotifService.items) { NotifService.items.take(4) }
+        if (now.isEmpty()) {
+            box.addView(line("(新しい通知はありません)"))
+            return
+        }
+        val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.JAPAN)
+        for (n0 in now) {
+            val name = try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(n0.pkg, 0)).toString()
+            } catch (e: Exception) { n0.pkg }
+            box.addView(line("${fmt.format(java.util.Date(n0.time))} [$name] ${n0.text}").apply {
+                setOnClickListener {
+                    beep()
+                    try { (tag as? NotifService.Item)?.open?.send() } catch (e: Exception) {}
+                }
+                setOnLongClickListener {
+                    beep()
+                    (tag as? NotifService.Item)?.let { n -> NotifService.dismiss(n.key) }
+                    true
+                }
+                tag = n0
+            })
+        }
+    }
     private var termHist: TextView? = null
     private val hist = ArrayList<String>()
 
@@ -2092,6 +2155,11 @@ class MainActivity : Activity() {
             setOnClickListener { beep(); showCalendar() }
         }, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(20) })
         root.addView(clockRow, LinearLayout.LayoutParams(match, wrap))
+        root.addView(termLabel("tail notify"), LinearLayout.LayoutParams(match, wrap))
+        val nb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        notifBox = nb
+        root.addView(nb, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
+        refreshNotif()
         val lsl = termLabel("ls -F")
         termLs = lsl
         root.addView(lsl, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
