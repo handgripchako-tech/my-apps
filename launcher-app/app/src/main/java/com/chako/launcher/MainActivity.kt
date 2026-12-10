@@ -1348,7 +1348,7 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    /** スタートメニュー（Fキーの割り当て、カレンダー、時計、隠しアプリ、システム情報、表示の切り替え） */
+    /** スタートメニュー（プログラム、設定、実行、カレンダー、時計、隠しアプリ、システム情報、表示の切り替え） */
     private fun startMenu() {
         beep()
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1356,11 +1356,19 @@ class MainActivity : Activity() {
         val d = Dialog(this)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val items = ArrayList<Pair<String, (() -> Unit)?>>()
-        for (i in 0 until FKEYS) {
-            val v = fkey(i)
-            if (v.isNotEmpty()) items.add("F${i + 1}  ${fLabel(v)}" to { runF(i) })
-        }
-        if (items.isNotEmpty()) items.add("" to null)
+        items.add("プログラム" to {
+            val hid = hiddenSet()
+            val l = all.filter { it.pkg !in hid }
+            pcMenu("プログラム", l.map { it.label }) { launch(l[it]) }
+        })
+        items.add("設定" to {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (e: Exception) { }
+        })
+        items.add("ファイル名を指定して実行..." to {
+            search.requestFocus()
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(search, 0)
+        })
+        items.add("" to null)
         items.add("カレンダー" to { showCalendar() })
         items.add("時計・アラーム" to { openClock() })
         items.add("隠しアプリ" to { enter(HIDDEN) })
