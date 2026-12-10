@@ -147,7 +147,11 @@ class MainActivity : Activity() {
 
     // ---------- テーマ（"98"=PC98風 / "win"=Windows クラシック風。長押しメニューで切り替え） ----------
 
-    private var win = false
+    private var theme = "98"
+    private var win = false   // Windows系（95風・3.1風）の見た目
+    private var t31 = false   // Windows 3.1風
+    private var term = false  // ターミナル風
+    private val T_GREEN = 0xFF33FF33.toInt()
     private val W_TEAL = 0xFF008080.toInt()
     private val W_GRAY = 0xFFC0C0C0.toInt()
     private val W_NAVY = 0xFF000080.toInt()
@@ -448,7 +452,8 @@ class MainActivity : Activity() {
     private lateinit var titleBar: TextView
 
     private fun setTitleText() {
-        titleBar.text = " CHAKO-98 HOME  Ver$VER  SND:" + if (beepOn()) "ON" else "OFF"
+        titleBar.text = if (term) "chako@home ~ Ver$VER  snd:" + (if (beepOn()) "on" else "off")
+        else " CHAKO-98 HOME  Ver$VER  SND:" + if (beepOn()) "ON" else "OFF"
     }
 
     private val adapter = object : BaseAdapter() {
@@ -466,9 +471,9 @@ class MainActivity : Activity() {
             val tv = cell.getChildAt(1) as TextView
             val r = rows[position]
             // ドラッグ中、指の下にある行（落とせる相手）を青地で光らせる（8色のうちの青）
-            if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = pressBg()
-            tv.text = r.text
-            val bmp = when (r.kind) {
+            if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = if (term) tPress() else pressBg()
+            tv.text = if (term && r.kind == 0) "> " + r.text else r.text
+            val bmp = if (term) null else when (r.kind) {
                 0 -> r.app?.let { pixelIcon(it) }
                 1, 2, 5 -> folderIcon
                 else -> null
@@ -477,7 +482,7 @@ class MainActivity : Activity() {
                 icon.setImageDrawable(pixelDrawable(bmp))
                 icon.visibility = View.VISIBLE
             } else {
-                icon.visibility = View.INVISIBLE // 文字の位置をそろえる
+                icon.visibility = if (term) View.GONE else View.INVISIBLE // 文字の位置をそろえる
             }
             val base = when (r.kind) {
                 1, 2, 5 -> C_YELLOW
@@ -487,7 +492,12 @@ class MainActivity : Activity() {
                 6 -> if (r.game != null && !Launch.installed(this@MainActivity, gamePlayer(r.game))) C_CYAN else C_WHITE
                 else -> C_WHITE
             }
-            tv.setTextColor(revColors(base))
+            val tb = if (term) when (base) {
+                C_WHITE -> T_GREEN
+                C_YELLOW -> 0xFF55AAFF.toInt()
+                else -> base
+            } else base
+            tv.setTextColor(revColors(tb))
             return cell
         }
     }
@@ -624,7 +634,7 @@ class MainActivity : Activity() {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
-        val ch = when (kind) { 3 -> "+"; 4 -> "…"; 7 -> "↻"; 8 -> "⌕"; 9 -> "!"; 10 -> "TEL"; else -> "?" }
+        val ch = when (kind) { 3 -> "+"; 4 -> "…"; 7 -> "↻"; 8 -> "⌕"; 9 -> "!"; 10 -> "TEL"; 11 -> ""; else -> "?" }
         if (ch.length > 1) p.textSize = s * 0.28f
         c.drawText(ch, s / 2f, s / 2f + p.textSize * 0.35f, p)
         b
@@ -771,6 +781,11 @@ class MainActivity : Activity() {
         paint.isAntiAlias = false
     }
 
+    private fun tPress() = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(T_GREEN))
+        addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+    }
+
     // 押している間は白地に黒文字（反転表示）
     private fun pressBg() = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(Color.WHITE))
@@ -811,10 +826,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        win = prefs.getString("theme", "98") == "win"
+        theme = prefs.getString("theme", "98") ?: "98"
+        win = theme == "win" || theme == "w31"
+        t31 = theme == "w31"
+        term = theme == "term"
         initBeep()
         buildUi()
-        if (savedInstanceState == null && !win) showBoot()
+        if (savedInstanceState == null && !win && !term) showBoot()
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -879,6 +897,14 @@ class MainActivity : Activity() {
     // ---------- 画面 ----------
 
     private fun buildUi() {
+        if (term) {
+            buildTermUi()
+            return
+        }
+        if (t31) {
+            buildW31Ui()
+            return
+        }
         if (win) {
             buildWinUi()
             return
@@ -1348,13 +1374,7 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    /** スタートメニュー（プログラム、設定、実行、カレンダー、時計、隠しアプリ、システム情報、表示の切り替え） */
-    private fun startMenu() {
-        beep()
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-        val match = ViewGroup.LayoutParams.MATCH_PARENT
-        val d = Dialog(this)
-        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    private fun startItems(): ArrayList<Pair<String, (() -> Unit)?>> {
         val items = ArrayList<Pair<String, (() -> Unit)?>>()
         items.add("プログラム" to {
             val hid = hiddenSet()
@@ -1375,6 +1395,17 @@ class MainActivity : Activity() {
         items.add("システム情報" to { sysDialog() })
         items.add("" to null)
         items.add("表示の切り替え..." to { themeMenu() })
+        return items
+    }
+
+    /** スタートメニュー（プログラム、設定、実行、カレンダー、時計、隠しアプリ、システム情報、表示の切り替え） */
+    private fun startMenu() {
+        beep()
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val items = startItems()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
             text = "CHAKO HOME  Ver$VER"
@@ -1441,20 +1472,341 @@ class MainActivity : Activity() {
 
     /** タイトル／タスクバー／スタートの長押しで出る、表示の切り替えメニュー */
     private fun themeMenu() {
-        val items = listOf(
-            "ピッ音: " + if (beepOn()) "ON → OFFにする" else "OFF → ONにする",
-            if (win) "PC98風に切り替える" else "Windows風に切り替える"
-        )
+        val names = listOf("98" to "PC98風", "win" to "Windows風", "w31" to "Windows 3.1風", "term" to "ターミナル風")
+        val items = ArrayList<String>()
+        items.add("ピッ音: " + if (beepOn()) "ON → OFFにする" else "OFF → ONにする")
+        names.forEach { (k, n) -> items.add((if (theme == k) "● " else "○ ") + n) }
         pcMenu("表示の切り替え", items) { w ->
-            when (w) {
-                0 -> {
-                    prefs.edit().putBoolean("beep", !beepOn()).apply()
-                    setTitleText()
-                    beep()
-                }
-                1 -> switchTheme(if (win) "98" else "win")
+            if (w == 0) {
+                prefs.edit().putBoolean("beep", !beepOn()).apply()
+                setTitleText()
+                beep()
+            } else if (names[w - 1].first != theme) {
+                switchTheme(names[w - 1].first)
             }
         }
+    }
+
+    // ---------- Windows 3.1風（プログラムマネージャ） ----------
+
+    private fun flat(fill: Int) = GradientDrawable().apply {
+        setColor(fill)
+        setStroke(dp(1), Color.BLACK)
+    }
+
+    private fun fileMenu() {
+        val fl = startItems().filter { it.second != null }
+        pcMenu("ファイル", fl.map { it.first }) { w -> fl[w].second?.invoke() }
+    }
+
+    private fun windowMenu() {
+        val names = ArrayList<String>()
+        val dirs = ArrayList<String?>()
+        names.add("アプリ"); dirs.add(null)
+        loadFolders().keys.sorted().forEach { names.add(it); dirs.add(it) }
+        names.add("隠しアプリ"); dirs.add(HIDDEN)
+        names.add("GAMES"); dirs.add(GAMES)
+        pcMenu("ウィンドウ", names) { enter(dirs[it]) }
+    }
+
+    private fun buildW31Ui() {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFA0A0A0.toInt())
+        }
+        titleBar = TextView(this)
+        setTitleText()
+        sysInfo = TextView(this)
+        prompt = TextView(this)
+        fbar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        list = GridView(this).apply {
+            numColumns = 4
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            selector = ColorDrawable(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            verticalSpacing = dp(2)
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            clipToPadding = false
+            adapter = this@MainActivity.adapter
+            setOnItemClickListener { _, _, pos, _ -> onRowClick(rows[pos]) }
+            setOnItemLongClickListener { _, v, pos, _ -> startRowDrag(v, pos); true }
+            setOnDragListener { _, e -> onGridDrag(e) }
+        }
+
+        // プログラムマネージャの窓
+        val pm = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = flat(W_GRAY)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val tr = FrameLayout(this).apply { setBackgroundColor(W_NAVY) }
+        tr.addView(TextView(this).apply {
+            text = "プログラム マネージャ"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }, FrameLayout.LayoutParams(match, dp(30)))
+        tr.addView(TextView(this).apply { // 左のコントロールボックス（押すと表示の切り替え）
+            text = "─"
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = flat(W_GRAY)
+            setOnClickListener { beep(); themeMenu() }
+        }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.START))
+        tr.addView(TextView(this).apply { // 右の▲（一つ戻る）
+            text = "▲"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = flat(W_GRAY)
+            setOnClickListener { beep(); onBackPressed() }
+        }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.END))
+        pm.addView(tr, LinearLayout.LayoutParams(match, wrap))
+
+        // メニューバー
+        val mb = LinearLayout(this).apply { setBackgroundColor(Color.WHITE) }
+        fun mi(label: String, f: () -> Unit) = TextView(this).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(selFg())
+            background = selBg()
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            setOnClickListener { beep(); f() }
+        }
+        mb.addView(mi("ファイル(F)") { fileMenu() })
+        mb.addView(mi("オプション(O)") { themeMenu() })
+        mb.addView(mi("ウィンドウ(W)") { windowMenu() })
+        mb.addView(mi("ヘルプ(H)") { Toast.makeText(this, "CHAKO HOME  Ver$VER", Toast.LENGTH_SHORT).show() })
+        pm.addView(mb, LinearLayout.LayoutParams(match, wrap))
+        pm.addView(View(this).apply { setBackgroundColor(Color.BLACK) }, LinearLayout.LayoutParams(match, dp(1)))
+
+        // 作業領域の中に、グループの窓
+        val ws = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
+        val cw = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = flat(W_GRAY)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        winTitle = TextView(this).apply {
+            text = "アプリ"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setBackgroundColor(W_NAVY)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(4), dp(5), dp(4), dp(5))
+        }
+        cw.addView(winTitle, LinearLayout.LayoutParams(match, wrap))
+        val gb = FrameLayout(this).apply { background = flat(Color.WHITE) }
+        gb.addView(list, FrameLayout.LayoutParams(match, match))
+        cw.addView(gb, LinearLayout.LayoutParams(match, 0, 1f))
+        ws.addView(cw, FrameLayout.LayoutParams(match, match).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+        pm.addView(ws, LinearLayout.LayoutParams(match, 0, 1f))
+        root.addView(pm, LinearLayout.LayoutParams(match, 0, 1f).apply { setMargins(dp(6), dp(6), dp(6), dp(2)) })
+
+        // 机の上に並ぶ「最小化アイコン」＝Fキーのアプリ
+        root.addView(fbar, LinearLayout.LayoutParams(match, wrap).apply { setMargins(dp(6), 0, dp(6), 0) })
+
+        // コマンド行
+        val cmd = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(6))
+        }
+        cmd.addView(TextView(this).apply {
+            text = "実行:"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+        }, LinearLayout.LayoutParams(wrap, wrap).apply { marginEnd = dp(6) })
+        search = mkSearch(Color.BLACK, 0xFF707070.toInt(), flat(Color.WHITE), 14f, "検索 / ? で質問")
+        cmd.addView(search, LinearLayout.LayoutParams(0, wrap, 1f))
+        root.addView(cmd, LinearLayout.LayoutParams(match, wrap))
+        quiet(root)
+        setContentView(root)
+    }
+
+    private fun mkSearch(fg: Int, hintFg: Int, bg: Drawable, sp: Float, hintText: String) = EditText(this).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        setTextColor(fg)
+        setHintTextColor(hintFg)
+        background = bg
+        isSingleLine = true
+        imeOptions = EditorInfo.IME_ACTION_GO
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        hint = hintText
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) = buildRows()
+        })
+        setOnEditorActionListener { _, _, _ ->
+            onEnter()
+            true
+        }
+    }
+
+    private fun buildW31Fkeys() {
+        fbar.removeAllViews()
+        val icon = dp(32)
+        for (line in 0..1) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0..4) {
+                val i = line * 5 + c
+                val v = fkey(i)
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(2), dp(4), dp(2), dp(3))
+                    background = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(0x55000080))
+                        addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+                    }
+                    setOnClickListener { beep(); runF(i) }
+                    setOnLongClickListener { pickForF(i); true }
+                }
+                val bmp = when {
+                    v.isEmpty() -> null
+                    v == DIAL -> winGeneric(10)
+                    else -> all.firstOrNull { it.pkg == v }?.let { winIcon(it) } ?: winGeneric(0)
+                }
+                cell.addView(ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    if (bmp != null) setImageBitmap(bmp) else setImageBitmap(winGeneric(11))
+                }, LinearLayout.LayoutParams(icon, icon))
+                cell.addView(TextView(this).apply {
+                    text = if (v.isEmpty()) "F${i + 1}" else fLabel(v)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                    setTextColor(if (v.isEmpty()) 0xFF505050.toInt() else Color.BLACK)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                quiet(cell)
+                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            fbar.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    // ---------- ターミナル風（黒地に緑の文字） ----------
+
+    private fun buildTermUi() {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(10), dp(8), dp(10), dp(4))
+        }
+        titleBar = TextView(this).apply {
+            dot(14f)
+            setTextColor(T_GREEN)
+            setOnLongClickListener { themeMenu(); true } // 長押しで表示の切り替え
+        }
+        setTitleText()
+        root.addView(titleBar, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(4) })
+        sysInfo = TextView(this).apply {
+            dot(13f)
+            setTextColor(T_GREEN)
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        root.addView(sysInfo, LinearLayout.LayoutParams(match, wrap))
+
+        // 時刻（押すと時計アプリ）と日付（押すとカレンダー）。離して置く
+        val clockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        clockRow.addView(TextClock(this).apply {
+            format24Hour = "HH:mm"
+            format12Hour = "HH:mm"
+            dot(34f)
+            setTextColor(T_GREEN)
+            setPadding(dp(4), dp(8), dp(12), dp(8))
+            setOnClickListener { beep(); openClock() }
+            setOnLongClickListener { pickClockApp(); true }
+        }, LinearLayout.LayoutParams(wrap, wrap))
+        clockRow.addView(TextClock(this).apply {
+            format24Hour = "yyyy/MM/dd EEE"
+            format12Hour = "yyyy/MM/dd EEE"
+            dot(15f)
+            setTextColor(T_GREEN)
+            setPadding(dp(16), dp(14), dp(12), dp(14))
+            setOnClickListener { beep(); showCalendar() }
+        }, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(20) })
+        root.addView(clockRow, LinearLayout.LayoutParams(match, wrap))
+        root.addView(View(this).apply { setBackgroundColor(T_GREEN) }, LinearLayout.LayoutParams(match, dp(1)).apply { bottomMargin = dp(4) })
+
+        list = GridView(this).apply {
+            numColumns = 2
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            selector = ColorDrawable(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            adapter = this@MainActivity.adapter
+            setOnItemClickListener { _, _, pos, _ -> onRowClick(rows[pos]) }
+            setOnItemLongClickListener { _, v, pos, _ -> startRowDrag(v, pos); true }
+            setOnDragListener { _, e -> onGridDrag(e) }
+        }
+        root.addView(list, LinearLayout.LayoutParams(match, 0, 1f))
+        list.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
+            if (b - t != ob - ot) adapter.notifyDataSetChanged()
+        }
+        root.addView(View(this).apply { setBackgroundColor(T_GREEN) }, LinearLayout.LayoutParams(match, dp(1)).apply { topMargin = dp(2) })
+
+        // コマンド行
+        val cmd = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        prompt = TextView(this).apply {
+            dot(15f)
+            setTextColor(T_GREEN)
+        }
+        cmd.addView(prompt, LinearLayout.LayoutParams(wrap, wrap))
+        val fw = fpx(17f).toInt()
+        search = EditText(this).apply {
+            dot(17f)
+            setTextColor(T_GREEN)
+            background = null
+            if (Build.VERSION.SDK_INT >= 29) {
+                setTextCursorDrawable(GradientDrawable().apply {
+                    setColor(T_GREEN)
+                    setSize(fw / 2, -1)
+                })
+            }
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setPadding(dp(6), dp(6), dp(4), dp(6))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) = buildRows()
+            })
+            hint = " ? で質問"
+            setHintTextColor(0xFF1F9F1F.toInt())
+            setOnEditorActionListener { _, _, _ ->
+                onEnter()
+                true
+            }
+        }
+        cmd.addView(search, LinearLayout.LayoutParams(0, wrap, 1f))
+        root.addView(cmd, LinearLayout.LayoutParams(match, wrap))
+
+        // Fキー（98風と同じ2段×5）
+        fbar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(fbar, LinearLayout.LayoutParams(match, wrap))
+        quiet(root)
+        setContentView(root)
     }
 
     /** 右のバーに、Fキーに割り当てたアプリを縦に並べる（空きは押すと割り当て画面） */
@@ -1493,7 +1845,7 @@ class MainActivity : Activity() {
 
     private fun buildFkeys() {
         if (win) {
-            buildWinFkeys()
+            if (t31) buildW31Fkeys() else buildWinFkeys()
             return
         }
         fbar.removeAllViews()
@@ -1697,7 +2049,7 @@ class MainActivity : Activity() {
             }
         }
         rows = out
-        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) (if (win) 2 else 3) else if (win) 3 else 2
+        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) (if (t31) 3 else if (win) 2 else 3) else if (t31) 4 else if (win) 3 else 2
         adapter.notifyDataSetChanged()
         val name = when (cur) {
             null -> ""
@@ -1707,6 +2059,7 @@ class MainActivity : Activity() {
         }
         prompt.text = "A:\\$name>"
         winTitle?.text = if (name.isEmpty()) "アプリ" else name
+        if (term) prompt.text = "chako@home:~" + (if (name.isEmpty()) "" else "/" + name.lowercase()) + "\$"
         if (win) buildTree()
     }
 
