@@ -11,7 +11,13 @@
       $S/libopna/{opna,opnaadpcm,opnadrum,opnafm,opnassg,opnassg-sinc-c,opnatimer}.c -lm
     ./play > ticks.txt && python3 cmp.py   # m.raw = 再生音 (s16le 55467Hz 2ch)
 
-## 現状
+## 現行版: nsf2m.py (v3)
+    python3 nsf2m.py d.log <イントロのフレーム数> <ループのフレーム数> out.M
+    # d.log は nsf2wav の LOG=1 出力 (末尾 2 列が矩形波の duty)。6曲目は 369 1473
+1フレーム=1ティックで音量・duty を保持。FM A=三角波, B/C=矩形波, SSG I=ノイズ。
+conv.py / mk.py / mml.py / mkm.py は旧版 (強弱が失われる)。
+
+## 旧版のメモ
 - 「天地を喰らうII」6曲目で、A/G/H の音程が全ティック一致
 - まだ曲固定の値: テンポ (F16)、ループ (LOOP/LOOP_AT/END)、TimerB、ファイル名
 - 割り当て: 矩形波=SSG G,H / 三角波=FM A / ノイズ=SSG I のノイズ (ROM不要)

@@ -91,7 +91,7 @@ int main(int argc,char**argv){
   for(int a=0x4000;a<0x4014;a++)apu_w(a,0);apu_w(0x4015,15);A=song;X=0;Y=0;P=0x24;call(init);
   static int16_t buf[SR*200];int n=0,last=0;double hp=0,prev=0,seq=0;int q=0;
   for(int fr=0;fr<maxs*60;fr++){call(play);
- if(getenv("LOG")){for(int c=0;c<4;c++){int on=ch[c].len>0,vl=c==2?(ch[c].lin?15:0):vol(c);if(c<2&&(ch[c].period<8||target(c)>0x7ff))on=0;if(!on)vl=0;fprintf(stderr,"%d %d %d ",vl,c==3?R[14]&15:ch[c].period,trig>>c&1);}fprintf(stderr,"%d\n",dmcstart);trig=0;}
+ if(getenv("LOG")){for(int c=0;c<4;c++){int on=ch[c].len>0,vl=c==2?(ch[c].lin?15:0):vol(c);if(c<2&&(ch[c].period<8||target(c)>0x7ff))on=0;if(!on)vl=0;fprintf(stderr,"%d %d %d ",vl,c==3?R[14]&15:ch[c].period,trig>>c&1);} fprintf(stderr,"%d %d ",R[0]>>6,R[4]>>6);fprintf(stderr,"%d\n",dmcstart);trig=0;}
     for(int i=0;i<SR/60;i++){seq+=240.0/SR;if(seq>=1){seq-=1;quarter();if(q&1)half();q++;}
       int au=0;double s=sample(&au);hp=0.996*(hp+s-prev);prev=s;int v=hp*40000;buf[n++]=v>32767?32767:v<-32768?-32768:v;if(au)last=n;}
     if(n-last>SR*2)break;}
