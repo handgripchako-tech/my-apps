@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""One command: NSF -> PMD .M (+ reference wav of the NES sound).
-usage: convert.py song.nsf track out.M      (track counts from 1)"""
+"""One command: NSF -> PMD .M or MIDI (+ reference wav of the NES sound).
+usage: convert.py song.nsf track out.M|out.mid      (track counts from 1)"""
 import sys,os,subprocess,tempfile
 here=os.path.dirname(os.path.abspath(__file__))
 nsf,track,out=sys.argv[1],int(sys.argv[2]),sys.argv[3]
@@ -14,4 +14,5 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(['gcc','-O2','-w','-o',exe,os.path.join(here,'nsf2wav.c'),'-lm'],check=True)
     with open(log,'w') as e:
         subprocess.run([exe,nsf,str(track-1),'190',os.path.splitext(out)[0]+'.wav'],env=dict(os.environ,LOG='1'),stderr=e,check=True)
-    subprocess.run([sys.executable,os.path.join(here,'nsf2m.py'),log,'auto',out],check=True)
+    args=[os.path.join(here,'nsf2mid.py'),log,out] if out.lower().endswith(('.mid','.midi')) else [os.path.join(here,'nsf2m.py'),log,'auto',out]
+    subprocess.run([sys.executable,*args],check=True)
