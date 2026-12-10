@@ -1196,6 +1196,29 @@ class MainActivity : Activity() {
         android.provider.Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
             ?.contains(packageName) == true
 
+    /** 通知の「開く」動作を送る。だめならそのアプリを普通に起動する */
+    private fun openNotif(n: NotifService.Item) {
+        try {
+            val pi = n.open
+            if (pi != null) {
+                var opt: Bundle? = null
+                if (Build.VERSION.SDK_INT >= 34) {
+                    opt = android.app.ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                        .toBundle()
+                }
+                pi.send(this, 0, null, null, null, null, opt)
+                return
+            }
+        } catch (e: Exception) {
+        }
+        try {
+            packageManager.getLaunchIntentForPackage(n.pkg)?.let { startActivity(it) }
+        } catch (e: Exception) {
+            Toast.makeText(this, "開けませんでした", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /** 通知を最新4件まで、ログの行として並べる。押すとそのアプリの通知を開き、長押しで消す */
     private fun refreshNotif() {
         val box = notifBox ?: return
@@ -1230,7 +1253,7 @@ class MainActivity : Activity() {
             box.addView(line("${fmt.format(java.util.Date(n0.time))} [$name] ${n0.text}").apply {
                 setOnClickListener {
                     beep()
-                    try { (tag as? NotifService.Item)?.open?.send() } catch (e: Exception) {}
+                    (tag as? NotifService.Item)?.let { n -> openNotif(n) }
                 }
                 setOnLongClickListener {
                     beep()
