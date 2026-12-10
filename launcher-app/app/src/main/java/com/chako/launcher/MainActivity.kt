@@ -1196,6 +1196,24 @@ class MainActivity : Activity() {
         android.provider.Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
             ?.contains(packageName) == true
 
+    /** カラー絵文字はログから浮くので、文字にするか消す（✅→[OK]、❌→[NG]） */
+    private fun plainText(t: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < t.length) {
+            val cp = t.codePointAt(i)
+            i += Character.charCount(cp)
+            when {
+                cp == 0x2705 || cp == 0x2714 -> sb.append("[OK]")
+                cp == 0x274C || cp == 0x2716 -> sb.append("[NG]")
+                cp == 0x26A0 -> sb.append("[!]")
+                cp == 0xFE0F || cp == 0x200D || cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF || cp in 0x2B00..0x2BFF -> {}
+                else -> sb.appendCodePoint(cp)
+            }
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
     /** 通知の「開く」動作を送る。だめならそのアプリを普通に起動する */
     private fun openNotif(n: NotifService.Item) {
         try {
@@ -1250,7 +1268,7 @@ class MainActivity : Activity() {
             val name = try {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(n0.pkg, 0)).toString()
             } catch (e: Exception) { n0.pkg }
-            box.addView(line("${fmt.format(java.util.Date(n0.time))} [$name] ${n0.text}").apply {
+            box.addView(line("${fmt.format(java.util.Date(n0.time))} [$name] ${plainText(n0.text)}").apply {
                 setOnClickListener {
                     beep()
                     (tag as? NotifService.Item)?.let { n -> openNotif(n) }
