@@ -13,7 +13,7 @@
 
 ## かんたん変換 (任意の曲)
     python3 convert.py song.nsf <曲番号> out.M    # 曲番号は1から。out.wav に元の音も出る
-出力名を `.mid` にすると MIDI (nsf2mid.py、ループは1回分 + loopStart/loopEnd マーカー、ノイズはGMドラム)。
+出力名を `.mid` にすると GS 音源向け MIDI (nsf2mid.py、矩形波=Square、三角波=Sine Wave、ループは1回分 + loopStart/loopEnd マーカー、ノイズはGMドラム)。
 ループは loopfind.py がログから自動検出 (単体: `python3 loopfind.py d.log`)。
 合成ログと自作の小さな NSF で試験済み。実際のゲーム曲では未確認。
 バンク切り替え / 拡張音源の NSF は未対応。
