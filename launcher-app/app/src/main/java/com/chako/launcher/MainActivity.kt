@@ -1176,14 +1176,14 @@ class MainActivity : Activity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             text = "♪ $title" + if (artist.isNullOrEmpty()) "" else " - $artist"
-            setPadding(0, dp(4), 0, dp(2))
+            setPadding(0, dp(2), 0, dp(1))
         })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun b(label: String, f: () -> Unit) = TextView(this).apply {
             dot(17f)
             setTextColor(T_GREEN)
             text = label
-            setPadding(0, dp(8), dp(22), dp(8))
+            setPadding(0, dp(5), dp(22), dp(5))
             setOnClickListener { beep(); try { f() } catch (e: Exception) {} }
         }
         row.addView(b("[<<]") { c.transportControls.skipToPrevious() })
@@ -1244,10 +1244,10 @@ class MainActivity : Activity() {
         fun line(t: String, color: Int = 0xFF1FBF1F.toInt()) = TextView(this).apply {
             dot(13f)
             setTextColor(color)
-            maxLines = 2
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             text = t
-            setPadding(0, dp(5), 0, dp(5))
+            setPadding(0, dp(3), 0, dp(3))
         }
         if (!notifAllowed()) {
             box.addView(line("tail: 通知を読む許可がありません（タップで設定）", T_GREEN).apply {
@@ -1258,7 +1258,7 @@ class MainActivity : Activity() {
             })
             return
         }
-        val now = synchronized(NotifService.items) { NotifService.items.take(4) }
+        val now = synchronized(NotifService.items) { NotifService.items.take(3) }
         if (now.isEmpty()) {
             box.addView(line("(新しい通知はありません)"))
             return
