@@ -15,7 +15,8 @@
     python3 convert.py song.nsf <曲番号> out.M    # 曲番号は1から。out.wav に元の音も出る
 出力名を `.mid` にすると GS 音源向け MIDI (nsf2mid.py、矩形波=Square、三角波=Sine Wave、ループは1回分 + loopStart/loopEnd マーカー、ノイズはGMドラム)。
 ループは loopfind.py がログから自動検出 (単体: `python3 loopfind.py d.log`)。
-合成ログと自作の小さな NSF で試験済み。実際のゲーム曲では未確認。
+テンポの端数による周回ごとの±1フレームの揺れは許容。「天地を喰らうII」で 1〜10曲目のループ検出を確認
+(6曲目は 370 / 1473。.M の A/B/C の音程は NES と全ティック一致)。
 バンク切り替え / 拡張音源の NSF は未対応。
 
 ## 現行版: nsf2m.py (v3)
@@ -33,4 +34,4 @@ conv.py / mk.py / mml.py / mkm.py は旧版 (強弱が失われる)。
 - ドラムは SSG ノイズ。OPNA リズムは音源データのない再生ソフトで無音になるため使わない
 
 ## 次
-実曲でループ自動検出を確認 (6曲目は 369 / 1473 が目安) → アプリ化 → PSF 読み込み、NSF/PSF 書き出し
+v3 / MIDI の聴き比べ → アプリ化 → PSF 読み込み、NSF/PSF 書き出し
