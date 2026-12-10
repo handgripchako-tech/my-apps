@@ -19,6 +19,7 @@ import android.graphics.Canvas
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -156,6 +157,7 @@ class MainActivity : Activity() {
     private var win = false   // Windows系（95風・3.1風）の見た目
     private var t31 = false   // Windows 3.1風
     private var term = false  // ターミナル風
+    private var mac = false   // 昔のMac風
     private val T_GREEN = 0xFF33FF33.toInt()
     private val W_TEAL = 0xFF008080.toInt()
     private val W_GRAY = 0xFFC0C0C0.toInt()
@@ -205,7 +207,7 @@ class MainActivity : Activity() {
     }
 
     private fun selBg() = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(W_NAVY))
+        addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(if (mac) Color.BLACK else W_NAVY))
         addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
     }
 
@@ -389,7 +391,7 @@ class MainActivity : Activity() {
     private lateinit var sysInfo: TextView
     private val sysRun = object : Runnable {
         override fun run() {
-            if (win) return
+            if (win || mac) return
             updateSys()
             updateHoliday()
             ui.postDelayed(this, 30000)
@@ -469,6 +471,7 @@ class MainActivity : Activity() {
         override fun getItemViewType(position: Int) = if (rows[position].kind == 6) 1 else 0
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             if (rows[position].kind == 6) return thumbCell(rows[position], position, convertView)
+            if (mac) return macCell(rows[position], position, convertView)
             if (win) return winCell(rows[position], position, convertView)
             val cell = (convertView as? LinearLayout) ?: makeRowCell()
             cell.minimumHeight = rowH()
@@ -578,8 +581,8 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
         }
         val g = r.game!!
-        if (position == dragOver) cell.setBackgroundColor(if (win) 0xFFA0B8FF.toInt() else C_BLUE)
-        else cell.background = if (win) StateListDrawable().apply {
+        if (position == dragOver) cell.setBackgroundColor(if (win || mac) 0xFFA0B8FF.toInt() else C_BLUE)
+        else cell.background = if (win || mac) StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(0x440000A0))
             addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
         } else pressBg()
@@ -590,7 +593,7 @@ class MainActivity : Activity() {
         img.setImageDrawable(pixelDrawable(thumbOf(g) ?: placeholder(gameTag(g))))
         tv.text = gameTitle(g)
         val base = if (!Launch.installed(this, gamePlayer(g))) C_CYAN else C_WHITE
-        tv.setTextColor(if (win) ColorStateList.valueOf(if (base == C_CYAN) 0xFF808080.toInt() else Color.BLACK) else revColors(base))
+        tv.setTextColor(if (win || mac) ColorStateList.valueOf(if (base == C_CYAN) 0xFF808080.toInt() else Color.BLACK) else revColors(base))
         return cell
     }
 
@@ -840,9 +843,10 @@ class MainActivity : Activity() {
         win = theme == "win" || theme == "w31"
         t31 = theme == "w31"
         term = theme == "term"
+        mac = theme == "mac"
         initBeep()
         buildUi()
-        if (savedInstanceState == null && !win && !term) showBoot()
+        if (savedInstanceState == null && !win && !term && !mac) showBoot()
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -907,6 +911,10 @@ class MainActivity : Activity() {
     // ---------- 画面 ----------
 
     private fun buildUi() {
+        if (mac) {
+            buildMacUi()
+            return
+        }
         if (term) {
             buildTermUi()
             return
@@ -1503,7 +1511,7 @@ class MainActivity : Activity() {
 
     /** タイトル／タスクバー／スタートの長押しで出る、表示の切り替えメニュー */
     private fun themeMenu() {
-        val names = listOf("98" to "PC98風", "win" to "Windows風", "w31" to "Windows 3.1風", "term" to "ターミナル風")
+        val names = listOf("98" to "PC98風", "win" to "Windows風", "w31" to "Windows 3.1風", "term" to "ターミナル風", "mac" to "昔のMac風")
         val items = ArrayList<String>()
         items.add("ピッ音: " + if (beepOn()) "ON → OFFにする" else "OFF → ONにする")
         names.forEach { (k, n) -> items.add((if (theme == k) "● " else "○ ") + n) }
@@ -1525,9 +1533,9 @@ class MainActivity : Activity() {
         setStroke(dp(1), Color.BLACK)
     }
 
-    private fun fileMenu() {
+    private fun fileMenu(title: String = "ファイル") {
         val fl = startItems().filter { it.second != null }
-        pcMenu("ファイル", fl.map { it.first }) { w -> fl[w].second?.invoke() }
+        pcMenu(title, fl.map { it.first }) { w -> fl[w].second?.invoke() }
     }
 
     private fun windowMenu() {
@@ -1727,6 +1735,314 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- 昔のMac風（System 7 / 漢字Talk。白黒・ドット絵） ----------
+
+    private var macInfo: TextView? = null
+    private val macCache = LruCache<String, Bitmap>(150)
+    private val macMisc = HashMap<String, Bitmap>()
+
+    private fun macBtn() = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), Color.BLACK) })
+        addState(intArrayOf(), flat(Color.WHITE))
+    }
+
+    /** 机の模様（白黒の市松＝50%の灰色） */
+    private fun macDesk(): Drawable {
+        val b = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        b.setPixel(0, 0, Color.BLACK); b.setPixel(1, 1, Color.BLACK)
+        b.setPixel(1, 0, Color.WHITE); b.setPixel(0, 1, Color.WHITE)
+        return BitmapDrawable(resources, b).apply {
+            setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            paint.isFilterBitmap = false
+        }
+    }
+
+    /** タイトルバーの横縞 */
+    private fun macStripes(): Drawable {
+        val b = Bitmap.createBitmap(1, 4, Bitmap.Config.ARGB_8888)
+        b.setPixel(0, 0, Color.BLACK); b.setPixel(0, 1, Color.BLACK)
+        b.setPixel(0, 2, Color.WHITE); b.setPixel(0, 3, Color.WHITE)
+        return BitmapDrawable(resources, b).apply {
+            setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            paint.isFilterBitmap = false
+        }
+    }
+
+    /** アプリの絵を 32x32 の白黒（ディザ＋黒い縁取り）にする */
+    private fun macIcon(app: App): Bitmap? {
+        macCache.get(app.pkg)?.let { return it }
+        return try {
+            val d = packageManager.getActivityIcon(app.cn)
+            val big = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            d.setBounds(0, 0, 32, 32)
+            d.draw(Canvas(big))
+            val out = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
+            fun solid(x: Int, y: Int) = x in 0..31 && y in 0..31 && Color.alpha(big.getPixel(x, y)) > 100
+            for (y in 0 until 32) for (x in 0 until 32) {
+                if (solid(x, y)) {
+                    val px = big.getPixel(x, y)
+                    val lum = (0.3f * Color.red(px) + 0.59f * Color.green(px) + 0.11f * Color.blue(px)) / 255f * 16f
+                    out.setPixel(x, y, if (lum > bayer[(y and 3) * 4 + (x and 3)]) Color.WHITE else Color.BLACK)
+                } else if (solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1)) {
+                    out.setPixel(x, y, Color.BLACK)
+                }
+            }
+            big.recycle()
+            macCache.put(app.pkg, out)
+            out
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun macFolder(): Bitmap = macMisc.getOrPut("folder") {
+        val b = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        for (x in 2..29) for (y in 8..27) {
+            val edge = x == 2 || x == 29 || y == 8 || y == 27
+            b.setPixel(x, y, if (edge) Color.BLACK else Color.WHITE)
+        }
+        for (x in 2..12) b.setPixel(x, 5, Color.BLACK)
+        for (y in 5..8) { b.setPixel(2, y, Color.BLACK); b.setPixel(12, y, Color.BLACK) }
+        for (x in 3..28) for (y in 20..26) if ((x + y) % 2 == 0) b.setPixel(x, y, Color.BLACK)
+        b
+    }
+
+    private fun macDoc(kind: Int): Bitmap = macMisc.getOrPut("doc$kind") {
+        val b = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        for (x in 7..24) for (y in 3..28) {
+            val edge = x == 7 || x == 24 || y == 3 || y == 28
+            b.setPixel(x, y, if (edge) Color.BLACK else Color.WHITE)
+        }
+        val ch = when (kind) { 3 -> "+"; 4 -> "…"; 7 -> "↻"; 8 -> "⌕"; 9 -> "!"; 10 -> "TEL"; 11, 0 -> ""; else -> "?" }
+        if (ch.isNotEmpty()) {
+            val p = Paint().apply {
+                isAntiAlias = false
+                color = Color.BLACK
+                textSize = if (ch.length > 1) 9f else 16f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            Canvas(b).drawText(ch, 16f, 20f, p)
+        }
+        b
+    }
+
+    private fun macCell(r: Row, position: Int, convertView: View?): View {
+        val sz = 32 * maxOf(1, dp(46) / 32)
+        val cell = (convertView as? LinearLayout) ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(2), dp(8), dp(2), dp(4))
+            isSoundEffectsEnabled = false
+            addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_XY },
+                LinearLayout.LayoutParams(sz, sz))
+            addView(TextView(this@MainActivity).apply {
+                dot(13f)
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(selFg())
+                background = selBg()
+                isDuplicateParentStateEnabled = true // 押している間は名前が白黒反転
+                setPadding(dp(4), dp(1), dp(4), dp(1))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
+        }
+        cell.minimumHeight = dp(96)
+        val icon = cell.getChildAt(0) as ImageView
+        val tv = cell.getChildAt(1) as TextView
+        if (position == dragOver) cell.setBackgroundColor(0xFFC0C0C0.toInt()) else cell.background = null
+        tv.text = r.text.replace("[", "").replace("]", "")
+        val bmp = when (r.kind) {
+            0 -> r.app?.let { macIcon(it) } ?: macDoc(0)
+            1, 2, 5 -> macFolder()
+            else -> macDoc(r.kind)
+        }
+        icon.setImageDrawable(pixelDrawable(bmp))
+        return cell
+    }
+
+    private fun macFileMenu() {
+        val items = listOf<Pair<String, () -> Unit>>(
+            "新規フォルダ" to { promptNewDir() },
+            "ひとつ上へ" to { onBackPressed() },
+            "場所を移動..." to { windowMenu() },
+            "検索..." to {
+                search.requestFocus()
+                (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(search, 0)
+            }
+        )
+        pcMenu("ファイル", items.map { it.first }) { items[it].second() }
+    }
+
+    private fun macSpecialMenu() {
+        val items = listOf<Pair<String, () -> Unit>>(
+            "隠しアプリ" to { enter(HIDDEN) },
+            "システム情報" to { sysDialog() },
+            "バージョン情報..." to { Toast.makeText(this, "CHAKO HOME  Ver$VER", Toast.LENGTH_SHORT).show() }
+        )
+        pcMenu("特別", items.map { it.first }) { items[it].second() }
+    }
+
+    private fun buildMacUi() {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = macDesk()
+        }
+        titleBar = TextView(this)
+        setTitleText()
+        sysInfo = TextView(this)
+        prompt = TextView(this)
+        fbar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // メニューバー（◆ ファイル 表示 特別 ……… 時刻）
+        val mb = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.WHITE)
+        }
+        fun mi(label: String, f: () -> Unit) = TextView(this).apply {
+            text = label
+            dot(15f)
+            setTextColor(selFg())
+            background = selBg()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { beep(); f() }
+        }
+        mb.addView(mi("◆") { fileMenu("◆") })
+        mb.addView(mi("ファイル") { macFileMenu() })
+        mb.addView(mi("表示") { themeMenu() })
+        mb.addView(mi("特別") { macSpecialMenu() })
+        mb.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        mb.addView(TextClock(this).apply {
+            format24Hour = "H:mm"
+            format12Hour = "H:mm"
+            dot(15f)
+            setTextColor(selFg())
+            background = selBg()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { beep(); openClock() }
+            setOnLongClickListener { pickClockApp(); true }
+        }, LinearLayout.LayoutParams(wrap, wrap))
+        root.addView(mb, LinearLayout.LayoutParams(match, wrap))
+        root.addView(View(this).apply { setBackgroundColor(Color.BLACK) }, LinearLayout.LayoutParams(match, dp(2)))
+
+        list = GridView(this).apply {
+            numColumns = 3
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            selector = ColorDrawable(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            verticalSpacing = dp(2)
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            clipToPadding = false
+            adapter = this@MainActivity.adapter
+            setOnItemClickListener { _, _, pos, _ -> onRowClick(rows[pos]) }
+            setOnItemLongClickListener { _, v, pos, _ -> startRowDrag(v, pos); true }
+            setOnDragListener { _, e -> onGridDrag(e) }
+        }
+
+        // 窓（影つき。タイトルは横縞、左に閉じるボックス＝一つ戻る、右にズームボックス＝最初に戻る）
+        val shell = FrameLayout(this)
+        shell.addView(View(this).apply { setBackgroundColor(Color.BLACK) },
+            FrameLayout.LayoutParams(match, match).apply { setMargins(dp(4), dp(4), 0, 0) })
+        val mw = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = flat(Color.WHITE)
+        }
+        shell.addView(mw, FrameLayout.LayoutParams(match, match).apply { setMargins(0, 0, dp(4), dp(4)) })
+        val tr = FrameLayout(this).apply { background = macStripes() }
+        winTitle = TextView(this).apply {
+            text = "アプリ"
+            dot(14f)
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(2), dp(12), dp(2))
+        }
+        tr.addView(winTitle, FrameLayout.LayoutParams(wrap, match, Gravity.CENTER))
+        tr.addView(View(this).apply {
+            background = flat(Color.WHITE)
+            setOnClickListener { beep(); onBackPressed() }
+        }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(8) })
+        tr.addView(View(this).apply {
+            background = flat(Color.WHITE)
+            setOnClickListener { beep(); enter(null) }
+        }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(8) })
+        mw.addView(tr, LinearLayout.LayoutParams(match, dp(28)))
+        mw.addView(View(this).apply { setBackgroundColor(Color.BLACK) }, LinearLayout.LayoutParams(match, dp(1)))
+        macInfo = TextView(this).apply {
+            dot(12f)
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+        }
+        mw.addView(macInfo, LinearLayout.LayoutParams(match, wrap))
+        mw.addView(View(this).apply { setBackgroundColor(Color.BLACK) }, LinearLayout.LayoutParams(match, dp(1)))
+        mw.addView(list, LinearLayout.LayoutParams(match, 0, 1f))
+        root.addView(shell, LinearLayout.LayoutParams(match, 0, 1f).apply { setMargins(dp(8), dp(10), dp(8), dp(4)) })
+
+        // 机の上のアイコン＝Fキーのアプリ
+        root.addView(fbar, LinearLayout.LayoutParams(match, wrap).apply { setMargins(dp(8), 0, dp(8), 0) })
+
+        // コマンド行
+        val cmd = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+        }
+        search = mkSearch(Color.BLACK, 0xFF707070.toInt(), flat(Color.WHITE), 14f, "検索 / ? で質問")
+        cmd.addView(search, LinearLayout.LayoutParams(0, wrap, 1f))
+        root.addView(cmd, LinearLayout.LayoutParams(match, wrap))
+        quiet(root)
+        setContentView(root)
+    }
+
+    private fun buildMacFkeys() {
+        fbar.removeAllViews()
+        val icon = 32 * maxOf(1, dp(30) / 32)
+        for (line in 0..1) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0..4) {
+                val i = line * 5 + c
+                val v = fkey(i)
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(2), dp(4), dp(2), dp(2))
+                    setOnClickListener { beep(); runF(i) }
+                    setOnLongClickListener { pickForF(i); true }
+                }
+                val bmp = when {
+                    v.isEmpty() -> macDoc(11)
+                    v == DIAL -> macDoc(10)
+                    else -> all.firstOrNull { it.pkg == v }?.let { macIcon(it) } ?: macDoc(0)
+                }
+                cell.addView(ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    setImageDrawable(pixelDrawable(bmp))
+                }, LinearLayout.LayoutParams(icon, icon))
+                cell.addView(TextView(this).apply {
+                    text = if (v.isEmpty()) "F${i + 1}" else fLabel(v)
+                    dot(11f)
+                    setTextColor(Color.BLACK)
+                    setBackgroundColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(3), 0, dp(3), 0)
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+                quiet(cell)
+                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            fbar.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
     // ---------- ターミナル風（黒地に緑の文字） ----------
 
     private fun buildTermUi() {
@@ -1887,6 +2203,10 @@ class MainActivity : Activity() {
     }
 
     private fun buildFkeys() {
+        if (mac) {
+            buildMacFkeys()
+            return
+        }
         if (win) {
             if (t31) buildW31Fkeys() else buildWinFkeys()
             return
@@ -2022,6 +2342,7 @@ class MainActivity : Activity() {
                 all = l
                 pixCache.evictAll()
                 winCache.evictAll()
+                macCache.evictAll()
                 buildRows()
                 buildFkeys()
             }
@@ -2092,7 +2413,7 @@ class MainActivity : Activity() {
             }
         }
         rows = out
-        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) (if (t31) 3 else if (win) 2 else 3) else if (t31) 4 else if (win) 3 else 2
+        if (::list.isInitialized) list.numColumns = if (out.any { it.kind == 6 }) (if (t31) 3 else if (win || mac) 2 else 3) else if (t31) 4 else if (win || mac) 3 else 2
         adapter.notifyDataSetChanged()
         val name = when (cur) {
             null -> ""
@@ -2107,6 +2428,7 @@ class MainActivity : Activity() {
             prompt.text = "chako@home:~$sub\$"
             termLs?.text = "chako@home:~$sub\$ ls -F"
         }
+        macInfo?.text = "${out.size} 個の項目"
         if (win) buildTree()
     }
 
@@ -2975,7 +3297,10 @@ class MainActivity : Activity() {
                 setColor(Color.TRANSPARENT)
                 setStroke(dp(1), C_WHITE)
             }
-            if (win) {
+            if (mac) {
+                background = flat(Color.WHITE)
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+            } else if (win) {
                 background = Bevel(W_GRAY, true, dp(1))
                 setPadding(dp(4), dp(4), dp(4), dp(4))
             } else {
@@ -2998,12 +3323,13 @@ class MainActivity : Activity() {
                 setTextColor(Color.BLACK)
                 setBackgroundColor(C_WHITE)
                 setPadding(dp(4), dp(2), dp(4), dp(2))
+                if (mac) gravity = Gravity.CENTER
             }
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(4) })
-        if (win) {
-            val holder = FrameLayout(this).apply { setBackgroundColor(if (light) W_GRAY else Color.BLACK) }
+        if (win || mac) {
+            val holder = FrameLayout(this).apply { setBackgroundColor(if (light) (if (mac) Color.WHITE else W_GRAY) else Color.BLACK) }
             holder.addView(body, FrameLayout.LayoutParams(match, wrap))
             box.addView(holder, LinearLayout.LayoutParams(match, wrap))
         } else {
@@ -3024,7 +3350,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-        val d = pcFrame(title, lv, win)
+        val d = pcFrame(title, lv, win || mac)
         lv.adapter = object : BaseAdapter() {
             override fun getCount() = items.size
             override fun getItem(position: Int) = items[position]
@@ -3035,8 +3361,8 @@ class MainActivity : Activity() {
                     setPadding(dp(8), dp(10), dp(8), dp(10))
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(if (win) selFg() else revColors(C_WHITE))
-                    background = if (win) selBg() else pressBg()
+                    setTextColor(if (win || mac) selFg() else revColors(C_WHITE))
+                    background = if (win || mac) selBg() else pressBg()
                     isSoundEffectsEnabled = false
                 }
                 t.text = items[position]
@@ -3058,9 +3384,9 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val et = EditText(this).apply {
             uiFont(if (win) 15f else 17f)
-            setTextColor(if (win) Color.BLACK else C_WHITE)
-            setHintTextColor(if (win) 0xFF707070.toInt() else C_CYAN)
-            background = if (win) Bevel(Color.WHITE, false, dp(1)) else GradientDrawable().apply {
+            setTextColor(if (win || mac) Color.BLACK else C_WHITE)
+            setHintTextColor(if (win || mac) 0xFF707070.toInt() else C_CYAN)
+            background = if (mac) flat(Color.WHITE) else if (win) Bevel(Color.WHITE, false, dp(1)) else GradientDrawable().apply {
                 setColor(Color.BLACK)
                 setStroke(dp(1), C_WHITE)
             }
@@ -3071,14 +3397,14 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         col.addView(et, LinearLayout.LayoutParams(match, wrap))
-        val d = pcFrame(title, col, win)
+        val d = pcFrame(title, col, win || mac)
         fun btn(label: String, f: () -> Unit) = TextView(this).apply {
-            this.text = if (win) label else "[$label]"
+            this.text = if (win || mac) label else "[$label]"
             uiFont(if (win) 15f else 17f)
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(12), dp(8), dp(12))
-            setTextColor(if (win) ColorStateList.valueOf(Color.BLACK) else revColors(C_YELLOW))
-            background = if (win) btnBg() else pressBg()
+            setTextColor(if (win) ColorStateList.valueOf(Color.BLACK) else if (mac) selFg() else revColors(C_YELLOW))
+            background = if (win) btnBg() else if (mac) macBtn() else pressBg()
             setOnClickListener {
                 beep()
                 f()
