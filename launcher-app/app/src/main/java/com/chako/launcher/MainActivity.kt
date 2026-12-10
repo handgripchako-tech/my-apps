@@ -132,6 +132,11 @@ class MainActivity : Activity() {
 
     /** ドット風の文字にする（フォント・整数倍サイズ・ギザギザのまま＝アンチエイリアスなし） */
     private fun TextView.dot(sp: Float) {
+        if (term) { // ターミナル風は等幅フォント
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * 0.9f)
+            return
+        }
         typeface = pc98
         setTextSize(TypedValue.COMPLEX_UNIT_PX, fpx(sp))
         paintFlags = paintFlags and Paint.ANTI_ALIAS_FLAG.inv() and Paint.SUBPIXEL_TEXT_FLAG.inv()
@@ -472,7 +477,12 @@ class MainActivity : Activity() {
             val r = rows[position]
             // ドラッグ中、指の下にある行（落とせる相手）を青地で光らせる（8色のうちの青）
             if (position == dragOver) cell.setBackgroundColor(C_BLUE) else cell.background = if (term) tPress() else pressBg()
-            tv.text = if (term && r.kind == 0) "> " + r.text else r.text
+            tv.text = if (term) when (r.kind) {
+                0 -> r.text + "*"
+                1, 4, 5 -> r.text.replace("[", "").replace("]", "") + "/"
+                2 -> "../"
+                else -> r.text
+            } else r.text
             val bmp = if (term) null else when (r.kind) {
                 0 -> r.app?.let { pixelIcon(it) }
                 1, 2, 5 -> folderIcon
@@ -1083,6 +1093,27 @@ class MainActivity : Activity() {
     // ---------- Windows クラシック風の画面（デスクトップ＋タスクバー） ----------
 
     private var taskbarH = 0
+    private var termLs: TextView? = null
+    private var termHist: TextView? = null
+    private val hist = ArrayList<String>()
+
+    private fun termLabel(cmd: String) = TextView(this).apply {
+        dot(13f)
+        setTextColor(0xFF1FBF1F.toInt())
+        text = "chako@home:~\$ " + cmd
+    }
+
+    /** 押したり打ったりしたものを、コマンドとして履歴に流す（最新3つ） */
+    private fun termEcho(cmd: String) {
+        if (cmd.isEmpty()) return
+        hist.add(cmd)
+        while (hist.size > 3) hist.removeAt(0)
+        refreshHist()
+    }
+
+    private fun refreshHist() {
+        termHist?.text = hist.joinToString("\n") { "chako@home:~\$ " + it }
+    }
     private var treeBox: LinearLayout? = null
 
     /** 左のツリー（アプリ／フォルダ／隠しアプリ／GAMES とその中の種類）。今いる場所を紺で反転 */
@@ -1712,7 +1743,8 @@ class MainActivity : Activity() {
             setOnLongClickListener { themeMenu(); true } // 長押しで表示の切り替え
         }
         setTitleText()
-        root.addView(titleBar, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(4) })
+        root.addView(titleBar, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(6) })
+        root.addView(termLabel("neofetch"), LinearLayout.LayoutParams(match, wrap))
         sysInfo = TextView(this).apply {
             dot(13f)
             setTextColor(T_GREEN)
@@ -1721,6 +1753,7 @@ class MainActivity : Activity() {
         root.addView(sysInfo, LinearLayout.LayoutParams(match, wrap))
 
         // 時刻（押すと時計アプリ）と日付（押すとカレンダー）。離して置く
+        root.addView(termLabel("date"), LinearLayout.LayoutParams(match, wrap))
         val clockRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1743,7 +1776,9 @@ class MainActivity : Activity() {
             setOnClickListener { beep(); showCalendar() }
         }, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(20) })
         root.addView(clockRow, LinearLayout.LayoutParams(match, wrap))
-        root.addView(View(this).apply { setBackgroundColor(T_GREEN) }, LinearLayout.LayoutParams(match, dp(1)).apply { bottomMargin = dp(4) })
+        val lsl = termLabel("ls -F")
+        termLs = lsl
+        root.addView(lsl, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
 
         list = GridView(this).apply {
             numColumns = 2
@@ -1760,7 +1795,15 @@ class MainActivity : Activity() {
         list.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
             if (b - t != ob - ot) adapter.notifyDataSetChanged()
         }
-        root.addView(View(this).apply { setBackgroundColor(T_GREEN) }, LinearLayout.LayoutParams(match, dp(1)).apply { topMargin = dp(2) })
+        val th = TextView(this).apply {
+            dot(13f)
+            setTextColor(0xFF1FBF1F.toInt())
+            maxLines = 3
+            setPadding(0, dp(4), 0, dp(2))
+        }
+        termHist = th
+        refreshHist()
+        root.addView(th, LinearLayout.LayoutParams(match, wrap))
 
         // コマンド行
         val cmd = LinearLayout(this).apply {
@@ -2059,7 +2102,11 @@ class MainActivity : Activity() {
         }
         prompt.text = "A:\\$name>"
         winTitle?.text = if (name.isEmpty()) "アプリ" else name
-        if (term) prompt.text = "chako@home:~" + (if (name.isEmpty()) "" else "/" + name.lowercase()) + "\$"
+        if (term) {
+            val sub = if (name.isEmpty()) "" else "/" + name.lowercase()
+            prompt.text = "chako@home:~$sub\$"
+            termLs?.text = "chako@home:~$sub\$ ls -F"
+        }
         if (win) buildTree()
     }
 
@@ -2073,6 +2120,12 @@ class MainActivity : Activity() {
 
     private fun onRowClick(r: Row) {
         beep()
+        if (term) termEcho(when (r.kind) {
+            0 -> "./" + r.text
+            1, 4, 5 -> "cd " + r.text.replace("[", "").replace("]", "")
+            2 -> "cd .."
+            else -> r.text
+        })
         when (r.kind) {
             0 -> r.app?.let { launch(it) }
             1, 4, 5 -> enter(r.dir)
@@ -2210,6 +2263,7 @@ class MainActivity : Activity() {
     private fun onEnter() {
         val t = search.text.toString().trim()
         if (t.isEmpty()) return
+        if (term) termEcho(t)
         if (t.startsWith("?") || t.startsWith("？")) {
             ask(t.substring(1).trim())
             return
