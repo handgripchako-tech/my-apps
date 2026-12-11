@@ -1340,13 +1340,13 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
 
   String _measKey = '';
 
-  final Map<String, double> _refCache = {}; // リストID → サーバーが返した基準(一番小さい音量)
+  final Map<String, double> _refCache = {}; // リストID:曲数 → サーバーが返した基準(一番小さい音量)
 
   Future<void> _refreshRef(Item it, PList pl, double l) async {
     try {
       final j = await api.gainInfo(it, pl.id, 6, it.isPhone ? l : null);
       final r = j == null ? null : j['ref'];
-      if (r is num && r != 0) _refCache[pl.id] = r.toDouble();
+      if (r is num && r != 0) _refCache['${pl.id}:${pl.items.length}'] = r.toDouble();
     } catch (_) {}
   }
 
@@ -1365,7 +1365,8 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         final v = lu(x);
         if (v != null && v < ref) ref = v;
       }
-      final c = _refCache[pl.id];
+      // 全曲の音量が端末にそろっていれば端末の値だけで決める (外した曲の古い基準を使わない)
+      final c = allLocal ? null : _refCache['${pl.id}:${pl.items.length}'];
       if (c != null && c < ref) ref = c;
       return max(-30.0, min(0.0, ref - l));
     }
@@ -1383,6 +1384,20 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       if (v != null && v < ref) ref = v;
     }
     return max(-30.0, min(0.0, ref - l));
+  }
+
+  // 画面に出す基準の対象: 再生中のリスト (停止中は表示中のリスト)
+  PList get normPl => _pl(playU == null ? null : playPl) ?? curPl;
+
+  // 音量が分かっている曲を、小さい順に並べる (先頭が基準の曲)
+  List<MapEntry<Item, double>> quietest(PList pl) {
+    final l = <MapEntry<Item, double>>[];
+    for (final x in pl.items) {
+      final v = x.isPhone ? x.l : off.localLufs(x);
+      if (v != null) l.add(MapEntry(x, v));
+    }
+    l.sort((a, b) => a.value.compareTo(b.value));
+    return l;
   }
 
   void _prepNext() {
@@ -2703,9 +2718,74 @@ class _HomePageState extends State<HomePage> {
             Expanded(child: StatCell('ノーマライズ', h.S.norm, h.toggleNorm)),
           ],
         ),
+        if (h.S.norm) _normRef(),
         const SizedBox(height: 6),
         StatCell('スペアナ', h.S.viz, h.toggleViz),
       ],
+    );
+  }
+
+  // ノーマライズがどの曲に合わせているか。押すと小さい順の一覧
+  Widget _normRef() {
+    final pl = h.normPl;
+    final q = h.quietest(pl);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _showQuiet(pl),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            const Text('音量の基準: ', style: kMutS),
+            Expanded(
+              child: Text(q.isEmpty ? '未測定' : q.first.key.t,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: kCyan, fontFamily: kMono, fontSize: 12)),
+            ),
+            const Text(' ▶', style: kMutS),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showQuiet(PList pl) {
+    final q = h.quietest(pl);
+    final rest = pl.items.length - q.length;
+    return showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: kBg,
+        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
+        title: Text('${pl.name}: 音の小さい曲', style: kTitle),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (q.isEmpty) const Text('まだ測定できた曲がありません', style: kMutS),
+              for (var i = 0; i < q.length && i < 10; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                      i == 0
+                          ? '1. ${q[i].key.t}\n   ← 今の基準'
+                          : '${i + 1}. ${q[i].key.t}\n   これが基準なら全体が +${(q[i].value - q.first.value).toStringAsFixed(1)}dB',
+                      style: TextStyle(
+                          color: i == 0 ? kCyan : kTxt, fontFamily: kMono, fontSize: 13)),
+                ),
+              if (rest > 0) Text('音量が端末に記録されていない $rest 曲は除く', style: kMutS),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('閉じる', style: TextStyle(color: kMut, fontFamily: kMono)),
+          ),
+        ],
+      ),
     );
   }
 
