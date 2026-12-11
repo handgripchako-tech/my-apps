@@ -16,7 +16,8 @@ enum class Player(val label: String, val pkg: String, val color: Int) {
     NP2("PC-98", "com.chako.np2", 0xFF5B6770.toInt()),
     MSX("MSX", "com.chako.msx_app", 0xFF2A6FDB.toInt()),
     PSP("PSP", "jp.chako.psp", 0xFF1D3F72.toInt()),
-    WINLATOR("Winlator", "com.winlator.cn", 0xFF1F8A70.toInt());
+    WINLATOR("Winlator", "com.winlator.cn", 0xFF1F8A70.toInt()),
+    ARMBAT("Armbat", "dev.armbat", 0xFF8A5A1F.toInt());
 }
 
 /** 見つけたゲームの種類（表示用）と、標準の起動先 */
@@ -30,7 +31,8 @@ enum class Kind(val label: String, val player: Player, val tag: String) {
     PC98("PC-98", Player.NP2, "98"),
     MSX("MSX", Player.MSX, "MSX"),
     PSP("PSP", Player.PSP, "PSP"),
-    WINDOWS("Windows", Player.WINLATOR, "WIN");
+    WINDOWS("Windows", Player.WINLATOR, "WIN"),
+    ARMBAT("32bitアプリ", Player.ARMBAT, "32B");
 }
 
 data class Game(val path: String, val title: String, val kind: Kind)
@@ -234,6 +236,15 @@ object Launch {
                     .setClassName(p.pkg, "org.ppsspp.ppsspp.PpssppActivity")
                     .setData(android.net.Uri.fromFile(f))
             }
+            // Armbat のホーム画面ショートカットと同じ呼び方（launch にパッケージ名）
+            Player.ARMBAT -> {
+                val name = c.packageManager.getPackageArchiveInfo(g.path, 0)?.packageName
+                    ?: return "APK を読めません"
+                Intent(Intent.ACTION_MAIN)
+                    .setClassName(p.pkg, "dev.armbat.MainActivity")
+                    .putExtra("launch", name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             // ウディタはまだ直接起動の入口が無いので、アプリを開くだけ
             Player.WOLF -> c.packageManager.getLaunchIntentForPackage(p.pkg)
                 ?: return "${p.label} を開けません"
@@ -286,6 +297,46 @@ object CncDdraw {
         } catch (e: Exception) {
             "cnc-ddraw を置けませんでした: ${e.message}"
         }
+    }
+}
+
+/** Armbat に入っている APK（/sdcard/armbat）。探し直さなくても毎回ここを見る */
+object ArmbatGames {
+    private val titles = HashMap<String, String>()
+
+    fun list(c: Context): List<Game> {
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "armbat")
+        val apks = dir.listFiles { f -> f.isFile && f.name.endsWith(".apk", true) } ?: return emptyList()
+        return apks.map { f -> Game(f.path, titles.getOrPut(f.path + f.lastModified()) { label(c, f) }, Kind.ARMBAT) }
+    }
+
+    private fun label(c: Context, f: File): String = try {
+        val ai = c.packageManager.getPackageArchiveInfo(f.path, 0)!!.applicationInfo!!
+        ai.sourceDir = f.path
+        ai.publicSourceDir = f.path
+        c.packageManager.getApplicationLabel(ai).toString()
+    } catch (e: Exception) {
+        f.nameWithoutExtension
+    }
+
+    /** APK のアイコンを 16:9 の黒地の中央に置いた画像（サムネの元）。作れなければ null */
+    fun iconImage(c: Context, apk: File, outDir: File): File? = try {
+        val out = File(outDir, "apkicon-${apk.name}-${apk.lastModified()}.png")
+        if (!out.exists()) {
+            val ai = c.packageManager.getPackageArchiveInfo(apk.path, 0)!!.applicationInfo!!
+            ai.sourceDir = apk.path
+            ai.publicSourceDir = apk.path
+            val icon = c.packageManager.getApplicationIcon(ai)
+            val b = android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888)
+            val cv = android.graphics.Canvas(b)
+            cv.drawColor(0xFF000000.toInt())
+            icon.setBounds(80, 10, 240, 170)
+            icon.draw(cv)
+            out.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        out
+    } catch (e: Exception) {
+        null
     }
 }
 

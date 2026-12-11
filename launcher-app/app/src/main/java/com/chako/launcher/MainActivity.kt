@@ -539,7 +539,7 @@ class MainActivity : Activity() {
             thumbPool.execute {
                 try {
                     val over = prefs.getString("gthumb:" + g.path, null)?.let { File(it) }?.takeIf { it.isFile }
-                    val src = over ?: Thumbs.auto(g.path)
+                    val src = over ?: if (g.kind == Kind.ARMBAT) ArmbatGames.iconImage(this, File(g.path), thumbDir) else Thumbs.auto(g.path)
                     if (src != null) {
                         val key = java.security.MessageDigest.getInstance("MD5")
                             .digest((src.path + src.lastModified() + "s4" + thumbStyle()).toByteArray()).joinToString("") { "%02x".format(it) }
@@ -3196,7 +3196,9 @@ class MainActivity : Activity() {
     private var gameScanning = false
     private var gameShowHidden = false
 
-    private fun gameList(): List<Game> {
+    private fun gameList(): List<Game> = scannedGames() + ArmbatGames.list(this)
+
+    private fun scannedGames(): List<Game> {
         games?.let { return it }
         val l = try {
             if (!gameCache.exists()) emptyList() else gameCache.readLines().mapNotNull {
@@ -3228,6 +3230,7 @@ class MainActivity : Activity() {
             Player.MSX -> "MSX"
             Player.PSP -> "PSP"
             Player.WINLATOR -> "WIN"
+            Player.ARMBAT -> "32B"
         }
     }
 
@@ -3301,7 +3304,8 @@ class MainActivity : Activity() {
                     }
                 }
                 0 -> {
-                    val ps = Player.values()
+                    // 32bitアプリ（APK）は Armbat 専用。ほかのゲームの候補には出さない
+                    val ps = Player.values().filter { (it == Player.ARMBAT) == (g.kind == Kind.ARMBAT) }
                     pcMenu("起動するアプリ", ps.map {
                         it.label + (if (it == g.kind.player) "（標準）" else "") +
                             (if (Launch.installed(this, it)) "" else "（未インストール）")
