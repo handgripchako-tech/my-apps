@@ -749,9 +749,14 @@ class GalleryAudioHandler extends asv.BaseAudioHandler with asv.SeekHandler {
   Future<void> stop() async {
     _idleTimer?.cancel();
     _idleTimer = null;
+    _idleStopped = true; // 停止直後の状態変化で通知を出し直さない
     await player.pause();
     await super.stop();
   }
+
+  // 履歴（最近使ったアプリ）から消したら、再生を止めて通知も消す
+  @override
+  Future<void> onTaskRemoved() => stop();
 }
 
 class GalleryApp extends StatelessWidget {
