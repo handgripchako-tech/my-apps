@@ -14,6 +14,24 @@ object Prefs {
         sp(c).edit().putStringSet("fav", s).apply()
     }
 
+    /** ペア（上のアプリ, 下のアプリ）。保存形式は "上|下" */
+    fun pairs(c: Context): List<Pair<String, String>> =
+        (sp(c).getStringSet("pairs", emptySet()) ?: emptySet()).mapNotNull {
+            val t = it.split("|"); if (t.size == 2) t[0] to t[1] else null
+        }
+
+    fun addPair(c: Context, a: String, b: String) {
+        val s = (sp(c).getStringSet("pairs", emptySet()) ?: emptySet()).toMutableSet()
+        s.add("$a|$b")
+        sp(c).edit().putStringSet("pairs", s).apply()
+    }
+
+    fun removePair(c: Context, a: String, b: String) {
+        val s = (sp(c).getStringSet("pairs", emptySet()) ?: emptySet()).toMutableSet()
+        s.remove("$a|$b")
+        sp(c).edit().putStringSet("pairs", s).apply()
+    }
+
     fun mode(c: Context): Int = sp(c).getInt("mode", Launch.POPUP)
     fun setMode(c: Context, m: Int) = sp(c).edit().putInt("mode", m).apply()
 

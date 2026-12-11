@@ -200,7 +200,35 @@ class FloatService : Service() {
             } catch (_: Throwable) { null }
         }.sortedBy { it.second }
 
-        if (items.isEmpty()) {
+        // ペア（半々で開く）
+        val pairItems = Prefs.pairs(this).mapNotNull { (a, b) ->
+            try {
+                val ia = pm.getApplicationInfo(a, 0); val ib = pm.getApplicationInfo(b, 0)
+                listOf(a, b, pm.getApplicationLabel(ia).toString() + " ＋ " + pm.getApplicationLabel(ib).toString(),
+                    pm.getApplicationIcon(ia), pm.getApplicationIcon(ib))
+            } catch (_: Throwable) { null }
+        }
+        for (p in pairItems) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setBackgroundColor(Color.parseColor("#1E3A5F"))
+                setOnClickListener { launchPair(p[0] as String, p[1] as String) }
+            }
+            row.addView(ImageView(this).apply { setImageDrawable(p[3] as android.graphics.drawable.Drawable) }, LinearLayout.LayoutParams(dp(32), dp(32)))
+            row.addView(ImageView(this).apply { setImageDrawable(p[4] as android.graphics.drawable.Drawable) }, LinearLayout.LayoutParams(dp(32), dp(32)))
+            row.addView(TextView(this).apply {
+                text = p[2] as String
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                setPadding(dp(10), 0, 0, 0)
+            })
+            list.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        }
+
+        if (items.isEmpty() && pairItems.isEmpty()) {
             list.addView(TextView(this).apply {
                 text = "アプリが登録されていません。\nポップ窓アプリを開いて、使うアプリにチェックを入れてください。"
                 setTextColor(Color.WHITE)
@@ -239,6 +267,15 @@ class FloatService : Service() {
             if (!r.contains("終了コード 0") || r.contains("Error", true)) {
                 ui.post { Toast.makeText(this, r.take(160), Toast.LENGTH_LONG).show() }
             }
+        }
+    }
+
+    private fun launchPair(a: String, b: String) {
+        closePanel()
+        thread {
+            val r = Launch.pair(this, a, b)
+            Prefs.setLast(this, r)
+            ui.post { Toast.makeText(this, r.take(160), Toast.LENGTH_SHORT).show() }
         }
     }
 

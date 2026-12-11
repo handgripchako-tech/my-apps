@@ -12,7 +12,9 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ArrayAdapter
 import android.widget.CheckBox
+import android.widget.Spinner
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,6 +27,10 @@ class MainActivity : Activity() {
     private lateinit var last: TextView
     private lateinit var toggle: Button
     private lateinit var appList: LinearLayout
+    private lateinit var pairList: LinearLayout
+    private lateinit var spA: Spinner
+    private lateinit var spB: Spinner
+    private var apps: List<Pair<String, String>> = emptyList()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -58,6 +64,31 @@ class MainActivity : Activity() {
             toggle.postDelayed({ refresh() }, 400)
         }
         root.addView(toggle)
+
+        root.addView(button("④ ペア起動を使えるようにする") {
+            thread {
+                val r = Launch.enableSplitService()
+                runOnUiThread { status.text = "ペア起動の準備：$r" }
+            }
+        })
+
+        root.addView(text("ペア（2つを上下に半々で開く）", 16f).apply { setPadding(0, dp(16), 0, dp(4)) })
+        spA = Spinner(this)
+        spB = Spinner(this)
+        root.addView(text("上のアプリ", 12f, "#BDBDBD"))
+        root.addView(spA)
+        root.addView(text("下のアプリ", 12f, "#BDBDBD"))
+        root.addView(spB)
+        root.addView(button("ペアを追加") {
+            val a = apps.getOrNull(spA.selectedItemPosition)
+            val b = apps.getOrNull(spB.selectedItemPosition)
+            if (a != null && b != null && a.first != b.first) {
+                Prefs.addPair(this, a.first, b.first)
+                refreshPairs()
+            }
+        })
+        pairList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(pairList)
 
         root.addView(text("直近の起動結果（うまく開かないとき、ここを教えてください）", 12f, "#BDBDBD").apply {
             setPadding(0, dp(12), 0, 0)
@@ -94,20 +125,43 @@ class MainActivity : Activity() {
         status.text = "オーバーレイ：$ov\nShizuku：$sh\n浮きボタン：${if (FloatService.running) "動作中" else "停止中"}"
         toggle.text = if (FloatService.running) "③ 浮きボタンを停止" else "③ 浮きボタンを開始"
         last.text = Prefs.last(this)
+        refreshPairs()
+    }
+
+    private fun refreshPairs() {
+        if (!::pairList.isInitialized) return
+        pairList.removeAllViews()
+        val pm = packageManager
+        fun name(pkg: String) = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Throwable) { pkg }
+        for ((a, b) in Prefs.pairs(this)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(text("${name(a)} ＋ ${name(b)}", 15f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(Button(this).apply {
+                text = "削除"
+                setOnClickListener { Prefs.removePair(this@MainActivity, a, b); refreshPairs() }
+            })
+            pairList.addView(row)
+        }
     }
 
     private fun loadApps() {
         thread {
             val pm = packageManager
             val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = pm.queryIntentActivities(i, 0)
+            val apps0 = pm.queryIntentActivities(i, 0)
                 .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
                 .distinctBy { it.first }
                 .filter { it.first != packageName }
                 .sortedBy { it.second.lowercase() }
             runOnUiThread {
+                apps = apps0
+                val labels = apps0.map { it.second }
+                spA.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+                spB.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
                 val favs = Prefs.favs(this)
-                for ((pkg, label) in apps) {
+                for ((pkg, label) in apps0) {
                     appList.addView(CheckBox(this).apply {
                         text = label
                         textSize = 16f

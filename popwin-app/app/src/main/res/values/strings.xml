@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ポップ窓</string>
+    <string name="split_desc">ペア起動で、画面を上下に分割するためだけに使います。画面の内容は読み取りません。</string>
 </resources>
