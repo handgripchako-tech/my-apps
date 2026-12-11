@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 濃い青の背景に、重なった2枚の窓（手前は小窓） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#0D47A1" android:pathData="M0,0h108v108h-108z" />
+    <!-- 奥の窓 -->
+    <path
+        android:fillColor="#1976D2"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M24,26h44a4,4 0,0 1,4,4v34a4,4 0,0 1,-4,4h-44a4,4 0,0 1,-4,-4v-34a4,4 0,0 1,4,-4z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M20,30a4,4 0,0 1,4,-4h44a4,4 0,0 1,4,4v6h-52z" />
+    <!-- 手前の小窓 -->
+    <path
+        android:fillColor="#FFCA28"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M54,50h26a4,4 0,0 1,4,4v26a4,4 0,0 1,-4,4h-26a4,4 0,0 1,-4,-4v-26a4,4 0,0 1,4,-4z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M50,54a4,4 0,0 1,4,-4h26a4,4 0,0 1,4,4v5h-34z" />
+</vector>
