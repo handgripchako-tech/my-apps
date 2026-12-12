@@ -2,6 +2,10 @@ package com.chako.launcher
 
 import android.app.Activity
 import android.content.Context
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.widget.EditText
 import android.content.pm.LauncherApps
 import android.graphics.drawable.Drawable
 import android.os.Bundle
@@ -12,6 +16,9 @@ import org.json.JSONObject
 
 /** ブラウザの「ホーム画面に追加」などで置かれたショートカット */
 object Pins {
+    /** 「共有」から追加したページは pkg をこれにして、id に URL を入れる */
+    const val URL = "url"
+
     class Pin(val pkg: String, val id: String, val label: String) {
         /** 一覧・フォルダ・Fキーで使う識別子 */
         val key get() = "sc:$pkg/$id"
@@ -50,6 +57,11 @@ object Pins {
 
     /** アイコン（標準のホームに設定している時だけ取れる。だめならブラウザのアイコン） */
     fun icon(c: Context, p: Pin): Drawable {
+        if (p.pkg == URL) {
+            val v = Intent(Intent.ACTION_VIEW, Uri.parse(p.id))
+            return c.packageManager.resolveActivity(v, 0)?.loadIcon(c.packageManager)
+                ?: c.packageManager.defaultActivityIcon
+        }
         try {
             val q = LauncherApps.ShortcutQuery()
                 .setPackage(p.pkg)
@@ -65,7 +77,11 @@ object Pins {
 
     fun start(c: Context, p: Pin) {
         try {
-            apps(c).startShortcut(p.pkg, p.id, null, null, Process.myUserHandle())
+            if (p.pkg == URL) {
+                c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                apps(c).startShortcut(p.pkg, p.id, null, null, Process.myUserHandle())
+            }
         } catch (e: Exception) {
             Toast.makeText(c, "開けませんでした", Toast.LENGTH_SHORT).show()
         }
@@ -91,5 +107,34 @@ class PinShortcutActivity : Activity() {
             Toast.makeText(this, "追加できませんでした", Toast.LENGTH_SHORT).show()
         }
         finish()
+    }
+}
+
+/** ブラウザの「共有」からページを一覧に追加する（名前を決めて追加） */
+class ShareLinkActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val url = Regex("https?://\\S+").find(intent.getStringExtra(Intent.EXTRA_TEXT) ?: "")?.value
+        if (url == null) {
+            Toast.makeText(this, "アドレスがありません", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        val name = EditText(this).apply {
+            setSingleLine()
+            setText(intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: Uri.parse(url).host ?: url)
+            selectAll()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("一覧に追加")
+            .setView(name)
+            .setPositiveButton("追加") { _, _ ->
+                val label = name.text.toString().trim().ifEmpty { url }
+                Pins.add(this, Pins.Pin(Pins.URL, url, label))
+                Toast.makeText(this, "「$label」を追加しました", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("やめる", null)
+            .setOnDismissListener { finish() }
+            .show()
     }
 }

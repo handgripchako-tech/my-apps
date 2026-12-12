@@ -451,7 +451,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(sysRun)
         ui.post(sysRun)
         // 追加されたショートカットがあれば一覧を読み直す
-        if (all.isNotEmpty() && Pins.list(this).any { p -> all.none { it.pkg == p.key } }) loadApps()
+        if (all.isNotEmpty() && Pins.list(this).any { p -> all.none { it.pkg == p.key && it.label == p.label } }) loadApps()
         if (term) {
             NotifService.onChange = { ui.post { refreshNotif() } }
             refreshNotif()

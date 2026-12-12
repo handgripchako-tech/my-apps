@@ -47,6 +47,21 @@
             </intent-filter>
         </activity>
 
+        <!-- 「共有」でページを一覧に追加する -->
+        <activity
+            android:name=".ShareLinkActivity"
+            android:exported="true"
+            android:label="ホームに追加"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".NotifService"
             android:exported="true"
