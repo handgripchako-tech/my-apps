@@ -65,5 +65,21 @@
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <!-- 通知パネルの「撮る」と、撮った画像を貼り付け先に渡す窓口 -->
+        <service
+            android:name=".ShotTile"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_camera"
+            android:label="撮る"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <provider
+            android:name=".ShotProvider"
+            android:authorities="${applicationId}.shot"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

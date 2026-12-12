@@ -6,9 +6,10 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * 「見て」やコマンドの結果を Claude の入力欄に入れるためだけのユーザー補助。
+ * 「見て」やコマンドの結果を Claude の入力欄に入れる／「撮る」で画面を撮るためのユーザー補助。
  * 入力はボタンを押したときや実行結果が返ったときだけで、Claude 以外の画面には何もしない。
- * Claude の画面が出たときに、浮きボタンが止まっていれば出し直す。送信はしない。画面の内容は保存も送信もしない。
+ * Claude の画面が出たときに、浮きボタンが止まっていれば出し直す。送信はしない。画面は「撮る」を押したときだけ撮り、
+ * 直近の1枚をメモリに持つだけ（保存も送信もしない）。
  */
 class PasteService : AccessibilityService() {
     companion object {

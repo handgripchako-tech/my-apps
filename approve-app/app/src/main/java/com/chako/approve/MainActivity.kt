@@ -2,6 +2,9 @@ package com.chako.approve
 
 import android.Manifest
 import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.graphics.drawable.Icon
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -70,6 +73,12 @@ class MainActivity : Activity() {
         label("結果を入力欄に直接入れる／Claudeを開いたらボタンを自動で出す（おすすめ）。グレーで押せないときは、アプリ情報の「⋮」→「制限付き設定を許可」")
         button("ユーザー補助の設定を開く") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        label("スクショ: 通知パネルの「撮る」を押すと、保存せずにコピーします。Claudeの入力欄に貼り付けてください（ユーザー補助が必要）")
+        if (Build.VERSION.SDK_INT >= 33) button("通知パネルに「撮る」を追加") {
+            getSystemService(StatusBarManager::class.java).requestAddTileService(
+                ComponentName(this, ShotTile::class.java), "撮る",
+                Icon.createWithResource("android", android.R.drawable.ic_menu_camera), mainExecutor) {}
         }
         label("コマンド実行（Termux）: ①下のコマンドをコピーして Termux で1回だけ実行 ②許可する")
         button("①設定コマンドをコピー") {

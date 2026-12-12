@@ -6,3 +6,14 @@ if tap "ボタンを出す"; then
   adb shell input tap 68 700
   shot 03-panel
 fi
+
+# 「撮る」タイル: ユーザー補助をオンにして実際に押し、コピーできたかを記録する
+adb shell input keyevent BACK
+adb shell settings put secure enabled_accessibility_services "$pkg/$pkg.PasteService"
+adb shell cmd statusbar add-tile "$pkg/$pkg.ShotTile"
+sleep 3
+adb shell cmd statusbar expand-settings
+shot 04-tiles
+adb shell cmd statusbar click-tile "$pkg/$pkg.ShotTile"
+shot 05-after-shot
+adb logcat -d -s Shot:I | tail -n 5 >> "$out/notes.txt"
