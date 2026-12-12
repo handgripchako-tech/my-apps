@@ -78,7 +78,10 @@ object Pins {
     fun start(c: Context, p: Pin) {
         try {
             if (p.pkg == URL) {
-                c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                c.startActivity(
+                    Intent(c, WebPageActivity::class.java).setData(Uri.parse(p.id))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
             } else {
                 apps(c).startShortcut(p.pkg, p.id, null, null, Process.myUserHandle())
             }
