@@ -18,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
@@ -77,6 +78,14 @@ class MainActivity : Activity() {
             Toast.makeText(this, "コピーしました", Toast.LENGTH_SHORT).show()
         }
         button("②Termuxの実行を許可") { requestPermissions(arrayOf(TERMUX_PERMISSION), 2) }
+        label("「ログ」ボタン（自作アプリのエラーを貼る）: Shizukuを起動してから許可する")
+        button("Shizukuの許可") {
+            when (Sh.state()) {
+                Sh.State.NO_PERMISSION -> runCatching { Shizuku.requestPermission(1) }
+                Sh.State.READY -> Toast.makeText(this, "許可されています", Toast.LENGTH_SHORT).show()
+                else -> Toast.makeText(this, "先にShizukuを起動してください", Toast.LENGTH_LONG).show()
+            }
+        }
         button("ボタンを出す") {
             save()
             prefs(this).edit().putBoolean("wanted", true).apply()

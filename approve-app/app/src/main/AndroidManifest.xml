@@ -57,5 +57,13 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/paste_service" />
         </service>
+        <!-- Shizuku とつなぐ窓口（「ログ」ボタン用） -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

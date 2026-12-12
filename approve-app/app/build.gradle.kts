@@ -45,3 +45,9 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    // Shizuku（「ログ」ボタンで shell 権限の logcat を読む）
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+}

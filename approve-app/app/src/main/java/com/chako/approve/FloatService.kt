@@ -308,6 +308,7 @@ class FloatService : Service() {
             controls.add(input)
             controls.add(LinearLayout(this).apply {
                 addView(button("消す") { input.setText("") }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(button("ログ") { pasteLog() }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(go, LinearLayout.LayoutParams(0, -2, 1f))
             })
             // 打ち直すときは、キーボードに隠れないよう上へ移す
@@ -400,6 +401,24 @@ class FloatService : Service() {
                 refresh()
             }
             .onFailure { toast("実行できません: ${it.message}") }
+    }
+
+    /** 直近のエラーを Claude の入力欄へ（送信は手動）。 */
+    private fun pasteLog() {
+        when (Sh.state()) {
+            Sh.State.NOT_RUNNING -> return toast("Shizukuが動いていません。Shizukuを起動してください")
+            Sh.State.TOO_OLD -> return toast("Shizukuが古いです")
+            Sh.State.NO_PERMISSION -> return toast("承認ボタンのアプリを開いて「Shizukuの許可」を押してください")
+            Sh.State.READY -> {}
+        }
+        closePanel()
+        thread {
+            val log = errorLog()
+            ui.post {
+                if (!added) return@post
+                if (log.ok) put(log.text) else toast(log.text)
+            }
+        }
     }
 
     private fun finished(intent: Intent) {
