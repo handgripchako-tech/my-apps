@@ -1,0 +1,18 @@
+diff --git a/app/src/main/java/dev/armbat/GuestLauncher.kt b/app/src/main/java/dev/armbat/GuestLauncher.kt
+index f91ac23..547242c 100644
+--- a/app/src/main/java/dev/armbat/GuestLauncher.kt
++++ b/app/src/main/java/dev/armbat/GuestLauncher.kt
+@@ -611,8 +611,12 @@ class GuestLauncher(private val host: Activity) {
+             return dir
+         }
+ 
++        // Kept as a file in the guest's tree (see FilePrefs), so a save the
++        // guest keeps in its preferences can be copied out and back.
+         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+-            super.getSharedPreferences(name, legacyMode(mode))
++            FilePrefs.of(
++                File(File(GuestStorage.dataDir(guestPackage), "shared_prefs"), name.replace('/', '_') + ".xml"),
++            ) { super.getSharedPreferences(name, legacyMode(mode)).all }
+ 
+         /**
+          * A service of another package does not exist on the device the guest

@@ -35,6 +35,12 @@ jobs:
           git checkout -q "$ARMBAT_COMMIT"
           git submodule update --init --recursive
 
+      - name: 保存の置き場を共有フォルダに移す改造を当てる
+        working-directory: src
+        run: |
+          cp ../armbat/GuestPrefs.kt app/src/main/java/dev/armbat/GuestPrefs.kt
+          git apply ../armbat/armbat-prefs.patch
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -66,7 +72,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../armbat-v${{ github.run_number }}.apk
 
       - name: 更新内容を作成
-        run: echo "- Armbat（本家 $ARMBAT_COMMIT）を自分でビルド。自己更新なし" > release-notes.md
+        run: echo "- Armbat（本家 $ARMBAT_COMMIT）を自分でビルド。自己更新なし。ゲームの設定保存を /sdcard/armbat 内に置く改造あり" > release-notes.md
 
       - uses: ./.github/actions/publish-release
         with:
