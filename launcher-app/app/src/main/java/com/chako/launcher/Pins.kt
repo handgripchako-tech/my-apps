@@ -125,7 +125,7 @@ class ShareLinkActivity : Activity() {
             setText(intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: Uri.parse(url).host ?: url)
             selectAll()
         }
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("一覧に追加")
             .setView(name)
             .setPositiveButton("追加") { _, _ ->
