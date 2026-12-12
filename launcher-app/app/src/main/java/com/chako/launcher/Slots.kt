@@ -11,7 +11,30 @@ import java.util.Date
 import java.util.Locale
 
 object Slots {
-    private val DIRS = listOf("shared_prefs", "databases")
+    private val DIRS = listOf("shared_prefs", "databases", "files")
+
+    /** files は小さいゲームだけ対象（数MBまで）。ゲームの素材が大量に入るものは外す */
+    private const val FILES_LIMIT = 5L * 1024 * 1024
+
+    private fun small(dir: File): Boolean {
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val d = stack.removeLast()
+            for (f in d.listFiles() ?: continue) {
+                if (f.isDirectory) stack.add(f) else total += f.length()
+                if (total > FILES_LIMIT) return false
+            }
+        }
+        return true
+    }
+
+    private fun target(pkg: String, d: String): List<File> {
+        val dir = File(dataDir(pkg), d)
+        if (d == "files" && !small(dir)) return emptyList()
+        return files(dir)
+    }
 
     private fun root() = File(android.os.Environment.getExternalStorageDirectory(), "armbat")
 
@@ -24,7 +47,7 @@ object Slots {
 
     /** 今のゲームの保存があるか */
     fun hasCurrent(pkg: String): Boolean =
-        DIRS.any { files(File(dataDir(pkg), it)).isNotEmpty() }
+        DIRS.any { target(pkg, it).isNotEmpty() }
 
     /** 枠の番号と保存した時刻（番号の順。0 は自動） */
     fun list(pkg: String): List<Pair<Int, Long>> =
@@ -64,7 +87,7 @@ object Slots {
             dst.deleteRecursively()
             dst.mkdirs()
             for (d in DIRS) {
-                val src = files(File(dataDir(pkg), d))
+                val src = target(pkg, d)
                 if (src.isEmpty()) continue
                 val to = File(dst, d)
                 to.mkdirs()
