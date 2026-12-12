@@ -6,7 +6,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * 「見て」を Claude の入力欄に入れるためだけのユーザー補助。
+ * 「見て」やコマンドの結果を Claude の入力欄に入れるためだけのユーザー補助。
  * ボタンを押したときだけ動き、Claude 以外の画面には何もしない。送信はしない。画面の内容は保存も送信もしない。
  */
 class PasteService : AccessibilityService() {

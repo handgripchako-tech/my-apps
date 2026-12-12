@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">承認ボタン</string>
-    <string name="paste_desc">ボタンを押したときに、Claudeの入力欄へ「見て」を入れます。送信はしません。</string>
+    <string name="paste_desc">ボタンを押したときに、Claudeの入力欄へ「見て」やコマンドの結果を入れます。送信はしません。</string>
 </resources>

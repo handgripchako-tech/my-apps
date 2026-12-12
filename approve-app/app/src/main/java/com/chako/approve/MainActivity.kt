@@ -2,6 +2,8 @@ package com.chako.approve
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -68,6 +70,13 @@ class MainActivity : Activity() {
         button("ユーザー補助の設定を開く") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
+        label("コマンド実行（Termux）: ①下のコマンドをコピーして Termux で1回だけ実行 ②許可する")
+        button("①設定コマンドをコピー") {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("setup",
+                "mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings"))
+            Toast.makeText(context, "コピーしました", Toast.LENGTH_SHORT).show()
+        }
+        button("②Termuxの実行を許可") { requestPermissions(arrayOf(TERMUX_PERMISSION), 2) }
         button("ボタンを出す") {
             save()
             if (Settings.canDrawOverlays(this)) startForegroundService(Intent(this, FloatService::class.java))

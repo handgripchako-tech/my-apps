@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -21,12 +22,14 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
+import android.text.InputType
 import android.os.Vibrator
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -49,6 +52,10 @@ class FloatService : Service() {
     private var added = false
     private var shown = true
     private val foregroundApp by lazy { Foreground(this) }
+    private var job = 0
+    private var running = false
+    private var result: Result? = null
+    private var unread = false
 
     // Claude（と確認用にこのアプリ）が前面のときだけボタンを出す
     private val watch = object : Runnable {
@@ -78,6 +85,7 @@ class FloatService : Service() {
             ui.post(tick)
             ui.post(watch)
         }
+        if (intent?.action == "result") finished(intent)
         return START_STICKY
     }
 
@@ -203,6 +211,9 @@ class FloatService : Service() {
     private fun refresh() {
         val state = last?.optString("state")
         when {
+            // 自分で実行したコマンドは、サーバーにつながらなくても表示する
+            pending == null && running -> paint("…", 0xFF1976D2.toInt())
+            pending == null && unread -> paint(if (result!!.ok) "✅" else "❌", if (result!!.ok) 0xFF2E7D32.toInt() else 0xFF6D4C41.toInt())
             problem != null -> paint("？", Color.GRAY)
             pending != null -> paint(pending!!.optInt("count", 1).toString(), if (pending!!.optBoolean("danger")) 0xFFD32F2F.toInt() else 0xFFF57C00.toInt())
             state == "running" -> paint("…", 0xFF1976D2.toInt())
@@ -239,9 +250,16 @@ class FloatService : Service() {
     }
 
     /** 開いた時点の中身を固定して見せる。承認はその番号に対してだけ送る。 */
-    private fun openPanel() {
-        val p = pending
-        val box = LinearLayout(this).apply {
+    private fun openPanel(forceCommand: Boolean = false) {
+        val p = if (forceCommand) null else pending
+        val command = p == null
+        val box = object : LinearLayout(this) {
+            var onFocus: (() -> Unit)? = null
+            override fun onWindowFocusChanged(has: Boolean) {
+                super.onWindowFocusChanged(has)
+                if (has) { onFocus?.invoke(); onFocus = null }
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = GradientDrawable().apply { setColor(0xF2202124.toInt()); cornerRadius = dp(16).toFloat() }
@@ -252,30 +270,52 @@ class FloatService : Service() {
                 if (mono) typeface = Typeface.MONOSPACE
                 setPadding(0, 0, 0, dp(8))
             }
-        fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
+        fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; setOnClickListener { f() } }
+        fun row(vararg views: View) = LinearLayout(this).also { r ->
+            views.forEach { r.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+            box.addView(r)
+        }
 
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        when {
-            problem != null -> body.addView(text(problem!!, 15f))
-            p != null -> {
-                if (p.optBoolean("danger")) body.addView(text("⚠ 消す・変える操作を含みます", 15f, 0xFFFF8A80.toInt()))
-                body.addView(text(p.optString("cmd"), 14f, mono = true))
-                body.addView(text("理由: " + p.optString("reason"), 12f, Color.LTGRAY))
+        if (command) {
+            val input = EditText(this).apply {
+                hint = "コマンド（コピーしてから開くと自動で入ります）"
+                textSize = 13f
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.WHITE)
+                setHintTextColor(Color.GRAY)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                maxLines = 5
+                setText(prefs(this@FloatService).getString("draft", ""))
             }
-            last != null -> {
-                val name = mapOf("done" to "成功", "failed" to "失敗", "rejected" to "却下", "running" to "実行中", "denied" to "拒否")
-                body.addView(text("直前: " + (name[last!!.optString("state")] ?: ""), 15f))
-                body.addView(text(last!!.optString("cmd"), 13f, mono = true))
-                body.addView(text(last!!.optString("tail"), 11f, Color.LTGRAY, true))
+            box.addView(input)
+            // クリップボードは、この窓が前面になってからでないと読めない
+            box.onFocus = { fill(input) }
+            val go = button("実行") {}
+            go.setOnClickListener {
+                if (isDanger(input.text.toString())) Toast.makeText(this, "消す・変える操作なので長押ししてください", Toast.LENGTH_SHORT).show()
+                else execute(input.text.toString())
             }
-            else -> body.addView(text("承認待ちはありません", 15f))
+            go.setOnLongClickListener { execute(input.text.toString()); true }
+            row(button("消す") { input.setText("") }, go)
+            val r = result
+            when {
+                running -> body.addView(text("実行中…", 15f))
+                r != null -> body.addView(text(r.text, 11f, Color.LTGRAY, true))
+                problem != null -> body.addView(text(problem!!, 13f, Color.LTGRAY))
+                last != null -> body.addView(text(last!!.optString("cmd") + "\n" + last!!.optString("tail"), 11f, Color.LTGRAY, true))
+            }
+            unread = false
+        } else {
+            if (p!!.optBoolean("danger")) body.addView(text("⚠ 消す・変える操作を含みます", 15f, 0xFFFF8A80.toInt()))
+            body.addView(text(p.optString("cmd"), 14f, mono = true))
+            body.addView(text("理由: " + p.optString("reason"), 12f, Color.LTGRAY))
         }
         val scroll = ScrollView(this).apply { addView(body) }
         box.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        if (p != null && problem == null) {
-            val row = LinearLayout(this)
-            row.addView(button("却下") { decide(p, "ng") }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (p != null) {
             val batch = p.optBoolean("batch")
             // 危ない操作と、まとめて承認は長押し
             val hold = batch || p.optBoolean("danger")
@@ -285,30 +325,83 @@ class FloatService : Service() {
                 else decide(p, "ok")
             }
             if (hold) ok.setOnLongClickListener { decide(p, "ok"); true }
-            row.addView(ok, LinearLayout.LayoutParams(0, -2, 1f))
-            box.addView(row)
+            row(button("却下") { decide(p, "ng") }, ok)
         }
-        val row = LinearLayout(this)
-        row.addView(button(if (PasteService.instance != null) "「見て」を入力" else "「見て」をコピー") {
-            putLook()
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(button("閉じる") { closePanel() }, LinearLayout.LayoutParams(0, -2, 1f))
-        box.addView(row)
+        val insert = if (PasteService.instance != null) "を入力" else "をコピー"
+        val bottom = mutableListOf<View>()
+        if (command && result != null) bottom.add(button("結果$insert") { closePanel(); put(result!!.text) })
+        bottom.add(button("「見て」$insert") { closePanel(); put("見て") })
+        if (!command) bottom.add(button("コマンド") { closePanel(); openPanel(true) })
+        bottom.add(button("閉じる") { closePanel() })
+        row(*bottom.toTypedArray())
 
         val m = resources.displayMetrics
-        val params = windowParams((m.widthPixels * 0.92).toInt(), (m.heightPixels * 0.55).toInt())
+        val params = windowParams((m.widthPixels * 0.94).toInt(), (m.heightPixels * if (command) 0.45 else 0.55).toInt())
+        if (command) {
+            // 文字を打てる窓にする。外側のタッチは下のアプリに通し、キーボードに隠れないよう上に出す
+            params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            params.y = dp(48)
+        }
         wm.addView(box, params)
         panel = box
+        refresh()
     }
 
-    /** 入力欄へ入れる。できないときはコピーだけ残す。 */
-    private fun putLook() {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("見て", "見て"))
+    /** コピーした文字を入力欄へ。自分で入れた結果や「見て」は入れない。 */
+    private fun fill(input: EditText) {
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim() ?: return
+        val used = prefs(this).getString("used", "")
+        if (clip.isEmpty() || clip.length > 4000 || clip == "見て" || clip == result?.text || clip == used) return
+        input.setText(clip)
+    }
+
+    private fun execute(raw: String) {
+        val cmd = cleanCommand(raw)
+        if (cmd.isEmpty()) return
+        if (running) return toast("前のコマンドが実行中です")
+        if (checkSelfPermission(TERMUX_PERMISSION) != PackageManager.PERMISSION_GRANTED)
+            return toast("承認ボタンのアプリを開いて「Termuxの実行を許可」を押してください")
+        // 失敗したときは打った内容を残す
+        prefs(this).edit().putString("draft", raw).apply()
+        runCatching { runInTermux(this, cmd, (System.currentTimeMillis() % 1000000000).toInt().also { job = it }) }
+            .onSuccess {
+                // 同じコピーを次に開いたときに入れ直さない
+                prefs(this).edit().putString("used", raw.trim()).remove("draft").apply()
+                running = true
+                result = null
+                unread = false
+                closePanel()
+                refresh()
+            }
+            .onFailure { toast("実行できません: ${it.message}") }
+    }
+
+    private fun finished(intent: Intent) {
+        // アプリが作り直された後（job が 0）の結果は受け取る
+        if (job != 0 && intent.getIntExtra("job", 0) != job) return
+        val r = readResult(intent.getStringExtra("cmd").orEmpty(), intent.getBundleExtra("result"))
+        result = r
+        running = false
+        unread = true
         closePanel()
-        val service = PasteService.instance ?: return
+        refresh()
+        @Suppress("DEPRECATION")
+        getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE))
+        // Claude が前面なら入力欄へ入れる（送信は手動）
+        if (shown) put(r.text)
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+
+    /** 入力欄へ入れる。できないときはコピーだけ残す。 */
+    private fun put(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Claudeへ", text))
+        val service = PasteService.instance ?: return toast("コピーしました")
         // パネルが閉じるのを待つ
         ui.postDelayed({
-            if (!service.put("見て")) Toast.makeText(this, "入力できないのでコピーしました", Toast.LENGTH_SHORT).show()
+            if (!service.put(text)) toast("入力できないのでコピーしました")
         }, 300)
     }
 
