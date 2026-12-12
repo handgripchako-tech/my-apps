@@ -25,7 +25,7 @@ class Pmd {
   Pmd._();
 
   /// PMD曲の拡張子(中身かどうかはネイティブ側でも確認する)
-  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus'};
+  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus', 'dew'};
 
   /// 標準MIDI(.mid)。SoundFont（GS対応）で鳴らす
   static bool _isMid(String path) {
@@ -61,14 +61,20 @@ class Pmd {
   /// 日本ファルコム（英雄伝説III など）の曲。ゲームのドライバ FALOPNA.DRV と組で鳴らす
   static bool _isFal(String path) => path.toLowerCase().endsWith('.fal');
 
+  /// DewPrism(PS1) の曲。曲データと波形をまとめた .dew を、本体の再生処理を再現して鳴らす
+  static bool isDew(String path) => path.toLowerCase().endsWith('.dew');
+
+  /// 保存してある本体が .dew の曲か（スマホ内ファイル名で）
+  static bool isDewSrc(Directory pd, String fn) => isDew(srcFile(pd, _stemOf(fn)).path);
+
   /// ネイティブ側の関数名の頭（pmd / mdt / wm）
   static String _kind(String path) =>
-      _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
+      isDew(path) ? 'dew' : _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
       _isMdt(path) ? 'mdt' : (_isWm(path) ? 'wm' : (_isPai(path) ? 'pai' : (_isFal(path) ? 'fal' : 'pmd')));
 
   /// 本体の保存用の拡張子
   static String _srcExt(String path) =>
-      _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
+      isDew(path) ? '.dew' : _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
       _isMdt(path) ? '.mdt' : (_isWm(path) ? '.wm' : (_isPai(path) ? '.pai' : (_isFal(path) ? '.fal' : '.m')));
 
   /// WM の曲を鳴らすためのドライバ(MUSIC.COM)が保存済みか
@@ -150,6 +156,8 @@ class Pmd {
     if (pa.existsSync()) return pa;
     final fa = File('${pd.path}/pmdsrc/$stem.fal');
     if (fa.existsSync()) return fa;
+    final de = File('${pd.path}/pmdsrc/$stem.dew');
+    if (de.existsSync()) return de;
     return File('${pd.path}/pmdsrc/$stem.m');
   }
 
