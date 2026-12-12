@@ -284,6 +284,7 @@ class FloatService : Service() {
         }
 
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val controls = mutableListOf<View>()
         if (command) {
             val input = EditText(this).apply {
                 hint = "コマンド（コピーしてから開くと自動で入ります）"
@@ -296,7 +297,6 @@ class FloatService : Service() {
                 maxLines = 5
                 setText(prefs(this@FloatService).getString("draft", ""))
             }
-            box.addView(input)
             // クリップボードは、この窓が前面になってからでないと読めない
             box.onFocus = { fill(input) }
             val go = button("実行") {}
@@ -305,7 +305,16 @@ class FloatService : Service() {
                 else execute(input.text.toString())
             }
             go.setOnLongClickListener { execute(input.text.toString()); true }
-            row(button("消す") { input.setText("") }, go)
+            controls.add(input)
+            controls.add(LinearLayout(this).apply {
+                addView(button("消す") { input.setText("") }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(go, LinearLayout.LayoutParams(0, -2, 1f))
+            })
+            // 打ち直すときは、キーボードに隠れないよう上へ移す
+            input.setOnTouchListener { _, e ->
+                if (e.action == MotionEvent.ACTION_UP) lift(box)
+                false
+            }
             val r = result
             when {
                 running -> body.addView(text("実行中…", 15f))
@@ -321,6 +330,7 @@ class FloatService : Service() {
         }
         val scroll = ScrollView(this).apply { addView(body) }
         box.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        controls.forEach { box.addView(it) }
 
         if (p != null) {
             val batch = p.optBoolean("batch")
@@ -344,15 +354,22 @@ class FloatService : Service() {
 
         val m = resources.displayMetrics
         val params = windowParams((m.widthPixels * 0.94).toInt(), (m.heightPixels * if (command) 0.45 else 0.55).toInt())
-        if (command) {
-            // 文字を打てる窓にする。外側のタッチは下のアプリに通し、キーボードに隠れないよう上に出す
-            params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-            params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            params.y = dp(48)
-        }
+        // 持ち替えずに親指が届くよう、下に出す
+        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        params.y = dp(24)
+        // 文字を打てる窓にする。外側のタッチは下のアプリに通す
+        if (command) params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         wm.addView(box, params)
         panel = box
         refresh()
+    }
+
+    private fun lift(box: View) {
+        val p = box.layoutParams as? WindowManager.LayoutParams ?: return
+        if (panel !== box || p.gravity and Gravity.TOP == Gravity.TOP) return
+        p.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        p.y = dp(48)
+        wm.updateViewLayout(box, p)
     }
 
     /** コピーした文字を入力欄へ。自分で入れた結果や「見て」は入れない。 */
