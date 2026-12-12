@@ -19,9 +19,10 @@ import 'package:url_launcher/url_launcher.dart';
 const String defaultBase = 'http://100.102.7.80:5000';
 // 国土地理院の地図（標準地図）。OSMの公式サーバーは大量保存が規約違反でブロックされたため変更
 const String tileUrl = 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png';
-// ふだん見る地図（OSM）。見た分だけ端末に残す。OSMは大量の先読み保存が禁止なので、まとめて保存は地理院のみ
-const String osmUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const Duration osmFresh = Duration(days: 7);
+// ふだん見る地図（MIERUNE、高精細）。見た分だけ端末に残す。まとめて保存は地理院のみ
+// ※OSM公式サーバーはこのアプリをブロックするので使わない
+const String mieruneUrl = 'https://tile.mierune.co.jp/mierune/{z}/{x}/{y}@2x.webp';
+const Duration webFresh = Duration(days: 7);
 const String userAgent = 'com.chako.shop_map_app (personal offline map)';
 const int maxSavedZoom = 17; // 保存する最大ズーム（これ以上は17の画像を引き伸ばす）
 const int maxTiles = 6000; // 1回で保存できる枚数の上限（広すぎる指定を防ぐ）
@@ -66,7 +67,7 @@ class OfflineTileProvider extends TileProvider {
   }
 }
 
-/// 保存済みの地図だけを出す（無い所は透明）。OSMが取れない時の下敷き
+/// 保存済みの地図だけを出す（無い所は透明）。MIERUNEが取れない時の下敷き
 class SavedOnlyTileProvider extends TileProvider {
   SavedOnlyTileProvider(this.dir);
   final String dir;
@@ -81,9 +82,9 @@ class SavedOnlyTileProvider extends TileProvider {
   }
 }
 
-/// OSM: 端末に残した分（7日以内）→ネット→古い残り の順
-class OsmTileProvider extends TileProvider {
-  OsmTileProvider(this.dir);
+/// MIERUNE: 端末に残した分（7日以内）→ネット→古い残り の順
+class WebTileProvider extends TileProvider {
+  WebTileProvider(this.dir);
   final String dir;
 
   @override
@@ -107,7 +108,7 @@ class CachedTileImage extends ImageProvider<CachedTileImage> {
       final f = File(path);
       final has = await f.exists();
       Uint8List? bytes;
-      if (has && DateTime.now().difference(await f.lastModified()) < osmFresh) {
+      if (has && DateTime.now().difference(await f.lastModified()) < webFresh) {
         bytes = await f.readAsBytes();
       } else {
         try {
@@ -173,8 +174,8 @@ class _HomeState extends State<Home> {
   SharedPreferences? _prefs;
   String _base = defaultBase;
   String? _tileDir;
-  String? _osmDir;
-  bool _gsiOnly = false; // true: 地理院だけ / false: OSM（取れない所は保存した地理院）
+  String? _webDir;
+  bool _gsiOnly = false; // true: 地理院だけ / false: MIERUNE（取れない所は保存した地理院）
   List<Shop> _shops = [];
   Map<String, List<String>> _kinds = Map.of(defaultKinds);
   final Set<String> _sel = {}; // 空なら全部表示
@@ -207,12 +208,14 @@ class _HomeState extends State<Home> {
     _loadCached();
     // 前の版（OSM）で保存した地図は、ブロック画面が混ざっているので捨てる
     try {
-      final old = Directory('${dir.path}/tiles');
-      if (old.existsSync()) await old.delete(recursive: true);
+      for (final name in ['tiles', 'tiles_osm']) {
+        final old = Directory('${dir.path}/$name');
+        if (old.existsSync()) await old.delete(recursive: true);
+      }
     } catch (_) {}
     if (mounted) setState(() {
       _tileDir = '${dir.path}/tiles_gsi';
-      _osmDir = '${dir.path}/tiles_osm';
+      _webDir = '${dir.path}/tiles_mierune';
     });
     _locate();
     _sync();
@@ -596,10 +599,10 @@ class _HomeState extends State<Home> {
             maxNativeZoom: maxSavedZoom,
           ),
           TileLayer(
-            key: const ValueKey('osm'),
-            urlTemplate: osmUrl,
-            tileProvider: OsmTileProvider(_osmDir!),
-            maxNativeZoom: 19,
+            key: const ValueKey('mierune'),
+            urlTemplate: mieruneUrl,
+            tileProvider: WebTileProvider(_webDir!),
+            maxNativeZoom: 18,
             evictErrorTileStrategy: EvictErrorTileStrategy.notVisibleRespectMargin,
             errorTileCallback: (tile, error, stack) {},
           ),
@@ -607,7 +610,7 @@ class _HomeState extends State<Home> {
         RichAttributionWidget(
           alignment: AttributionAlignment.bottomLeft,
           attributions: [
-            if (!_gsiOnly) const TextSourceAttribution('OpenStreetMap contributors'),
+            if (!_gsiOnly) const TextSourceAttribution('MIERUNE Inc. © OpenMapTiles © OpenStreetMap contributors'),
             const TextSourceAttribution('国土地理院'),
           ],
         ),
@@ -697,7 +700,7 @@ class _HomeState extends State<Home> {
             onPressed: () {
               setState(() => _gsiOnly = !_gsiOnly);
               _prefs?.setBool('gsiOnly', _gsiOnly);
-              _snack(_gsiOnly ? '国土地理院の地図' : 'OpenStreetMap（圏外は保存した地図）');
+              _snack(_gsiOnly ? '国土地理院の地図' : 'MIERUNEの地図（圏外は保存した地図）');
             },
             icon: const Icon(Icons.layers),
           ),
