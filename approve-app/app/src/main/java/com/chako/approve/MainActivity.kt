@@ -66,7 +66,7 @@ class MainActivity : Activity() {
         button("「使用状況へのアクセス」を許可") {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
-        label("「見て」を入力欄に直接入れる（任意）。グレーで押せないときは、アプリ情報の「⋮」→「制限付き設定を許可」")
+        label("結果を入力欄に直接入れる／Claudeを開いたらボタンを自動で出す（おすすめ）。グレーで押せないときは、アプリ情報の「⋮」→「制限付き設定を許可」")
         button("ユーザー補助の設定を開く") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -79,10 +79,14 @@ class MainActivity : Activity() {
         button("②Termuxの実行を許可") { requestPermissions(arrayOf(TERMUX_PERMISSION), 2) }
         button("ボタンを出す") {
             save()
+            prefs(this).edit().putBoolean("wanted", true).apply()
             if (Settings.canDrawOverlays(this)) startForegroundService(Intent(this, FloatService::class.java))
             else Toast.makeText(this, "先に上の許可をしてください", Toast.LENGTH_LONG).show()
         }
-        button("ボタンを消す") { stopService(Intent(this, FloatService::class.java)) }
+        button("ボタンを消す") {
+            prefs(this).edit().putBoolean("wanted", false).apply()
+            stopService(Intent(this, FloatService::class.java))
+        }
         val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
         label("v" + version.substringAfterLast('.'))
         setContentView(ScrollView(this).apply { addView(box) })

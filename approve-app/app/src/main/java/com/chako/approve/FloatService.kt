@@ -39,6 +39,10 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 
 class FloatService : Service() {
+    companion object {
+        var alive = false
+    }
+
     private val ui = Handler(Looper.getMainLooper())
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private lateinit var bubble: TextView
@@ -76,10 +80,12 @@ class FloatService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") {
+            prefs(this).edit().putBoolean("wanted", false).apply()
             stopSelf()
             return START_NOT_STICKY
         }
         foreground()
+        alive = true
         if (!added) {
             addBubble()
             ui.post(tick)
@@ -90,6 +96,7 @@ class FloatService : Service() {
     }
 
     override fun onDestroy() {
+        alive = false
         ui.removeCallbacks(tick)
         ui.removeCallbacks(watch)
         closePanel()

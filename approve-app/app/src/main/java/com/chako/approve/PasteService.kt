@@ -7,7 +7,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * 「見て」やコマンドの結果を Claude の入力欄に入れるためだけのユーザー補助。
- * ボタンを押したときだけ動き、Claude 以外の画面には何もしない。送信はしない。画面の内容は保存も送信もしない。
+ * 入力はボタンを押したときや実行結果が返ったときだけで、Claude 以外の画面には何もしない。
+ * Claude の画面が出たときに、浮きボタンが止まっていれば出し直す。送信はしない。画面の内容は保存も送信もしない。
  */
 class PasteService : AccessibilityService() {
     companion object {
@@ -16,6 +17,7 @@ class PasteService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        revive(this)
     }
 
     override fun onDestroy() {
@@ -23,7 +25,8 @@ class PasteService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    // 届くのは Claude の画面の出来事だけ。ボタンが止まっていたら出し直す
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = revive(this)
     override fun onInterrupt() {}
 
     /** クリップボードに入れた text を入力欄へ。できたら true。 */
