@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -16,6 +19,9 @@ import 'package:url_launcher/url_launcher.dart';
 const String defaultBase = 'http://100.102.7.80:5000';
 // 国土地理院の地図（標準地図）。OSMの公式サーバーは大量保存が規約違反でブロックされたため変更
 const String tileUrl = 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png';
+// ふだん見る地図（OSM）。見た分だけ端末に残す。OSMは大量の先読み保存が禁止なので、まとめて保存は地理院のみ
+const String osmUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const Duration osmFresh = Duration(days: 7);
 const String userAgent = 'com.chako.shop_map_app (personal offline map)';
 const int maxSavedZoom = 17; // 保存する最大ズーム（これ以上は17の画像を引き伸ばす）
 const int maxTiles = 6000; // 1回で保存できる枚数の上限（広すぎる指定を防ぐ）
@@ -60,6 +66,75 @@ class OfflineTileProvider extends TileProvider {
   }
 }
 
+/// 保存済みの地図だけを出す（無い所は透明）。OSMが取れない時の下敷き
+class SavedOnlyTileProvider extends TileProvider {
+  SavedOnlyTileProvider(this.dir);
+  final String dir;
+  static final Uint8List _blank = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=');
+
+  @override
+  ImageProvider getImage(TileCoordinates c, TileLayer options) {
+    final f = File('$dir/${c.z}/${c.x}/${c.y}.png');
+    return f.existsSync() ? FileImage(f) : MemoryImage(_blank);
+  }
+}
+
+/// OSM: 端末に残した分（7日以内）→ネット→古い残り の順
+class OsmTileProvider extends TileProvider {
+  OsmTileProvider(this.dir);
+  final String dir;
+
+  @override
+  ImageProvider getImage(TileCoordinates c, TileLayer options) =>
+      CachedTileImage(getTileUrl(c, options), '$dir/${c.z}/${c.x}/${c.y}.png');
+}
+
+class CachedTileImage extends ImageProvider<CachedTileImage> {
+  CachedTileImage(this.url, this.path);
+  final String url, path;
+
+  @override
+  Future<CachedTileImage> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(CachedTileImage key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(codec: _load(key, decode), scale: 1);
+
+  Future<ui.Codec> _load(CachedTileImage key, ImageDecoderCallback decode) async {
+    try {
+      final f = File(path);
+      final has = await f.exists();
+      Uint8List? bytes;
+      if (has && DateTime.now().difference(await f.lastModified()) < osmFresh) {
+        bytes = await f.readAsBytes();
+      } else {
+        try {
+          final r = await http
+              .get(Uri.parse(url), headers: const {'User-Agent': userAgent}).timeout(const Duration(seconds: 8));
+          if (r.statusCode == 200) {
+            bytes = r.bodyBytes;
+            await f.parent.create(recursive: true);
+            await f.writeAsBytes(bytes);
+          }
+        } catch (_) {}
+        if (bytes == null && has) bytes = await f.readAsBytes();
+      }
+      if (bytes == null) throw StateError('tile unavailable');
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } catch (_) {
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));
+      rethrow;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) => other is CachedTileImage && other.url == url;
+
+  @override
+  int get hashCode => url.hashCode;
+}
+
 String fmtDist(double m) => m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1)} km';
 
 void main() {
@@ -97,6 +172,8 @@ class _HomeState extends State<Home> {
   SharedPreferences? _prefs;
   String _base = defaultBase;
   String? _tileDir;
+  String? _osmDir;
+  bool _gsiOnly = false; // true: 地理院だけ / false: OSM（取れない所は保存した地理院）
   List<Shop> _shops = [];
   Map<String, List<String>> _kinds = Map.of(defaultKinds);
   final Set<String> _sel = {}; // 空なら全部表示
@@ -125,13 +202,17 @@ class _HomeState extends State<Home> {
     final dir = await getApplicationSupportDirectory();
     _prefs = p;
     _base = p.getString('base') ?? defaultBase;
+    _gsiOnly = p.getBool('gsiOnly') ?? false;
     _loadCached();
     // 前の版（OSM）で保存した地図は、ブロック画面が混ざっているので捨てる
     try {
       final old = Directory('${dir.path}/tiles');
       if (old.existsSync()) await old.delete(recursive: true);
     } catch (_) {}
-    if (mounted) setState(() => _tileDir = '${dir.path}/tiles_gsi');
+    if (mounted) setState(() {
+      _tileDir = '${dir.path}/tiles_gsi';
+      _osmDir = '${dir.path}/tiles_osm';
+    });
     _locate();
     _sync();
   }
@@ -365,7 +446,7 @@ class _HomeState extends State<Home> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text('今の保存: ${info.$1}枚（$mb MB）\n保存すると、圏外でも地図が出ます。Wi-Fiなどで実行してください。'),
+            child: Text('今の保存: ${info.$1}枚（$mb MB）\n保存するのは国土地理院の地図です。圏外でも出ます。Wi-Fiなどで実行してください。'),
           ),
           SimpleDialogOption(
             onPressed: shopTiles.isEmpty || shopTiles.length > maxTiles ? null : () => Navigator.pop(c, 'shops'),
@@ -498,16 +579,36 @@ class _HomeState extends State<Home> {
         onPositionChanged: (cam, _) => _cam = cam,
       ),
       children: [
-        TileLayer(
-          urlTemplate: tileUrl,
-          tileProvider: OfflineTileProvider(_tileDir!),
-          maxNativeZoom: maxSavedZoom,
-          userAgentPackageName: 'com.chako.shop_map_app',
-          errorTileCallback: (tile, error, stack) {},
-        ),
-        const RichAttributionWidget(
+        if (_gsiOnly)
+          TileLayer(
+            key: const ValueKey('gsi'),
+            urlTemplate: tileUrl,
+            tileProvider: OfflineTileProvider(_tileDir!),
+            maxNativeZoom: maxSavedZoom,
+            errorTileCallback: (tile, error, stack) {},
+          )
+        else ...[
+          TileLayer(
+            key: const ValueKey('saved'),
+            urlTemplate: tileUrl,
+            tileProvider: SavedOnlyTileProvider(_tileDir!),
+            maxNativeZoom: maxSavedZoom,
+          ),
+          TileLayer(
+            key: const ValueKey('osm'),
+            urlTemplate: osmUrl,
+            tileProvider: OsmTileProvider(_osmDir!),
+            maxNativeZoom: 19,
+            evictErrorTileStrategy: EvictErrorTileStrategy.notVisibleRespectMargin,
+            errorTileCallback: (tile, error, stack) {},
+          ),
+        ],
+        RichAttributionWidget(
           alignment: AttributionAlignment.bottomLeft,
-          attributions: [TextSourceAttribution('国土地理院')],
+          attributions: [
+            if (!_gsiOnly) const TextSourceAttribution('OpenStreetMap contributors'),
+            const TextSourceAttribution('国土地理院'),
+          ],
         ),
         MarkerLayer(markers: [
           for (final s in shops)
@@ -589,6 +690,15 @@ class _HomeState extends State<Home> {
             icon: _syncing
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.sync),
+          ),
+          IconButton(
+            tooltip: '地図の切り替え',
+            onPressed: () {
+              setState(() => _gsiOnly = !_gsiOnly);
+              _prefs?.setBool('gsiOnly', _gsiOnly);
+              _snack(_gsiOnly ? '国土地理院の地図' : 'OpenStreetMap（圏外は保存した地図）');
+            },
+            icon: const Icon(Icons.layers),
           ),
           IconButton(tooltip: '地図を保存', onPressed: _openSaveDialog, icon: const Icon(Icons.download_for_offline)),
           IconButton(tooltip: '設定', onPressed: _openSettings, icon: const Icon(Icons.settings)),
