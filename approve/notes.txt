@@ -1,0 +1,2 @@
+--------- beginning of main
+12-12 08:29:18.922  2142  2142 I Shot    : copied 705x1567 126313 bytes
