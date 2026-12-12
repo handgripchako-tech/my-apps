@@ -84,7 +84,7 @@ import org.json.JSONObject
  */
 class MainActivity : Activity() {
 
-    private class App(val label: String, val pkg: String, val cn: ComponentName)
+    private class App(val label: String, val pkg: String, val cn: ComponentName, val pin: Pins.Pin? = null)
 
     // kind: 0=アプリ 1=ディレクトリ 2=.. 3=新規作成 4=隠しアプリ
     //       5=[GAMES] 6=ゲーム 7=再スキャン 8=探す場所 9=ファイル許可
@@ -450,6 +450,8 @@ class MainActivity : Activity() {
         }
         ui.removeCallbacks(sysRun)
         ui.post(sysRun)
+        // 追加されたショートカットがあれば一覧を読み直す
+        if (all.isNotEmpty() && Pins.list(this).any { p -> all.none { it.pkg == p.key } }) loadApps()
         if (term) {
             NotifService.onChange = { ui.post { refreshNotif() } }
             refreshNotif()
@@ -616,7 +618,7 @@ class MainActivity : Activity() {
     private fun winIcon(app: App): Bitmap? {
         winCache.get(app.pkg)?.let { return it }
         return try {
-            val d = packageManager.getActivityIcon(app.cn)
+            val d = appIcon(app)
             val s = dp(44)
             val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             d.setBounds(0, 0, s, s)
@@ -776,7 +778,7 @@ class MainActivity : Activity() {
     private fun pixelIcon(app: App): Bitmap? {
         pixCache.get(app.pkg)?.let { return it }
         return try {
-            val d = packageManager.getActivityIcon(app.cn)
+            val d = appIcon(app)
             // まず背景なし（前景だけ）で作る。暗すぎて何も見えなければ元の絵を使う
             var avg = shrink(renderIcon(d, true))
             if (avg.max() < 90) avg = shrink(renderIcon(d, false))
@@ -1956,7 +1958,7 @@ class MainActivity : Activity() {
     private fun macIcon(app: App): Bitmap? {
         macCache.get(app.pkg)?.let { return it }
         return try {
-            val d = packageManager.getActivityIcon(app.cn)
+            val d = appIcon(app)
             val big = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
             d.setBounds(0, 0, 32, 32)
             d.draw(Canvas(big))
@@ -2569,6 +2571,7 @@ class MainActivity : Activity() {
                     )
                 }
                 .distinctBy { it.pkg }
+                .plus(Pins.list(this).map { App(it.label, it.key, ComponentName(it.pkg, it.pkg), it) })
                 .sortedBy { it.label.lowercase() }
             runOnUiThread {
                 all = l
@@ -2849,7 +2852,14 @@ class MainActivity : Activity() {
         search.setText("")
     }
 
+    private fun appIcon(app: App): Drawable =
+        app.pin?.let { Pins.icon(this, it) } ?: packageManager.getActivityIcon(app.cn)
+
     private fun launch(app: App) {
+        app.pin?.let {
+            Pins.start(this, it)
+            return
+        }
         try {
             startActivity(
                 Intent(Intent.ACTION_MAIN)
@@ -3134,7 +3144,11 @@ class MainActivity : Activity() {
             "アプリ情報",
             "アンインストール"
         )
-        pcMenu(app.label, items.toList()) { which ->
+        if (app.pin != null) {
+            // ショートカットは「アプリ情報」の代わりに削除だけ
+            items[3] = "ホームから削除"
+        }
+        pcMenu(app.label, if (app.pin != null) items.take(4) else items.toList()) { which ->
             when (which) {
                 0 -> moveTo(app)
                 1 -> {
@@ -3144,7 +3158,10 @@ class MainActivity : Activity() {
                     buildRows()
                 }
                 2 -> pickFkeyFor(app)
-                3 -> startActivity(
+                3 -> if (app.pin != null) {
+                    Pins.remove(this, app.pin)
+                    loadApps()
+                } else startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.pkg}"))
                 )
                 4 -> startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.pkg}")))

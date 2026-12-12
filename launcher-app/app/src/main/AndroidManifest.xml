@@ -35,6 +35,18 @@
             </intent-filter>
         </activity>
 
+        <!-- ブラウザの「ホーム画面に追加」を受け取る -->
+        <activity
+            android:name=".PinShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".NotifService"
             android:exported="true"
