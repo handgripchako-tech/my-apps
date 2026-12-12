@@ -3270,6 +3270,61 @@ class MainActivity : Activity() {
     }
 
     private fun playGame(g: Game) {
+        // Armbat のゲームは、セーブ枠があれば、どの枠から始めるかを選べる
+        if (gamePlayer(g) == Player.ARMBAT) {
+            val pkg = Slots.pkg(this, g.path)
+            if (pkg != null && (Slots.hasCurrent(pkg) || Slots.list(pkg).isNotEmpty())) {
+                slotMenu(g, pkg)
+                return
+            }
+        }
+        startGame(g)
+    }
+
+    private fun toast(m: String) = android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show()
+
+    private fun slotMenu(g: Game, pkg: String) {
+        val slots = Slots.list(pkg)
+        val items = listOf("今の状態で起動") +
+            slots.map { "枠${it.first}（${Slots.stamp(it.second)}）から起動" } +
+            listOf("枠に保存・消す…")
+        pcMenu(gameTitle(g) + "（起動中なら一度閉じてから）", items) { w ->
+            when {
+                w == 0 -> startGame(g)
+                w <= slots.size -> {
+                    val err = Slots.load(pkg, slots[w - 1].first)
+                    if (err != null) toast(err) else startGame(g)
+                }
+                else -> slotEdit(g, pkg)
+            }
+        }
+    }
+
+    private fun slotEdit(g: Game, pkg: String) {
+        val slots = Slots.list(pkg)
+        val items = listOf("今の状態を新しい枠に保存") +
+            slots.map { "枠${it.first}に上書き保存" } +
+            slots.map { "枠${it.first}を消す" }
+        pcMenu(gameTitle(g) + "：枠の操作", items) { w ->
+            when {
+                w == 0 -> {
+                    val n = Slots.nextNumber(pkg)
+                    toast(Slots.save(pkg, n) ?: "枠$n に保存しました")
+                }
+                w <= slots.size -> {
+                    val n = slots[w - 1].first
+                    toast(Slots.save(pkg, n) ?: "枠$n に上書きしました")
+                }
+                else -> {
+                    val n = slots[w - 1 - slots.size].first
+                    Slots.delete(pkg, n)
+                    toast("枠$n を消しました")
+                }
+            }
+        }
+    }
+
+    private fun startGame(g: Game) {
         val err = Launch.start(this, g, gamePlayer(g), winlatorOpts(g))
         if (err != null) {
             android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show()
