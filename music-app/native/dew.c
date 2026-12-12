@@ -322,7 +322,7 @@ EXPORT int dew_to_wav(const char *path, const char *libdir, const char *wav_path
   float wet=(int16_t)r16(seq+8)/32767.f; if(!seq[7])wet=0; if(wet<0)wet=-wet;
   master_l=r16(seq+12); master_r=r16(seq+14);
   for(int i=0;i<ntr;i++){ tr[i].p=seq+r16(seq+80+2*i); track_reset(&tr[i],0x80); set_prog(&tr[i],0); }
-  long max=SR_OUT*60*8L; float *out=malloc(sizeof(float)*2*max);
+  long max=SR_OUT*60*10L; float *out=malloc(sizeof(float)*2*max);
   if(!out){ unload(); return 2; }
   double acc=0; long fade_at=-1, ended=-1;
   for(now=0; now<max; now++){
