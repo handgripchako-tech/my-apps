@@ -63,7 +63,7 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
         box.addView(CheckBox(this).apply {
-            text = "Claudeを開いているときだけ出す"
+            text = "Claude以外ではカメラボタンにする（通知から隠せます）"
             isChecked = prefs(context).getBoolean("onlyClaude", true)
             setOnCheckedChangeListener { _, on -> prefs(context).edit().putBoolean("onlyClaude", on).apply() }
         })

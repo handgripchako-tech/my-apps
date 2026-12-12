@@ -17,3 +17,13 @@ shot 04-tiles
 adb shell cmd statusbar click-tile "$pkg/$pkg.ShotTile"
 shot 05-after-shot
 adb logcat -d -s Shot:I | tail -n 5 >> "$out/notes.txt"
+
+# Claude 以外（ホーム画面）ではカメラになり、押すと撮れるか
+adb shell cmd statusbar collapse
+adb shell appops set "$pkg" GET_USAGE_STATS allow
+adb shell input keyevent HOME
+shot 06-camera
+adb logcat -c
+adb shell input tap 68 700
+shot 07-after-camera
+adb logcat -d -s Shot:I | tail -n 5 >> "$out/notes.txt"

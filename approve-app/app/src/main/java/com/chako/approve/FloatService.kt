@@ -55,13 +55,16 @@ class FloatService : Service() {
     private var buzzed: String? = null
     private var added = false
     private var shown = true
+    // Claude 以外の画面では、浮きボタンをカメラにする
+    private var camera = false
+    private var capturing = false
     private val foregroundApp by lazy { Foreground(this) }
     private var job = 0
     private var running = false
     private var result: Result? = null
     private var unread = false
 
-    // Claude（と確認用にこのアプリ）が前面のときだけボタンを出す
+    // Claude（と確認用にこのアプリ）が前面なら承認ボタン、それ以外ならカメラ
     private val watch = object : Runnable {
         override fun run() {
             follow()
@@ -84,10 +87,13 @@ class FloatService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == "camera")
+            prefs(this).edit().putBoolean("camera", !prefs(this).getBoolean("camera", true)).apply()
         foreground()
         alive = true
         if (!added) {
             addBubble()
+            Shot.hide = { on -> capturing = on; apply() }
             ui.post(tick)
             ui.post(watch)
         }
@@ -97,6 +103,7 @@ class FloatService : Service() {
 
     override fun onDestroy() {
         alive = false
+        Shot.hide = null
         ui.removeCallbacks(tick)
         ui.removeCallbacks(watch)
         closePanel()
@@ -108,14 +115,26 @@ class FloatService : Service() {
     private fun follow() {
         // 画面が消えている間は調べない
         if (!getSystemService(PowerManager::class.java).isInteractive) return
-        // 設定がオフか、許可がないときは常に出す
-        val show = !prefs(this).getBoolean("onlyClaude", true) || !hasUsageAccess(this) ||
-            foregroundApp.app().let { it == CLAUDE_PACKAGE || it == packageName }
-        if (show == shown) return
+        // 設定がオフか、許可がないときは常に承認ボタン
+        val other = prefs(this).getBoolean("onlyClaude", true) && hasUsageAccess(this) &&
+            foregroundApp.app().let { it != CLAUDE_PACKAGE && it != packageName }
+        val show = !other || prefs(this).getBoolean("camera", true)
+        if (other == camera && show == shown) return
+        camera = other
         shown = show
-        if (!show) closePanel()
-        bubble.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) poll()
+        if (camera) closePanel()
+        apply()
+        refresh()
+        if (!camera) poll()
+    }
+
+    private fun apply() {
+        if (added) bubble.visibility = if (shown && !capturing) View.VISIBLE else View.INVISIBLE
+    }
+
+    private fun shoot() {
+        val service = PasteService.instance ?: return toast("承認ボタンのユーザー補助をオンにしてください")
+        Shot.take(service, 250)
     }
 
     private fun foreground() {
@@ -123,9 +142,13 @@ class FloatService : Service() {
             NotificationChannel("float", "承認ボタン表示中", NotificationManager.IMPORTANCE_MIN))
         val stop = PendingIntent.getService(this, 0,
             Intent(this, FloatService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+        val cam = PendingIntent.getService(this, 0,
+            Intent(this, FloatService::class.java).setAction("camera"), PendingIntent.FLAG_IMMUTABLE)
+        val camLabel = if (prefs(this).getBoolean("camera", true)) "カメラを隠す" else "カメラを出す"
         val n = Notification.Builder(this, "float")
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentTitle("承認ボタン表示中")
+            .addAction(Notification.Action.Builder(null, camLabel, cam).build())
             .addAction(Notification.Action.Builder(null, "消す", stop).build())
             .build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -175,6 +198,7 @@ class FloatService : Service() {
                 }
                 MotionEvent.ACTION_UP ->
                     if (moved) snap()
+                    else if (camera) shoot()
                     else if (panel == null) openPanel() else closePanel()
             }
             true
@@ -216,6 +240,7 @@ class FloatService : Service() {
     }
 
     private fun refresh() {
+        if (camera) return paint("📷", 0x99455A64.toInt())
         val state = last?.optString("state")
         when {
             // 自分で実行したコマンドは、サーバーにつながらなくても表示する
@@ -235,7 +260,7 @@ class FloatService : Service() {
 
     private fun poll() {
         // 画面が消えている間は通信しない
-        if (polling || !shown || !getSystemService(PowerManager::class.java).isInteractive) return
+        if (polling || camera || !getSystemService(PowerManager::class.java).isInteractive) return
         polling = true
         thread {
             val result = runCatching { api(this, "/approve/api/state") }
@@ -433,7 +458,7 @@ class FloatService : Service() {
         @Suppress("DEPRECATION")
         getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE))
         // Claude が前面なら入力欄へ入れる（送信は手動）
-        if (shown) put(r.text)
+        if (!camera) put(r.text)
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()

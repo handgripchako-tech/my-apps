@@ -37,9 +37,15 @@ object Shot {
     @Volatile
     var png: ByteArray? = null
 
-    fun take(service: AccessibilityService) {
+    /** 撮る間、浮きボタンを消すための窓口（true で隠す）。 */
+    var hide: ((Boolean) -> Unit)? = null
+
+    private fun done() = Handler(Looper.getMainLooper()).post { hide?.invoke(false) }
+
+    fun take(service: AccessibilityService, wait: Long = 900) {
         if (Build.VERSION.SDK_INT < 31) return toast(service, "この端末では使えません")
         // 通知パネルが閉じ終わるのを待ってから撮る
+        hide?.invoke(true)
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching {
                 service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor,
@@ -49,14 +55,21 @@ object Shot {
                             val soft = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)
                                 ?.copy(Bitmap.Config.ARGB_8888, false)
                             buffer.close()
+                            done()
                             if (soft == null) return toast(service, "撮れませんでした")
                             thread { keep(service, soft) }
                         }
 
-                        override fun onFailure(code: Int) = toast(service, "撮れませんでした（$code）")
+                        override fun onFailure(code: Int) {
+                            done()
+                            toast(service, "撮れませんでした（$code）")
+                        }
                     })
-            }.onFailure { toast(service, "ユーザー補助を一度オフにして、オンに直してください") }
-        }, 900)
+            }.onFailure {
+                done()
+                toast(service, "ユーザー補助を一度オフにして、オンに直してください")
+            }
+        }, wait)
     }
 
     /** 小さくしてから（Claude の使用量を抑える）クリップボードへ。 */
