@@ -1,2 +1,2 @@
 --------- beginning of main
-12-12 08:35:16.164  1969  1969 I Shot    : copied 705x1567 213072 bytes
+12-12 08:35:20.329  2084  2084 I Shot    : copied 705x1567 126239 bytes
