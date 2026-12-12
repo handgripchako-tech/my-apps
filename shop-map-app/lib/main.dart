@@ -76,7 +76,8 @@ class SavedOnlyTileProvider extends TileProvider {
   @override
   ImageProvider getImage(TileCoordinates c, TileLayer options) {
     final f = File('$dir/${c.z}/${c.x}/${c.y}.png');
-    return f.existsSync() ? FileImage(f) : MemoryImage(_blank);
+    if (f.existsSync()) return FileImage(f);
+    return MemoryImage(_blank);
   }
 }
 
