@@ -1,6 +1,11 @@
 package com.chako.approve
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
+import android.content.Intent
+import android.app.PendingIntent
+import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentProvider
@@ -34,8 +39,7 @@ object Shot {
 
     fun take(service: AccessibilityService) {
         if (Build.VERSION.SDK_INT < 31) return toast(service, "この端末では使えません")
-        // 通知パネルを閉じてから撮る
-        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        // 通知パネルが閉じ終わるのを待ってから撮る
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching {
                 service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor,
@@ -82,7 +86,28 @@ class ShotTile : TileService() {
     override fun onClick() {
         val service = PasteService.instance
         if (service == null) Toast.makeText(this, "承認ボタンのユーザー補助をオンにしてください", Toast.LENGTH_LONG).show()
-        else Shot.take(service)
+        else {
+            close()
+            Shot.take(service)
+        }
+    }
+
+    // 通知パネルは、透明な画面を一瞬開くと確実に閉じる
+    @Suppress("DEPRECATION")
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun close() {
+        val intent = Intent(this, CloseShadeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (Build.VERSION.SDK_INT >= 34)
+            startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
+        else startActivityAndCollapse(intent)
+    }
+}
+
+/** 開いてすぐ閉じる。 */
+class CloseShadeActivity : Activity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        finish()
     }
 }
 
