@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'fs.dart';
+import 'jobs.dart';
 import 'launch.dart';
 import 'ops.dart';
 import 'ui.dart';
@@ -277,47 +279,6 @@ class _BrowserPageState extends State<BrowserPage> {
     return err == null;
   }
 
-  // ---------- 同じ名前があるとき ----------
-  Future<ClashAnswer> _askClash(Fs dst, String dir, String name, bool canOverwrite) async {
-    var all = false;
-    final r = await showDialog<Clash>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => PopScope(
-        canPop: false,
-        child: StatefulBuilder(builder: (ctx, set) {
-          Widget b(String label, Clash how, Color bg) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: PcBtn(label, bg: bg, onTap: () => Navigator.pop(ctx, how)),
-              );
-          return pcDialog(
-            ctx,
-            '同じ名前があります',
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(name, style: const TextStyle(color: kTxt, fontSize: 15)),
-                const SizedBox(height: 12),
-                b('両方残す（番号を付ける）', Clash.both, kCyan),
-                if (canOverwrite) b('上書きする', Clash.overwrite, kRed),
-                b('飛ばす', Clash.skip, kYellow),
-                if (canOverwrite)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, bottom: 6),
-                    child: Text('上書きすると、古いほうは: ${dst.deleteNoteFor(dst.join(dir, name))}',
-                        style: const TextStyle(color: kMut, fontSize: 12)),
-                  ),
-                PcBtn(all ? '■ 残りも同じにする' : '□ 残りも同じにする', onTap: () => set(() => all = !all)),
-              ],
-            ),
-            [PcBtn('中止', onTap: () => Navigator.pop(ctx, Clash.stop))],
-          );
-        }),
-      ),
-    );
-    return ClashAnswer(r ?? Clash.stop, all);
-  }
-
   // ---------- 開く ----------
   Future<void> _tap(FEntry e, List<FEntry> shown) async {
     if (_sel.isNotEmpty) {
@@ -479,11 +440,15 @@ class _BrowserPageState extends State<BrowserPage> {
     final src = Clip.fs!;
     final items = Clip.items;
     final cut = Clip.cut;
+    if (!Launch.saving) {
+      _pasteBehind(src, items, cut);
+      return;
+    }
     var stopped = false;
     var skipped = 0;
     var placed = <String>[];
     final ok = await _busy(Launch.saving ? '保存中' : (cut ? '移動中' : 'コピー中'), (p) async {
-      await transfer(src, fs, items, _cur, cut, p, ask: (n, can) => _askClash(fs, _cur, n, can));
+      await transfer(src, fs, items, _cur, cut, p, ask: (n, can) => askClash(context, fs, _cur, n, can));
       stopped = p.cancel;
       skipped = p.skipped;
       placed = p.placed;
@@ -507,6 +472,34 @@ class _BrowserPageState extends State<BrowserPage> {
     });
     await _load();
     await _reveal();
+  }
+
+  /// 貼り付けを裏で動かす（その間もほかの操作ができる）
+  void _pasteBehind(Fs src, List<FEntry> items, bool cut) {
+    final dst = fs;
+    final dir = _cur;
+    Clip.clear();
+    if (Jobs.running) pcToast(context, '今の転送が終わったら始めます');
+    Jobs.add(Job(
+      title: cut ? '移動' : 'コピー',
+      srcFs: src,
+      srcPaths: [for (final e in items) e.path],
+      run: (p) => transfer(src, dst, items, dir, cut, p, ask: (n, can) => askClashAnywhere(dst, dir, n, can)),
+      done: (ok, p) {
+        // 失敗・中止のときは、やり直せるように貼り付けの帯を戻す
+        if (!ok && !Clip.has) Clip.set(src, items, cut);
+        Changes.bump(this);
+        if (!mounted) return;
+        _changed = true;
+        final here = _cur == dir;
+        if (here) {
+          _hit
+            ..clear()
+            ..addAll([for (final n in p.placed) dst.join(dir, n)]);
+        }
+        unawaited(_load().then((_) => here ? _reveal() : null));
+      },
+    ));
   }
 
   /// 貼り付けたもののうち、一覧でいちばん上にあるところまでスクロールする
@@ -539,6 +532,10 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _delete() async {
     final items = _selected();
     if (items.isEmpty) return;
+    if (Jobs.uses(fs, [for (final e in items) e.path])) {
+      pcToast(context, '転送中のものは削除できません');
+      return;
+    }
     final one = items.length == 1 ? '\n${items.first.name}' : '';
     final ok = await pcConfirm(context, '削除', '${items.length}件を削除しますか？$one\n${fs.deleteNoteFor(items.first.path)}', ok: '削除', danger: true);
     if (!ok) return;
@@ -556,6 +553,10 @@ class _BrowserPageState extends State<BrowserPage> {
       return;
     }
     final e = items.first;
+    if (Jobs.uses(fs, [e.path])) {
+      pcToast(context, '転送中のものは名前を変えられません');
+      return;
+    }
     final n = await pcPrompt(context, '名前を変える', initial: e.name, ok: '変更');
     if (n == null) return;
     final name = n.trim();
@@ -600,13 +601,16 @@ class _BrowserPageState extends State<BrowserPage> {
     final items = _selected();
     if (items.isEmpty) return;
     final dest = '${Cfg.root}/Download';
-    final ok = await _busy('端末へ保存中',
-        (p) => transfer(fs, localFs, items, dest, false, p, ask: (n, can) => _askClash(localFs, dest, n, can)),
-        cancelable: true);
-    if (ok && mounted) {
-      setState(_sel.clear);
-      pcToast(context, '端末の Download に保存しました');
-    }
+    final src = fs;
+    setState(_sel.clear);
+    if (Jobs.running) pcToast(context, '今の転送が終わったら始めます');
+    Jobs.add(Job(
+      title: '端末へ保存',
+      srcFs: src,
+      srcPaths: [for (final e in items) e.path],
+      run: (p) => transfer(src, localFs, items, dest, false, p, ask: (n, can) => askClashAnywhere(localFs, dest, n, can)),
+      done: (ok, p) => Changes.bump(Object()),
+    ));
   }
 
   Future<void> _info() async {

@@ -42,6 +42,14 @@ SERVICE = """<service
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="share storage with my own device over VPN" />
         </service>
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="copy and move files between my own devices and server" />
+        </service>
         """
 
 PROVIDER = """<provider
@@ -126,6 +134,14 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+
+    private var startedJob = false
+
+    override fun onDestroy() {
+        // この画面で始めた転送は、画面が閉じると続けられない
+        if (startedJob && isFinishing) TransferService.abort(applicationContext)
+        super.onDestroy()
+    }
 
     private fun hasAll(): Boolean {
         return if (Build.VERSION.SDK_INT >= 30) {
@@ -341,6 +357,29 @@ class MainActivity : FlutterActivity() {
                         result.success("error:" + e.message)
                     }
                 }
+                "jobStart" -> {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+                    }
+                    startedJob = true
+                    try {
+                        TransferService.start(applicationContext, call.argument<String>("title") ?: "")
+                        result.success(false)
+                    } catch (e: Exception) {
+                        result.error("job", e.message, null)
+                    }
+                }
+                "jobUpdate" -> result.success(TransferService.update(applicationContext,
+                    call.argument<String>("title") ?: "", call.argument<String>("text") ?: "",
+                    call.argument<Int>("percent") ?: -1))
+                "jobEnd" -> {
+                    TransferService.end(applicationContext,
+                        call.argument<String>("title") ?: "", call.argument<String>("text") ?: "",
+                        call.argument<Boolean>("show") == true, call.argument<Boolean>("more") == true)
+                    result.success(false)
+                }
+                "background" -> result.success(moveTaskToBack(true))
                 "shareInfo" -> result.success(ShareService.info(this))
                 "shareStart" -> {
                     if (Build.VERSION.SDK_INT >= 33 &&
@@ -377,7 +416,7 @@ def patch_sources():
     # 共有サーバー（Java）は native/ にあるものを入れる
     java_dir = "android/app/src/main/java/com/chako/filer_app"
     os.makedirs(java_dir, exist_ok=True)
-    for name in ("FmServer.java", "ShareService.java"):
+    for name in ("FmServer.java", "ShareService.java", "TransferService.java"):
         shutil.copy(os.path.join("native", name), os.path.join(java_dir, name))
     print("kotlin / java / xml: 作成しました")
 

@@ -9,6 +9,7 @@ import 'clean.dart';
 import 'cleanscan.dart';
 import 'fs.dart';
 import 'hot.dart';
+import 'jobs.dart';
 import 'launch.dart';
 import 'ops.dart';
 import 'scan.dart';
@@ -50,6 +51,26 @@ class FilerApp extends StatelessWidget {
           backgroundColor: kBg,
           shape: RoundedRectangleBorder(side: BorderSide(color: kLine, width: 2)),
         ),
+      ),
+      navigatorKey: navKey,
+      // 裏の転送があるあいだは、どの画面でも下に進み具合を出す
+      builder: (context, child) => ValueListenableBuilder<int>(
+        valueListenable: Jobs.tick,
+        builder: (c, v, w) {
+          final mq = MediaQuery.of(c);
+          final bar = Jobs.running && mq.viewInsets.bottom == 0;
+          return Column(
+            children: [
+              Expanded(
+                child: MediaQuery(
+                  data: bar ? mq.removePadding(removeBottom: true) : mq,
+                  child: child!,
+                ),
+              ),
+              if (bar) JobBar(),
+            ],
+          );
+        },
       ),
       home: const HomePage(),
     );
@@ -649,7 +670,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       Tile(icon: 'android', color: kGreen, name: 'アプリ', sub: _sub('apk'), onTap: () => _openCat('アプリ（APK）', 'apk')),
       Tile(icon: 'schedule', color: kYellow, name: '新着ファイル', sub: _sub('recent'), onTap: () => _openCat('新着ファイル（7日）', 'recent')),
     ];
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: kBg,
       body: SafeArea(
         child: Column(
@@ -724,6 +745,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _keyBar(),
           ],
         ),
+      ),
+    );
+    // 転送中に戻るで閉じると止まってしまうので、裏に回す
+    return ValueListenableBuilder<int>(
+      valueListenable: Jobs.tick,
+      builder: (c, v, w) => PopScope(
+        canPop: !Jobs.running,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) channel.invokeMethod('background');
+        },
+        child: page,
       ),
     );
   }

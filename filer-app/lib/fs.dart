@@ -584,7 +584,7 @@ class ServerFs extends Fs {
   }
 
   /// こちらのファイルを、受け取りながら別の通信先（dst）へ送る
-  Future<void> relayTo(String srcPath, ServerFs dst, String destPath) async {
+  Future<void> relayTo(String srcPath, ServerFs dst, String destPath, {void Function(int got, int want)? onBytes}) async {
     final client = http.Client();
     try {
       final get = http.Request('GET', _u('/fm/download', {'path': srcPath}));
@@ -601,6 +601,7 @@ class ServerFs extends Fs {
           want,
           from.stream.map((b) {
             got += b.length;
+            onBytes?.call(got, want);
             return b;
           }));
       // 途中で切れたものを成功にしない（移動だと元を消すため）

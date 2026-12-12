@@ -7,6 +7,8 @@ class Progress {
   String text = '';
   int done = 0;
   int total = 0;
+  double part = 0; // いまの1件がどこまで進んだか（0〜1）
+  String top = ''; // いまの1件の元の場所
   bool cancel = false;
   String info = ''; // 入っていれば「件数」の代わりに出す
   int skipped = 0;
@@ -96,6 +98,8 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
   for (final it in items) {
     if (p.cancel) break;
     p.text = it.name;
+    p.top = it.path;
+    p.part = 0;
     p.update();
     if (sameKind) {
       if (it.isDir && (destDir == it.path || destDir.startsWith('${it.path}/'))) {
@@ -156,6 +160,7 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
       }
     }
     if (!p.cancel) p.placed.add(old != null ? it.name : name);
+    p.part = 0;
     p.done++;
     p.update();
   }
@@ -218,7 +223,9 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
   if (!src.isServer && dst is ServerFs) {
     await dst.upload(e.path, to);
   } else if (src is ServerFs && !dst.isServer) {
-    await src.download(e.path, to);
+    await src.download(e.path, to, cancelled: () => p.cancel, onBytes: (got, want) {
+      _bytes(p, e, '取得中', got, want ?? e.size);
+    });
   } else if (src is ServerFs && dst is ServerFs) {
     // サーバーとサブ機の間は、まず直接。だめならこの端末を通す
     final pull = src is ShareFs && dst is! ShareFs;
@@ -226,15 +233,20 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
     if (pull || push) {
       final server = pull ? dst : src;
       final done = await server.direct(pull ? 'pull' : 'push', e.path, to, () => p.cancel, (b, t) {
-        p.text = '${e.name}\n直接転送 ${fmtSize(b)} / ${fmtSize(t)}';
-        p.update();
+        _bytes(p, e, '直接転送', b, t);
       });
       if (done) return;
     }
     p.text = '${e.name}\nメイン機を経由して転送';
     p.update();
-    await src.relayTo(e.path, dst, to);
+    await src.relayTo(e.path, dst, to, onBytes: (got, want) => _bytes(p, e, 'メイン機を経由して転送', got, want));
   } else {
     throw FsError('この組み合わせはまだ対応していません');
   }
+}
+
+void _bytes(Progress p, FEntry e, String how, int got, int all) {
+  if (all > 0 && e.path == p.top && !e.isDir) p.part = (got / all).clamp(0.0, 1.0).toDouble();
+  p.text = '${e.name}\n$how ${fmtSize(got)} / ${fmtSize(all)}';
+  p.update();
 }
