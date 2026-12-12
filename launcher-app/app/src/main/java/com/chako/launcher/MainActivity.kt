@@ -444,6 +444,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        prefs.getString("armbat_pending", null)?.let { p ->
+            prefs.edit().remove("armbat_pending").apply()
+            Thread { try { Slots.save(p, 0) } catch (e: Exception) { } }.start()
+        }
         ui.removeCallbacks(sysRun)
         ui.post(sysRun)
         if (term) {
@@ -3286,8 +3290,8 @@ class MainActivity : Activity() {
     private fun slotMenu(g: Game, pkg: String) {
         val slots = Slots.list(pkg)
         val items = listOf("今の状態で起動") +
-            slots.map { "枠${it.first}（${Slots.stamp(it.second)}）から起動" } +
-            listOf("枠に保存・消す…")
+            slots.map { Slots.label(pkg, it.first, it.second) + " から起動" } +
+            listOf("枠の操作（保存・名前・消す）…")
         pcMenu(gameTitle(g) + "（起動中なら一度閉じてから）", items) { w ->
             when {
                 w == 0 -> startGame(g)
@@ -3301,24 +3305,31 @@ class MainActivity : Activity() {
     }
 
     private fun slotEdit(g: Game, pkg: String) {
-        val slots = Slots.list(pkg)
+        val slots = Slots.list(pkg).filter { it.first > 0 }
         val items = listOf("今の状態を新しい枠に保存") +
-            slots.map { "枠${it.first}に上書き保存" } +
-            slots.map { "枠${it.first}を消す" }
+            slots.map { Slots.label(pkg, it.first, it.second) + " …" }
         pcMenu(gameTitle(g) + "：枠の操作", items) { w ->
-            when {
-                w == 0 -> {
-                    val n = Slots.nextNumber(pkg)
-                    toast(Slots.save(pkg, n) ?: "枠$n に保存しました")
+            if (w == 0) {
+                val n = Slots.nextNumber(pkg)
+                pcInput("枠$n の名前（空でもOK）", "", "例: ART中、天井前", "保存") { t ->
+                    val err = Slots.save(pkg, n)
+                    if (err == null) Slots.setName(pkg, n, t)
+                    toast(err ?: "枠$n に保存しました")
                 }
-                w <= slots.size -> {
-                    val n = slots[w - 1].first
-                    toast(Slots.save(pkg, n) ?: "枠$n に上書きしました")
-                }
-                else -> {
-                    val n = slots[w - 1 - slots.size].first
-                    Slots.delete(pkg, n)
-                    toast("枠$n を消しました")
+            } else {
+                val n = slots[w - 1].first
+                pcMenu(Slots.label(pkg, n, slots[w - 1].second), listOf("今の状態で上書き保存", "名前を変える", "この枠を消す")) { k ->
+                    when (k) {
+                        0 -> toast(Slots.save(pkg, n) ?: "枠$n に上書きしました")
+                        1 -> pcInput("枠$n の名前", Slots.name(pkg, n), "例: ART中、天井前", "決定") { t ->
+                            Slots.setName(pkg, n, t)
+                            toast("名前を変えました")
+                        }
+                        else -> {
+                            Slots.delete(pkg, n)
+                            toast("枠$n を消しました")
+                        }
+                    }
                 }
             }
         }
@@ -3330,6 +3341,10 @@ class MainActivity : Activity() {
             android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show()
         } else {
             prefs.edit().putLong("glast:" + g.path, System.currentTimeMillis()).apply()
+            // Armbat のゲームは、ランチャーに戻った時に自動枠（枠0）へ今の状態を保存する
+            if (gamePlayer(g) == Player.ARMBAT) {
+                Slots.pkg(this, g.path)?.let { prefs.edit().putString("armbat_pending", it).apply() }
+            }
         }
     }
 
