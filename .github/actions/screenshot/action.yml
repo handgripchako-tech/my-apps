@@ -1,0 +1,47 @@
+name: screenshot
+description: 仮想端末で APK の画面を撮り、screens ブランチの <app>/ に置く
+inputs:
+  apk: { required: true }
+  package: { required: true }
+  app: { required: true }
+  steps: { required: false, default: '' }
+  token: { required: true }
+runs:
+  using: composite
+  steps:
+    - name: KVM を使えるようにする
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        profile: pixel_6
+        disable-animations: true
+        script: bash tools/screenshot.sh "${{ inputs.apk }}" "${{ inputs.package }}" /tmp/shots ${{ inputs.steps }}
+    - name: screens ブランチに置く
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        APP: ${{ inputs.app }}
+      run: |
+        url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}"
+        for i in 1 2 3; do
+          rm -rf /tmp/screens
+          if ! git clone -q --depth 1 -b screens "$url" /tmp/screens; then
+            git init -q -b screens /tmp/screens
+            git -C /tmp/screens remote add origin "$url"
+          fi
+          rm -rf "/tmp/screens/$APP"
+          cp -r /tmp/shots "/tmp/screens/$APP"
+          echo "run ${GITHUB_RUN_NUMBER} ${GITHUB_SHA}" > "/tmp/screens/$APP/run.txt"
+          git -C /tmp/screens add -A
+          git -C /tmp/screens -c user.name=github-actions -c user.email=actions@users.noreply.github.com \
+            commit -qm "$APP の画面 (run ${GITHUB_RUN_NUMBER})"
+          git -C /tmp/screens push -q origin screens && exit 0
+          sleep 5
+        done
+        exit 1

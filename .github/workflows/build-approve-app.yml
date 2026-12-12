@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'approve-app/**'
+      - 'tools/screenshot.sh'
+      - '.github/actions/screenshot/**'
       - '.github/workflows/build-approve-app.yml'
   workflow_dispatch:
 
@@ -60,6 +62,12 @@ jobs:
           title: 最新の承認ボタンAPK
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: approve-v${{ github.run_number }}.apk
+          retention-days: 1
+
       - name: ntfy 通知（成功）
         if: success()
         uses: ./.github/actions/ntfy-notify
@@ -77,5 +85,23 @@ jobs:
           app: 承認ボタン
           tag: approve-latest
           status: failure
+
+  # 画面の確認用。APK の公開と通知を待たせないように別にする
+  screens:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+      - uses: ./.github/actions/screenshot
+        with:
+          apk: approve-v${{ github.run_number }}.apk
+          package: com.chako.approve
+          app: approve
+          steps: approve-app/screens.sh
+          token: ${{ secrets.GITHUB_TOKEN }}
 
 # ビルドは my-apps（公開リポジトリ）で行う
