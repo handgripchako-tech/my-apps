@@ -25,7 +25,7 @@ class Pmd {
   Pmd._();
 
   /// PMD曲の拡張子(中身かどうかはネイティブ側でも確認する)
-  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus', 'dew'};
+  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus', 'dew', 'bfm'};
 
   /// 標準MIDI(.mid)。SoundFont（GS対応）で鳴らす
   static bool _isMid(String path) {
@@ -64,17 +64,23 @@ class Pmd {
   /// DewPrism(PS1) の曲。曲データと波形をまとめた .dew を、本体の再生処理を再現して鳴らす
   static bool isDew(String path) => path.toLowerCase().endsWith('.dew');
 
-  /// 保存してある本体が .dew の曲か（スマホ内ファイル名で）
-  static bool isDewSrc(Directory pd, String fn) => isDew(srcFile(pd, _stemOf(fn)).path);
+  /// ブレイブフェンサー武蔵伝(PS1) の曲。楽譜と楽器をまとめた .bfm
+  static bool isBfm(String path) => path.toLowerCase().endsWith('.bfm');
+
+  /// 保存してある本体がゲームの元データ(.dew / .bfm)の曲か（スマホ内ファイル名で）
+  static bool isGameSrc(Directory pd, String fn) {
+    final p = srcFile(pd, _stemOf(fn)).path;
+    return isDew(p) || isBfm(p);
+  }
 
   /// ネイティブ側の関数名の頭（pmd / mdt / wm）
   static String _kind(String path) =>
-      isDew(path) ? 'dew' : _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
+      isBfm(path) ? 'bfm' : isDew(path) ? 'dew' : _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
       _isMdt(path) ? 'mdt' : (_isWm(path) ? 'wm' : (_isPai(path) ? 'pai' : (_isFal(path) ? 'fal' : 'pmd')));
 
   /// 本体の保存用の拡張子
   static String _srcExt(String path) =>
-      isDew(path) ? '.dew' : _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
+      isBfm(path) ? '.bfm' : isDew(path) ? '.dew' : _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
       _isMdt(path) ? '.mdt' : (_isWm(path) ? '.wm' : (_isPai(path) ? '.pai' : (_isFal(path) ? '.fal' : '.m')));
 
   /// WM の曲を鳴らすためのドライバ(MUSIC.COM)が保存済みか
@@ -158,6 +164,8 @@ class Pmd {
     if (fa.existsSync()) return fa;
     final de = File('${pd.path}/pmdsrc/$stem.dew');
     if (de.existsSync()) return de;
+    final bf = File('${pd.path}/pmdsrc/$stem.bfm');
+    if (bf.existsSync()) return bf;
     return File('${pd.path}/pmdsrc/$stem.m');
   }
 

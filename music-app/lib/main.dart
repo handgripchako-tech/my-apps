@@ -588,7 +588,7 @@ class Offline {
         if (!(low.endsWith('.wav') || low.endsWith('.flac'))) continue;
         if (todo.contains(fn)) continue;
         if (Pmd.hasSrc(pd, fn)) {
-          if (Pmd.isDewSrc(pd, fn)) continue; // .dew は元データのまま鳴らす（AACにしない）
+          if (Pmd.isGameSrc(pd, fn)) continue; // .dew/.bfm は元データのまま鳴らす（AACにしない）
           if (low.endsWith('.wav')) todo.add(fn); // WAVが無くても、PMD本体から作る
           continue;
         }
@@ -1300,7 +1300,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           Pmd.hasSrc(off.phoneDir, it.p.substring(6))) {
         toast(Pmd.isMidi(it.p)
             ? 'MIDIを音にしています…'
-            : Pmd.isDewSrc(off.phoneDir!, it.p.substring(6))
+            : Pmd.isGameSrc(off.phoneDir!, it.p.substring(6))
                 ? 'BGMを音にしています…'
                 : 'PMDを変換中…');
       }
@@ -1744,7 +1744,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           fail++;
           lastErr = Pmd.isMidi(f.name)
               ? 'MIDI/MUSとして読めませんでした'
-              : Pmd.isDew(f.name) ? '.dew として読めませんでした' : 'PMDとして読めませんでした';
+              : Pmd.isDew(f.name) ? '.dew として読めませんでした' : Pmd.isBfm(f.name) ? '.bfm として読めませんでした' : 'PMDとして読めませんでした';
           continue;
         }
         final stem = _hash('pmd|${f.name}|${f.size}');
@@ -2482,7 +2482,7 @@ class _HomePageState extends State<HomePage> {
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
         title: Text('[ ${h.curPl.name} ]', style: kTitle),
         children: [
-          mi(c, 'ゲームの曲（PMD・WM・PAI・ファルコム・MIDI・dew）を追加', 'pmd'),
+          mi(c, 'ゲームの曲（PMD・WM・PAI・ファルコム・MIDI・dew・bfm）を追加', 'pmd'),
           mi(c, 'スマホ内のファイルを追加', 'phone'),
           mi(c, 'ストックから追加（サーバーで変換済み）', 'stock'),
           mi(c, 'MIDIの音色（SoundFont）', 'sf'),
