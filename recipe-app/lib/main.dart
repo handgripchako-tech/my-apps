@@ -430,7 +430,15 @@ List<Recipe> findRecipes(String text, List<Recipe> all) {
     if (!out.contains(r)) out.add(r);
   }
 
-  kAlias.forEach((k, names) {
+  // 鶏むねこまの雑炊は、その日の味のレシピと下茹でだけを出す
+  final koma = text.contains('スープジャーの雑炊') && text.contains('鶏むねこま');
+  kAlias.forEach((k, list) {
+    final names = koma && k == 'スープジャーの雑炊'
+        ? [
+            text.contains('豆乳') ? '鶏むねこまの豆乳みそ雑炊' : '鶏むねこまの赤みそ雑炊',
+            '鶏むねこまの下茹で（5食分）',
+          ]
+        : list;
     if (text.contains(k)) {
       for (final r in all) {
         if (names.contains(r.name)) add(r);
