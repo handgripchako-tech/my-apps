@@ -38,9 +38,13 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
+// 自分でクリップボードに入れたものの目印
+private const val OWN_LABEL = "Claudeへ"
+
 class FloatService : Service() {
     companion object {
         var alive = false
+        var instance: FloatService? = null
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -63,6 +67,13 @@ class FloatService : Service() {
     private var running = false
     private var result: Result? = null
     private var unread = false
+    // コピーを確認できたら浮きボタンを 📋 にする（コマンド窓に入れるまで）
+    private var copied = false
+    private var seenAt = 0L
+    private var filledAt = 0L
+    private var probe: View? = null
+    private var field: EditText? = null
+    private var note: TextView? = null
 
     // Claude（と確認用にこのアプリ）が前面なら承認ボタン、それ以外ならカメラ
     private val watch = object : Runnable {
@@ -91,6 +102,7 @@ class FloatService : Service() {
             prefs(this).edit().putBoolean("camera", !prefs(this).getBoolean("camera", true)).apply()
         foreground()
         alive = true
+        instance = this
         if (!added) {
             addBubble()
             Shot.hide = { on -> capturing = on; apply() }
@@ -103,6 +115,8 @@ class FloatService : Service() {
 
     override fun onDestroy() {
         alive = false
+        instance = null
+        endProbe()
         Shot.hide = null
         ui.removeCallbacks(tick)
         ui.removeCallbacks(watch)
@@ -243,6 +257,7 @@ class FloatService : Service() {
         if (camera) return paint("📷", 0x99455A64.toInt())
         val state = last?.optString("state")
         when {
+            pending == null && copied -> paint("📋", 0xFF00C853.toInt())
             // 自分で実行したコマンドは、サーバーにつながらなくても表示する
             pending == null && running -> paint("…", 0xFF1976D2.toInt())
             pending == null && unread -> paint(if (result!!.ok) "✅" else "❌", if (result!!.ok) 0xFF2E7D32.toInt() else 0xFF6D4C41.toInt())
@@ -289,7 +304,7 @@ class FloatService : Service() {
             var onFocus: (() -> Unit)? = null
             override fun onWindowFocusChanged(has: Boolean) {
                 super.onWindowFocusChanged(has)
-                if (has) { onFocus?.invoke(); onFocus = null }
+                if (has) onFocus?.invoke()
             }
         }.apply {
             orientation = LinearLayout.VERTICAL
@@ -308,6 +323,7 @@ class FloatService : Service() {
             box.addView(r)
         }
 
+        filledAt = 0L
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val controls = mutableListOf<View>()
         if (command) {
@@ -324,6 +340,9 @@ class FloatService : Service() {
             }
             // クリップボードは、この窓が前面になってからでないと読めない
             box.onFocus = { fill(input) }
+            field = input
+            note = text("📋 コピーを入れました", 13f, 0xFF69F0AE.toInt()).apply { visibility = View.GONE }
+            controls.add(note!!)
             val go = button("実行") {}
             go.setOnClickListener {
                 if (isDanger(input.text.toString())) Toast.makeText(this, "消す・変える操作なので長押ししてください", Toast.LENGTH_SHORT).show()
@@ -398,13 +417,64 @@ class FloatService : Service() {
         wm.updateViewLayout(box, p)
     }
 
-    /** コピーした文字を入力欄へ。自分で入れた結果や「見て」は入れない。 */
+    private class Copied(val text: String, val at: Long)
+
+    /** まだ実行していないコピー。自分で入れた結果や「見て」は除く。前面の窓がないと読めない。 */
+    private fun copiedText(): Copied? {
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip ?: return null
+        if (clip.itemCount == 0 || clip.description.label == OWN_LABEL) return null
+        val text = clip.getItemAt(0).text?.toString()?.trim() ?: return null
+        if (text.isEmpty() || text.length > 4000 || text == "見て") return null
+        // 同じ文字でもコピーし直せば時刻が変わる
+        val at = clip.description.timestamp
+        if (at == prefs(this).getLong("usedAt", 0)) return null
+        return Copied(text, at)
+    }
+
+    /** コピーした文字を入力欄へ。 */
     private fun fill(input: EditText) {
-        val clip = getSystemService(ClipboardManager::class.java).primaryClip
-            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim() ?: return
-        val used = prefs(this).getString("used", "")
-        if (clip.isEmpty() || clip.length > 4000 || clip == "見て" || clip == result?.text || clip == used) return
-        input.setText(clip)
+        val c = copiedText() ?: return
+        // 同じコピーは入れ直さない（打ち直した内容を消さない）
+        if (c.at == filledAt) return
+        filledAt = c.at
+        seenAt = c.at
+        input.setText(c.text)
+        note?.visibility = View.VISIBLE
+        copied = false
+        refresh()
+    }
+
+    /** Claude で「コピー」が押されたら、一瞬だけ前面の窓を出してクリップボードを確かめる。 */
+    fun checkCopy() {
+        if (!added || camera || probe != null) return
+        val view = object : View(this) {
+            override fun onWindowFocusChanged(has: Boolean) {
+                super.onWindowFocusChanged(has)
+                if (has && probe === this) post { readCopy(); endProbe() }
+            }
+        }
+        val params = windowParams(1, 1)
+        // キーボードは閉じさせない
+        params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        probe = view
+        wm.addView(view, params)
+        ui.postDelayed({ if (probe === view) endProbe() }, 1000)
+    }
+
+    private fun readCopy() {
+        val c = copiedText() ?: return
+        if (c.at == seenAt) return
+        seenAt = c.at
+        val input = field
+        if (input != null) fill(input) else {
+            copied = true
+            refresh()
+        }
+    }
+
+    private fun endProbe() {
+        probe?.let { wm.removeView(it) }
+        probe = null
     }
 
     private fun execute(raw: String) {
@@ -418,7 +488,7 @@ class FloatService : Service() {
         runCatching { runInTermux(this, cmd, (System.currentTimeMillis() % 1000000000).toInt().also { job = it }) }
             .onSuccess {
                 // 同じコピーを次に開いたときに入れ直さない
-                prefs(this).edit().putString("used", raw.trim()).remove("draft").apply()
+                prefs(this).edit().putLong("usedAt", filledAt).remove("draft").apply()
                 running = true
                 result = null
                 unread = false
@@ -465,7 +535,7 @@ class FloatService : Service() {
 
     /** 入力欄へ入れる。できないときはコピーだけ残す。 */
     private fun put(text: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Claudeへ", text))
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(OWN_LABEL, text))
         val service = PasteService.instance ?: return toast("コピーしました")
         // パネルが閉じるのを待つ
         ui.postDelayed({
@@ -476,6 +546,8 @@ class FloatService : Service() {
     private fun closePanel() {
         panel?.let { wm.removeView(it) }
         panel = null
+        field = null
+        note = null
     }
 
     private fun decide(p: JSONObject, action: String) {

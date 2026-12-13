@@ -2,6 +2,8 @@ package com.chako.approve
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -26,8 +28,30 @@ class PasteService : AccessibilityService() {
         super.onDestroy()
     }
 
-    // 届くのは Claude の画面の出来事だけ。ボタンが止まっていたら出し直す
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = revive(this)
+    private val ui = Handler(Looper.getMainLooper())
+
+    // 届くのは Claude の画面の出来事だけ。ボタンが止まっていたら出し直す。「コピー」が押されたら確かめる
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        revive(this)
+        if (event?.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED || !isCopy(event)) return
+        // クリップボードに入るのを少し待つ
+        ui.postDelayed({ FloatService.instance?.checkCopy() }, 400)
+    }
+
+    private fun isCopy(event: AccessibilityEvent): Boolean {
+        val source = event.source
+        val labels = mutableListOf<CharSequence?>(event.contentDescription, source?.contentDescription, source?.text)
+        labels.addAll(event.text)
+        // アイコンだけのボタンは、中の部品に名前が付いていることがある
+        for (i in 0 until (source?.childCount ?: 0)) {
+            val child = source?.getChild(i)
+            labels.add(child?.contentDescription)
+            labels.add(child?.text)
+        }
+        // 長い本文の中の「コピー」には反応しない
+        return labels.any { it != null && it.length <= 30 && (it.contains("コピー") || it.contains("copy", ignoreCase = true)) }
+    }
+
     override fun onInterrupt() {}
 
     /** クリップボードに入れた text を入力欄へ。できたら true。 */
