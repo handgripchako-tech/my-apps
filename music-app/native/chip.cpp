@@ -153,12 +153,15 @@ static bool nsf_musashi(const Bytes &rom, Bytes &nsf) {
     for (int i = 0; i < 100 && code[0x1F55 + 2 * i] != 0xFF; i++) {
         int first = code[0x1F55 + 2 * i], count = code[0x1F56 + 2 * i];
         if (first < 0x20 || count < 2) continue;  // 前半は効果音
-        bool empty = true;
+        if (i == 24 || i == 26 || i == 34) continue;  // 数秒のジングル
+        bool empty = true, broken = false;
         for (int t = first; t < first + count; t++) {
             int p = code[0x1E24 + 3 * t] | code[0x1E25 + 3 * t] << 8;
-            if (p < 0x8000 || p >= 0xC000 || code[p - 0x8000] != 0xFF) empty = false;
+            // 指し先がバンク8・9の外（プログラム部分）のものは曲ではない
+            if (p < 0x8000 || p >= 0xC000) broken = true;
+            else if (code[p - 0x8000] != 0xFF) empty = false;
         }
-        if (!empty) songs.push_back(i);
+        if (!empty && !broken) songs.push_back(i);
     }
     if (songs.empty()) return false;
 
