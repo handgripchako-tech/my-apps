@@ -856,6 +856,8 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
   // 他アプリ(ゲーム等)に音声フォーカスを奪われても止めない。着信など一時的な割り込みだけ止める
   final AudioPlayer player = AudioPlayer(handleInterruptions: false);
   bool _pausedByCall = false;
+  bool _ducked = false; // ナビの案内中で音量を下げている
+  int _intr = 0;
   final ValueNotifier<int> rev = ValueNotifier<int>(0);
   Api api = Api(kDefaultBase);
   AppState S = AppState();
@@ -907,19 +909,54 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
-      session.interruptionEventStream.listen((e) {
+      session.interruptionEventStream.listen((e) async {
+        // duck/unknown(ゲームの恒久フォーカス)は無視。pause = 着信やナビの案内など一時的な割り込み
         if (e.begin) {
-          // pause = 着信など一時的な割り込みのみ。duck/unknown(ゲームの恒久フォーカス)は無視
-          if (e.type == AudioInterruptionType.pause && player.playing) {
-            _pausedByCall = true;
-            player.pause();
+          if (e.type != AudioInterruptionType.pause) return;
+          final n = ++_intr;
+          // 着信・通話は一時停止、それ以外(ナビの案内など)は音量を下げて鳴らし続ける。
+          // 着信は通話の状態になるのが少し遅れることがあるので、何度か確かめる
+          for (final wait in const [0, 700, 1500]) {
+            await Future.delayed(Duration(milliseconds: wait));
+            if (n != _intr) return;
+            if (await _inCall()) {
+              if (n != _intr) return;
+              if (player.playing) {
+                _pausedByCall = true;
+                await player.pause();
+              }
+              return;
+            }
+            if (n != _intr) return;
+            if (!_ducked) {
+              _ducked = true;
+              await _setGain(gainDb);
+            }
           }
-        } else if (_pausedByCall) {
-          _pausedByCall = false;
-          player.play();
+        } else {
+          _intr++;
+          if (_ducked) {
+            _ducked = false;
+            await _setGain(gainDb);
+          }
+          if (_pausedByCall) {
+            _pausedByCall = false;
+            player.play();
+          }
         }
       });
     } catch (_) {}
+  }
+
+  Future<bool> _inCall() async {
+    try {
+      final m = await AndroidAudioManager().getMode();
+      return m == AndroidAudioHardwareMode.ringtone ||
+          m == AndroidAudioHardwareMode.inCall ||
+          m == AndroidAudioHardwareMode.inCommunication;
+    } catch (_) {
+      return true; // 分からないときは止める
+    }
   }
 
   void _notify() => rev.value++;
@@ -1286,6 +1323,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     var v = pow(10, g / 20).toDouble();
     if (v > 1) v = 1.0;
     if (v < 0) v = 0.0;
+    if (_ducked) v *= 0.3;
     await player.setVolume(v);
   }
 
