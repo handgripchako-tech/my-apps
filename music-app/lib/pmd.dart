@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'net.dart';
 import 'package:path_provider/path_provider.dart';
 
 // native/pmd_wav.c の関数を呼ぶ
@@ -427,7 +428,7 @@ class Pmd {
       final req = http.Request('POST', u)
         ..headers['Content-Type'] = 'application/octet-stream'
         ..bodyBytes = await src.readAsBytes();
-      final c = http.Client();
+      final c = GateClient();
       try {
         final res = await c.send(req).timeout(const Duration(seconds: 15 * 60));
         if (res.statusCode != 200) {

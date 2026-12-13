@@ -12,6 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:http/http.dart' as http;
+import 'net.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'lufs.dart';
@@ -211,7 +212,7 @@ class ApiError implements Exception {
 
 class Api {
   String base;
-  final http.Client c = http.Client();
+  final http.Client c = GateClient();
   Api(this.base);
 
   Uri _u(String path, [Map<String, String>? q]) {
@@ -418,6 +419,7 @@ class Offline {
   bool _syncing = false;
   bool _again = false;
   bool _force = false;
+  bool get forced => _force;
 
   Future<void> init() async {
     try {
@@ -988,6 +990,8 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     api = Api(prefs.getString('base') ?? kDefaultBase);
     Pmd.serverBase = api.base;
     Pmd.onRenamed = (o, n) => replacePhoneFile('local:$o', 'local:$n');
+    await Net.init();
+    Net.forced = () => off.forced;
     await off.init();
     try {
       if (await Permission.notification.isDenied) {
@@ -1304,6 +1308,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
                 ? 'BGMを音にしています…'
                 : 'PMDを変換中…');
       }
+      final net = await Net.allowed();
       String? local;
       if (it.isPhone) local = await Pmd.ensureWav(off.phoneDir, it.p.substring(6));
       local ??= off.localPath(it);
@@ -1323,9 +1328,12 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         try {
           dur = await player.setFilePath(local);
         } catch (_) {
+          if (!net) rethrow;
           dur = await player.setUrl(api.fileUri(it).toString());
         }
       } else {
+        // 保存していないサーバーの曲は、モバイル通信では鳴らさない
+        if (!net) throw ApiError(Net.blockedMsg);
         dur = await player.setUrl(api.fileUri(it).toString());
       }
       if (my != _seq) return;
@@ -1339,7 +1347,12 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       unawaited(Pmd.trim(off.phoneDir, it.p.substring(6)));
       _prepNext();
     } catch (e) {
-      if (my == _seq) _onError();
+      if (my != _seq) return;
+      if (e is ApiError && e.msg == Net.blockedMsg) {
+        _onError(Net.blockedMsg);
+      } else {
+        _onError();
+      }
     }
   }
 
@@ -1436,11 +1449,11 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     await playItem(pl.id, nu);
   }
 
-  void _onError() {
+  void _onError([String msg = '再生できません']) {
     if (_errSeq == _seq) return;
     _errSeq = _seq;
     _err++;
-    toast('再生できません');
+    toast(msg);
     if (_err < 4) {
       Future.delayed(const Duration(milliseconds: 500), () => _step(1));
     } else {
@@ -2489,6 +2502,7 @@ class _HomePageState extends State<HomePage> {
           mi(c, '重複チェック（同じ曲を消す）', 'dup'),
           mi(c, '名前を変更', 'ren'),
           mi(c, 'サーバーの控えからリストを読み込む', 'pull'),
+          mi(c, Net.block ? 'モバイル通信: 使わない（タップで許可）' : 'モバイル通信: 使う（タップで止める）', 'net'),
           mi(c, h.curPl.offline ? 'スマホに保存: ON（タップでOFF）' : 'スマホに保存: OFF（タップでON）', 'off'),
           if (h.curPl.offline) mi(c, '今すぐ保存（回線を問わない）', 'now'),
           mi(c, '曲を全部消す', 'clr', fg: const Color(0xFF8A0000)),
@@ -2506,6 +2520,9 @@ class _HomePageState extends State<HomePage> {
         await h.stop();
         toast(await h.reload(fromServer: true) ? '読み込みました' : '読み込めませんでした');
       }
+    } else if (a == 'net') {
+      await Net.setBlock(!Net.block);
+      toast(Net.block ? 'モバイル通信では通信しません' : 'モバイル通信でも通信します');
     } else if (a == 'phone') {
       h.addPhoneFiles();
     } else if (a == 'stock') {
@@ -3475,7 +3492,7 @@ class VizStore {
         if (path == null) return null;
         b = await h.api.uploadViz(File(path), path.split('.').last);
       } else {
-        final r = await http
+        final r = await h.api.c
             .get(h.api.fileUri(it).replace(path: '/music/api/viz'))
             .timeout(const Duration(seconds: 180));
         if (r.statusCode == 200) b = r.bodyBytes;
