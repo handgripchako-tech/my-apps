@@ -133,8 +133,8 @@ static int load(const char *path){
   vab=data+0x7000;
   if(memcmp(data,".sqv",4) || memcmp(data+16,"MThd",4) || memcmp(vab,"pBAV",4)){ unload(); return 1; }
   nps=r16(vab+18); int nvs=r16(vab+22);
-  if(nps<1 || nps>128 || nvs>255 || 0x7000+2080+512*nps+512>size){ unload(); return 1; }
-  u8 *tab=vab+2080+512*nps; wv=data+((tab+512-data+2047)&~2047L); /* 波形本体はセクタ境界から */
+  if(nps<1 || nps>128 || nvs>255 || 0x7000+2080+512*nps+512>0xA800 || size<0xA800){ unload(); return 1; }
+  u8 *tab=vab+2080+512*nps; wv=data+0xA800; /* 波形本体は塊の先頭から固定の位置 */
   u32 sum=0; memset(vagoff,0,sizeof vagoff);
   for(int i=0;i<=nvs;i++){ sum+=r16(tab+2*i)*8u; vagoff[i]=sum; }
   wvlen=sum;
