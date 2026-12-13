@@ -1304,6 +1304,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     _pushState();
     _notify();
     Pmd.focus(off.phoneDir, it.isPhone ? it.p.substring(6) : null);
+    final sw = Stopwatch()..start();
     try {
       // 前の曲はすぐ黙らせる (一時停止にすると通知が消えることがあるので、音量だけ0にする)
       await player.setVolume(0);
@@ -1325,6 +1326,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       }
       if (my != _seq) return;
       local ??= off.localPath(it);
+      final tReady = sw.elapsedMilliseconds;
       var g = 0.0;
       if (S.norm) {
         final mk = '$plId:${pl.items.length}';
@@ -1332,10 +1334,24 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           _measKey = mk;
           unawaited(api.measureList(plId));
         }
-        g = await _gainFor(it, pl, local != null);
+        // 音量の問い合わせが長引くときは待たずに鳴らし、答えが来てから直す
+        final gf = _gainFor(it, pl, local != null);
+        var late = false;
+        g = await gf.timeout(const Duration(milliseconds: 300), onTimeout: () {
+          late = true;
+          return gainDb;
+        });
         if (my != _seq) return;
+        if (late) {
+          unawaited(gf.then((v) async {
+            if (my != _seq) return;
+            await _setGain(v);
+            _notify();
+          }));
+        }
       }
       await _setGain(g);
+      final tGain = sw.elapsedMilliseconds;
       Duration? dur;
       if (local != null) {
         try {
@@ -1351,6 +1367,13 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       }
       if (my != _seq) return;
       _loadedSeq = my;
+      // 遅かったときだけ内訳を出す (原因を調べるため)
+      final tAll = sw.elapsedMilliseconds;
+      if (tAll >= 700) {
+        String s(int ms) => (ms / 1000).toStringAsFixed(1);
+        toast('切替 ${s(tAll)}秒（準備${s(tReady)} 音量${s(tGain - tReady)} 読込${s(tAll - tGain)}）'
+            '${local == null ? ' サーバーから' : ''}');
+      }
       if (dur != null) {
         mediaItem.add(MediaItem(
             id: it.u, title: it.t, album: pl.name, artist: pl.name, duration: dur));
@@ -3318,7 +3341,11 @@ class _VizPanelState extends State<VizPanel> {
       _data = null;
       _status = 'ANALYZING...';
     });
-    final d = await VizStore.get(widget.h, it);
+    if (!await VizStore.has(it)) {
+      await Future.delayed(const Duration(milliseconds: 1500));
+      if (!mounted || my != _seq) return;
+    }
+    final d = await VizStore.get(widget.h, it, cancellable: true);
     if (!mounted || my != _seq) return;
     if (d == null) {
       setState(() => _status = 'NO SIGNAL');
@@ -3552,7 +3579,8 @@ class VizStore {
   }
 
   // スマホにあればそれを、なければサーバーで解析してもらって保存する
-  static Future<VizData?> get(MusicHandler h, Item it) async {
+  static Future<VizData?> get(MusicHandler h, Item it,
+      {bool cancellable = false}) async {
     try {
       final f = await _file(it);
       if (f != null && await f.exists()) {
@@ -3562,7 +3590,8 @@ class VizStore {
       vz_td.Uint8List? b;
       if (it.isPhone) {
         final path = h.off.localPath(it) ??
-            await Pmd.ensureWav(h.off.phoneDir, it.p.substring(6));
+            await Pmd.ensureWav(h.off.phoneDir, it.p.substring(6),
+                cancellable: cancellable);
         if (path == null) return null;
         b = await h.api.uploadViz(File(path), path.split('.').last);
       } else {
