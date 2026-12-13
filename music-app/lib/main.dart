@@ -874,6 +874,8 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
   int _err = 0;
   int _errSeq = -1;
   int _endSeq = -1;
+  // 読み込みが終わった曲の番号。切り替え中に前の曲が終わっても、次へ飛ばさないための印
+  int _loadedSeq = -1;
   Timer? _saveT;
   bool _inited = false;
 
@@ -885,7 +887,10 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       _onError();
     });
     player.processingStateStream.listen((s) {
-      if (s == ProcessingState.completed && playU != null && _endSeq != _seq) {
+      if (s == ProcessingState.completed &&
+          playU != null &&
+          _loadedSeq == _seq &&
+          _endSeq != _seq) {
         _endSeq = _seq;
         _step(1);
       }
@@ -1298,7 +1303,11 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     mediaItem.add(MediaItem(id: it.u, title: it.t, album: pl.name, artist: pl.name));
     _pushState();
     _notify();
+    Pmd.focus(off.phoneDir, it.isPhone ? it.p.substring(6) : null);
     try {
+      // 前の曲はすぐ黙らせる (一時停止にすると通知が消えることがあるので、音量だけ0にする)
+      await player.setVolume(0);
+      if (my != _seq) return;
       if (it.isPhone &&
           off.localPath(it) == null &&
           Pmd.hasSrc(off.phoneDir, it.p.substring(6))) {
@@ -1310,7 +1319,11 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       }
       final net = await Net.allowed();
       String? local;
-      if (it.isPhone) local = await Pmd.ensureWav(off.phoneDir, it.p.substring(6));
+      if (it.isPhone) {
+        local = await Pmd.ensureWav(off.phoneDir, it.p.substring(6),
+            cancellable: true);
+      }
+      if (my != _seq) return;
       local ??= off.localPath(it);
       var g = 0.0;
       if (S.norm) {
@@ -1337,6 +1350,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         dur = await player.setUrl(api.fileUri(it).toString());
       }
       if (my != _seq) return;
+      _loadedSeq = my;
       if (dur != null) {
         mediaItem.add(MediaItem(
             id: it.u, title: it.t, album: pl.name, artist: pl.name, duration: dur));
@@ -1345,7 +1359,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       _pushState();
       _notify();
       unawaited(Pmd.trim(off.phoneDir, it.p.substring(6)));
-      _prepNext();
+      unawaited(_prepNext());
     } catch (e) {
       if (my != _seq) return;
       if (e is ApiError && e.msg == Net.blockedMsg) {
@@ -1389,7 +1403,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       return max(-30.0, min(0.0, ref - l));
     }
     if (!(isLocal && l != null && allLocal)) {
-      final j = await api.gainInfo(it, pl.id, isLocal ? 10 : 40, it.isPhone ? l : null);
+      final j = await api.gainInfo(it, pl.id, isLocal ? 2 : 10, it.isPhone ? l : null);
       if (j != null) {
         final g = j['gain'];
         return g is num ? g.toDouble() : 0.0;
@@ -1418,24 +1432,32 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     return l;
   }
 
-  void _prepNext() {
+  // 次の2曲と前の1曲を、あらかじめ変換しておく (曲送りで待たないように)
+  Future<void> _prepNext() async {
+    final my = _seq;
+    // 続けて曲送りしている間は始めない
+    await Future.delayed(const Duration(milliseconds: 700));
     final pl = _pl(playPl);
-    if (pl == null || pl.items.length < 2 || order.isEmpty) return;
+    if (my != _seq || pl == null || pl.items.length < 2 || order.isEmpty) return;
+    final n = order.length;
     final i = order.indexOf(playU ?? '');
-    final nu = order[(i + 1) % order.length];
-    for (final it in pl.items) {
-      if (it.u != nu) continue;
+    final done = <String>{playU ?? ''};
+    for (final d in const [1, 2, -1]) {
+      final u = order[(((i + d) % n) + n) % n];
+      if (!done.add(u)) continue;
+      final k = pl.items.indexWhere((x) => x.u == u);
+      if (k < 0) continue;
+      final it = pl.items[k];
       if (it.isPhone) {
-        unawaited(Pmd.ensureWav(off.phoneDir, it.p.substring(6)));
-        break;
+        await Pmd.ensureWav(off.phoneDir, it.p.substring(6), cancellable: true);
+      } else if (d == 1 && !off.has(it)) {
+        if (S.norm) {
+          unawaited(api.gainInfo(it, playPl));
+        } else if (it.m != null && it.m!.isNotEmpty) {
+          api.warm(it);
+        }
       }
-      if (off.has(it)) break;
-      if (S.norm) {
-        api.gainInfo(it, playPl);
-      } else if (it.m != null && it.m!.isNotEmpty) {
-        api.warm(it);
-      }
-      break;
+      if (my != _seq) return;
     }
   }
 

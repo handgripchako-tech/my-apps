@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -297,12 +298,52 @@ class Pmd {
   // ---- ネイティブ呼び出し(同時に1つだけ) --------------------------
   // pmdmini は同時に1曲しか扱えないので、順番待ちにする。
 
-  static Future<void> _tail = Future.value();
+  static final List<_Job> _queue = [];
+  static bool _busy = false;
+  // いま聴きたい曲の変換先。順番待ちの先頭に入れる
+  static String? _wanted;
 
-  static Future<T> _serial<T>(Future<T> Function() job) {
-    final run = _tail.then((_) => job());
-    _tail = run.then((_) {}, onError: (_) {});
-    return run;
+  static Future<T> _serial<T>(Future<T> Function() job,
+      {String? key, bool cancellable = false}) {
+    final c = Completer<T>();
+    final j = _Job(() async {
+      try {
+        c.complete(await job());
+      } catch (e, st) {
+        c.completeError(e, st);
+      }
+    }, () => c.completeError(StateError('cancelled')), key, cancellable);
+    if (key != null && key == _wanted) {
+      _queue.insert(0, j);
+    } else {
+      _queue.add(j);
+    }
+    _pump();
+    return c.future;
+  }
+
+  static Future<void> _pump() async {
+    if (_busy) return;
+    _busy = true;
+    while (_queue.isNotEmpty) {
+      await _queue.removeAt(0).run();
+    }
+    _busy = false;
+  }
+
+  static String _tmpOf(Directory pd, String fn) => '${pd.path}/pmdsrc/$fn.tmp';
+
+  /// 曲を切り替えたときに呼ぶ。[fn] の変換を先頭に回し、飛ばした曲・先読みの順番待ちは取りやめる
+  static void focus(Directory? pd, String? fn) {
+    _wanted = pd == null || fn == null ? null : _tmpOf(pd, fn);
+    final drop =
+        _queue.where((j) => j.cancellable && j.key != _wanted).toList();
+    for (final j in drop) {
+      _queue.remove(j);
+      j.cancel();
+    }
+    final i = _queue.indexWhere((j) => j.key != null && j.key == _wanted);
+    if (i > 0) _queue.insert(0, _queue.removeAt(i));
   }
 
   /// GBAのROMから、[minSec]秒以上の曲(BGMらしいもの)を1曲ずつ .agb にして outDir に書く。
@@ -369,6 +410,7 @@ class Pmd {
     int loops = 2,
     int fadeSec = 4,
     int rate = 44100,
+    bool cancellable = false,
   }) async {
     final libPath = (await libDir()).path;
     final kind = _kind(pmdPath);
@@ -396,7 +438,7 @@ class Pmd {
             calloc.free(title);
             calloc.free(compo);
           }
-        }));
+        }), key: wavPath, cancellable: cancellable);
     if (code == 0) return null;
     if (code == 1) return 'PMDとして読めませんでした';
     if (code == 2) return 'WAVを書き出せませんでした';
@@ -410,7 +452,9 @@ class Pmd {
 
   /// スマホ内ファイル置き場に、fn(=〇〇.wav)があればそのパスを返す。
   /// 無くてPMD本体があれば、WAVを作ってから返す。どちらも無ければ null。
-  static Future<String?> ensureWav(Directory? pd, String fn) async {
+  /// [cancellable] は再生・先読み用。曲を切り替えたら順番待ちから外してよい
+  static Future<String?> ensureWav(Directory? pd, String fn,
+      {bool cancellable = false}) async {
     if (pd == null) return null;
     final wav = File('${pd.path}/$fn');
     try {
@@ -429,7 +473,7 @@ class Pmd {
       }
       final running = _jobs[fn];
       if (running != null) return await running;
-      final job = _render(pd, fn, src, wav);
+      final job = _render(pd, fn, src, wav, cancellable);
       _jobs[fn] = job;
       try {
         return await job;
@@ -442,7 +486,7 @@ class Pmd {
   }
 
   static Future<String?> _render(
-      Directory pd, String fn, File src, File wav) async {
+      Directory pd, String fn, File src, File wav, bool cancellable) async {
     // サーバーの SoundFont を選んでいる .mid は、サーバーで音にして AAC で受け取る
     if (_isMid(src.path)) {
       final m4a = await _serverRender(pd, fn, src);
@@ -450,8 +494,8 @@ class Pmd {
       // サーバーに届かないときは、スマホ内の音色で鳴らす
     }
     // 途中のファイルは、掃除の対象にならない pmdsrc の中に書く
-    final tmp = '${pd.path}/pmdsrc/$fn.tmp';
-    final err = await toWav(src.path, tmp);
+    final tmp = _tmpOf(pd, fn);
+    final err = await toWav(src.path, tmp, cancellable: cancellable);
     if (err != null) {
       try {
         await File(tmp).delete();
@@ -522,7 +566,7 @@ class Pmd {
   }
 
   /// PMD由来のWAVを、新しい順に max 個だけ残す(keepFn は必ず残す)
-  static Future<void> trim(Directory? pd, String keepFn, {int max = 4}) async {
+  static Future<void> trim(Directory? pd, String keepFn, {int max = 5}) async {
     if (pd == null) return;
     try {
       final files = <File>[];
@@ -547,4 +591,12 @@ class Pmd {
       }
     } catch (_) {}
   }
+}
+
+class _Job {
+  _Job(this.run, this.cancel, this.key, this.cancellable);
+  final Future<void> Function() run;
+  final void Function() cancel;
+  final String? key;
+  final bool cancellable;
 }
