@@ -1700,6 +1700,25 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  // GBAのROMを、曲ごとの .agb に分ける（一時フォルダに作り、追加後は本体側にコピーが残る）
+  Future<List<PlatformFile>> _gbaSongs(String romPath, String romName) async {
+    final base = await getTemporaryDirectory();
+    final dir = Directory('${base.path}/gba_scan/${_hash(romName)}');
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
+    if (await Pmd.scanGba(romPath, dir.path) <= 0) return [];
+    final title = _stem(romName).replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+    final out = <PlatformFile>[];
+    await for (final e in dir.list()) {
+      if (e is! File) continue;
+      final n = e.uri.pathSegments.last.replaceAll('.agb', '');
+      out.add(PlatformFile(
+          name: '$title $n.agb', size: await e.length(), path: e.path));
+    }
+    out.sort((a, b) => a.name.compareTo(b.name));
+    return out;
+  }
+
   // PMD(PC-98のFM音源曲)を選んで、WAVに変換していまのリストに追加する。
   // 音色ファイル(.PPC/.P86 とドラムの 2608_*.WAV)も一緒に選べば、アプリ内に保存される。
   Future<void> addPmdFiles() async {
@@ -1717,11 +1736,18 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       const companionExts = {'ppc', 'p86', 'pzi', 'pvi', 'pps', 'ppz', 'wav', 'com', 'bin', 'drv', 'sf2'};
       final songs = <PlatformFile>[];
       var saved = 0;
+      var badRom = 0;
       for (final f in r.files) {
         final src = f.path;
         if (src == null) continue;
         final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : '';
-        if (Pmd.isSong(f.name)) {
+        if (ext == 'gba') {
+          // ROMから長さでBGMらしい曲だけを取り出して、.agb の曲として足す
+          toast('ROMから曲を探しています…');
+          final found = await _gbaSongs(src, f.name);
+          if (found.isEmpty) badRom++;
+          songs.addAll(found);
+        } else if (Pmd.isSong(f.name)) {
           songs.add(f);
         } else if (ext == 'sf2') {
           await Pmd.addSoundFont(src, f.name);
@@ -1778,7 +1804,9 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       }
       unawaited(FilePicker.platform.clearTemporaryFiles().catchError((_) => null));
       if (items.isNotEmpty) addItems(items);
-      if (fail > 0) {
+      if (badRom > 0 && songs.isEmpty) {
+        toast('このROMは対応していないか、BGMが見つかりませんでした');
+      } else if (fail > 0) {
         toast('$fail曲を変換できませんでした: $lastErr');
       } else if (items.isEmpty && saved > 0) {
         toast('音色ファイル$saved個を保存しました');
@@ -2495,7 +2523,7 @@ class _HomePageState extends State<HomePage> {
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
         title: Text('[ ${h.curPl.name} ]', style: kTitle),
         children: [
-          mi(c, 'ゲームの曲（PMD・WM・PAI・ファルコム・MIDI・dew・bfm・agb）を追加', 'pmd'),
+          mi(c, 'ゲームの曲（PMD・WM・PAI・ファルコム・MIDI・dew・bfm・GBAのROM）を追加', 'pmd'),
           mi(c, 'スマホ内のファイルを追加', 'phone'),
           mi(c, 'ストックから追加（サーバーで変換済み）', 'stock'),
           mi(c, 'MIDIの音色（SoundFont）', 'sf'),

@@ -13,6 +13,8 @@ typedef _ToWavC = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>,
     Int32, Int32, Int32, Pointer<Utf8>, Pointer<Utf8>);
 typedef _ToWavD = int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>,
     int, int, int, Pointer<Utf8>, Pointer<Utf8>);
+typedef _ScanC = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Int32);
+typedef _ScanD = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
 typedef _ProbeC = Int32 Function(
     Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _ProbeD = int Function(
@@ -293,6 +295,23 @@ class Pmd {
     final run = _tail.then((_) => job());
     _tail = run.then((_) {}, onError: (_) {});
     return run;
+  }
+
+  /// GBAのROMから、[minSec]秒以上の曲(BGMらしいもの)を1曲ずつ .agb にして outDir に書く。
+  /// 返り値は曲数。-1 は対応していないROM（任天堂の標準音源でない）
+  static Future<int> scanGba(String romPath, String outDir, {int minSec = 30}) {
+    return _serial(() => Isolate.run(() {
+          final so = DynamicLibrary.open('libpmdwav.so');
+          final fn = so.lookupFunction<_ScanC, _ScanD>('gba_scan');
+          final a = romPath.toNativeUtf8();
+          final b = outDir.toNativeUtf8();
+          try {
+            return fn(a, b, minSec);
+          } finally {
+            calloc.free(a);
+            calloc.free(b);
+          }
+        }));
   }
 
   /// PMDとして読めて、長さがあるか調べる(変換はしない)

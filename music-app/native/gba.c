@@ -16,6 +16,7 @@
 #define PHASES 512
 
 static uint8_t *rom; static long romsize;
+static int dry;       /* 音を作らず楽譜だけたどる */
 static uint8_t *seen;  /* 詰めるときだけ使う */
 static void mark(long o,long n){ if(seen) for(long i=o<0?0:o;i<o+n&&i<romsize;i++) seen[i]=1; }
 static int solo=-1; static int used[16][5]; static double rate[16]; static int lo[16], hi[16];
@@ -161,7 +162,7 @@ static void note_on(int ti,int key,int vel,int gate,int tied){
         v->loopst=u32(o+8); v->len=u32(o+12); v->wav=o+16; v->fixed=(e[0]&8)!=0;
         if(v->len<=0||v->wav+v->len>romsize) return;
         if(v->loopst>=v->len) v->looped=0;
-        mark(v->wav,v->len); v->data=clean_sample(v->wav,v->len,v->loopst,v->looped);
+        mark(v->wav,v->len); v->data=dry?NULL:clean_sample(v->wav,v->len,v->loopst,v->looped);
     } else if(psg==3){
         long o=(long)w-ROMBASE; if(o<0||o+16>romsize) return; v->wav=o; mark(o,16);
     } else v->duty=w&3;
@@ -423,6 +424,42 @@ static int pack(long h,const char *path){
     return fclose(f)?2:0;
 }
 
+/* ---- ROMから直接取り込む ---- */
+/* 音を作らずに楽譜をたどり、書き出したときの長さ(秒)を返す。使う場所には印が付く */
+static double walk(long h){
+    int n=u8(h); if(!n||n>16) return 0;
+    ntr=n; vg=ptr(h+4); if(vg<0) return 0;
+    memset(V,0,sizeof V); memset(T,0,sizeof T); tempo=150; mark(h,8+4*n);
+    for(int i=0;i<n;i++){ T[i].pc=ptr(h+8+4*i); if(T[i].pc<0) return 0;
+        T[i].on=1; T[i].vol=100; T[i].bendr=2; T[i].lfos=22; T[i].key=60; T[i].vel=127; }
+    dry=1; int tc=0; long f, fade=-1, max=(long)(300*FPS);
+    for(f=0;f<max;f++){
+        tc+=tempo;
+        while(tc>=150){ tc-=150; for(int i=0;i<ntr;i++) track_tick(i); }
+        int playing=0, looping=0, done=1;
+        for(int i=0;i<ntr;i++) if(T[i].on){ playing=1; if(T[i].loops) looping=1; if(T[i].loops<2) done=0; }
+        if(!playing) break;
+        if(looping&&done&&fade<0) fade=f;
+        if(fade>=0 && f-fade>(long)(8*FPS)) break;
+    }
+    dry=0; return f/FPS;
+}
+/* min_sec 秒以上の曲だけ outdir/番号.agb にする。戻り値は曲数、-1は対応していないROM */
+static int scan(const char *outdir,int min_sec){
+    int count; long tab=find_table(&count); if(tab<0||count<5) return -1;
+    int out=0; free(seen); seen=malloc(romsize); if(!seen) return -1;
+    for(int i=0;i<count && i<1000;i++){
+        long h=ptr(tab+8*i), j; if(h<0) continue;
+        for(j=0;j<i;j++) if(ptr(tab+8*j)==h) break;
+        if(j<i) continue;  /* 同じ曲 */
+        memset(seen,0,romsize);
+        if(walk(h)<min_sec) continue;
+        char path[1024]; snprintf(path,sizeof path,"%s/%03d.agb",outdir,i);
+        if(!pack(h,path)) out++;
+    }
+    free(seen); seen=NULL; return out;
+}
+
 #ifdef GBA_APP
 /* ---- アプリから呼ぶ入口 ---- */
 #define API __attribute__((visibility("default")))
@@ -436,11 +473,17 @@ API int gba_to_wav(const char *path,const char *lib,const char *wav,int sr,int l
     if(load(path)||agb_song<0){ free(rom); rom=NULL; return 1; }
     int rc=render(agb_song,wav); free(rom); rom=NULL; return rc;
 }
+API int gba_scan(const char *path,const char *outdir,int min_sec){
+    if(load(path)||agb_song>=0){ free(rom); rom=NULL; return -1; }
+    int n=scan(outdir,min_sec); free(rom); rom=NULL; return n;
+}
 #else
 int main(int argc,char **argv){
     if(argc<3){ fprintf(stderr,"usage: gba_synth ROM list|番号 [out.wav [パート]] / gba_synth ROM pack 番号 out.agb / gba_synth 曲.agb play out.wav\n"); return 1; }
     if(load(argv[1])){ perror(argv[1]); return 1; }
     if(getenv("GBA_NR")) NRK=atof(getenv("GBA_NR"));
+    if(!strcmp(argv[2],"scan")){ if(argc<4) return 1;
+        printf("%d曲\n",scan(argv[3],argc>4?atoi(argv[4]):30)); return 0; }
     if(!strcmp(argv[2],"play")) return argc<4||agb_song<0?1:render(agb_song,argv[3]);
     int count; long tab=find_table(&count);
     if(tab<0){ puts("曲テーブルが見つかりません"); return 1; }
