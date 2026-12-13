@@ -18,6 +18,34 @@ add_library(pmdwav SHARED
     dew.c
     bfm.c
     gba.c
+    chip.cpp
+    gme/Blip_Buffer.cpp
+    gme/Classic_Emu.cpp
+    gme/Data_Reader.cpp
+    gme/Dual_Resampler.cpp
+    gme/Effects_Buffer.cpp
+    gme/Fir_Resampler.cpp
+    gme/Gme_File.cpp
+    gme/M3u_Playlist.cpp
+    gme/Multi_Buffer.cpp
+    gme/Music_Emu.cpp
+    gme/Nes_Apu.cpp
+    gme/Nes_Cpu.cpp
+    gme/Nes_Fds_Apu.cpp
+    gme/Nes_Fme7_Apu.cpp
+    gme/Nes_Namco_Apu.cpp
+    gme/Nes_Oscs.cpp
+    gme/Nes_Vrc6_Apu.cpp
+    gme/Nes_Vrc7_Apu.cpp
+    gme/Nsf_Emu.cpp
+    gme/Nsfe_Emu.cpp
+    gme/Snes_Spc.cpp
+    gme/Spc_Cpu.cpp
+    gme/Spc_Dsp.cpp
+    gme/Spc_Emu.cpp
+    gme/Spc_Filter.cpp
+    gme/gme.cpp
+    gme/ext/emu2413.c
     mdrv2.cpp
     pc98drv.cpp
     x86emu.cpp
@@ -36,6 +64,9 @@ add_library(pmdwav SHARED
     ${PM}/pmdwin/table.cpp
     ${PM}/pmdwin/util.cpp
 )
+
+# game-music-emu 用（Android はリトルエンディアン）
+target_compile_definitions(pmdwav PRIVATE BLARGG_LITTLE_ENDIAN=1)
 
 target_include_directories(pmdwav PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

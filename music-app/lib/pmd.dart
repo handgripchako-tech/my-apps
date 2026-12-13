@@ -28,7 +28,7 @@ class Pmd {
   Pmd._();
 
   /// PMD曲の拡張子(中身かどうかはネイティブ側でも確認する)
-  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus', 'dew', 'bfm', 'agb'};
+  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus', 'dew', 'bfm', 'agb', 'nsf', 'spc'};
 
   /// 標準MIDI(.mid)。SoundFont（GS対応）で鳴らす
   static bool _isMid(String path) {
@@ -73,20 +73,24 @@ class Pmd {
   /// GBA(MP2K) の曲。1曲ぶんの楽譜と楽器を ROM から抜いた .agb
   static bool isAgb(String path) => path.toLowerCase().endsWith('.agb');
 
-  /// 保存してある本体がゲームの元データ(.dew / .bfm / .agb)の曲か（スマホ内ファイル名で）
+  /// ファミコン(.nsf) と スーファミ(.spc) の曲。game-music-emu で鳴らす
+  static bool isNsf(String path) => path.toLowerCase().endsWith('.nsf');
+  static bool isSpc(String path) => path.toLowerCase().endsWith('.spc');
+
+  /// 保存してある本体がゲームの元データ(.dew / .bfm / .agb / .nsf / .spc)の曲か（スマホ内ファイル名で）
   static bool isGameSrc(Directory pd, String fn) {
     final p = srcFile(pd, _stemOf(fn)).path;
-    return isDew(p) || isBfm(p) || isAgb(p);
+    return isDew(p) || isBfm(p) || isAgb(p) || isNsf(p) || isSpc(p);
   }
 
   /// ネイティブ側の関数名の頭（pmd / mdt / wm）
   static String _kind(String path) =>
-      isAgb(path) ? 'gba' : isBfm(path) ? 'bfm' : isDew(path) ? 'dew' : _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
+      isNsf(path) ? 'nsf' : isSpc(path) ? 'spc' : isAgb(path) ? 'gba' : isBfm(path) ? 'bfm' : isDew(path) ? 'dew' : _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
       _isMdt(path) ? 'mdt' : (_isWm(path) ? 'wm' : (_isPai(path) ? 'pai' : (_isFal(path) ? 'fal' : 'pmd')));
 
   /// 本体の保存用の拡張子
   static String _srcExt(String path) =>
-      isAgb(path) ? '.agb' : isBfm(path) ? '.bfm' : isDew(path) ? '.dew' : _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
+      isNsf(path) ? '.nsf' : isSpc(path) ? '.spc' : isAgb(path) ? '.agb' : isBfm(path) ? '.bfm' : isDew(path) ? '.dew' : _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
       _isMdt(path) ? '.mdt' : (_isWm(path) ? '.wm' : (_isPai(path) ? '.pai' : (_isFal(path) ? '.fal' : '.m')));
 
   /// WM の曲を鳴らすためのドライバ(MUSIC.COM)が保存済みか
@@ -174,6 +178,10 @@ class Pmd {
     if (bf.existsSync()) return bf;
     final gb = File('${pd.path}/pmdsrc/$stem.agb');
     if (gb.existsSync()) return gb;
+    final ns = File('${pd.path}/pmdsrc/$stem.nsf');
+    if (ns.existsSync()) return ns;
+    final sp = File('${pd.path}/pmdsrc/$stem.spc');
+    if (sp.existsSync()) return sp;
     return File('${pd.path}/pmdsrc/$stem.m');
   }
 
@@ -307,6 +315,23 @@ class Pmd {
           final b = outDir.toNativeUtf8();
           try {
             return fn(a, b, minSec);
+          } finally {
+            calloc.free(a);
+            calloc.free(b);
+          }
+        }));
+  }
+
+  /// .nsf か対応しているファミコンのROM(.nes)を、1曲ずつの .nsf にして outDir に書く。
+  /// 返り値は曲数。-1 は対応していないROM
+  static Future<int> scanNsf(String path, String outDir) {
+    return _serial(() => Isolate.run(() {
+          final so = DynamicLibrary.open('libpmdwav.so');
+          final fn = so.lookupFunction<_ScanC, _ScanD>('nsf_scan');
+          final a = path.toNativeUtf8();
+          final b = outDir.toNativeUtf8();
+          try {
+            return fn(a, b, 0);
           } finally {
             calloc.free(a);
             calloc.free(b);

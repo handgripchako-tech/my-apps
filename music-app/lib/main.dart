@@ -590,7 +590,7 @@ class Offline {
         if (!(low.endsWith('.wav') || low.endsWith('.flac'))) continue;
         if (todo.contains(fn)) continue;
         if (Pmd.hasSrc(pd, fn)) {
-          if (Pmd.isGameSrc(pd, fn)) continue; // .dew/.bfm/.agb は元データのまま鳴らす（AACにしない）
+          if (Pmd.isGameSrc(pd, fn)) continue; // .dew/.bfm/.agb/.nsf/.spc は元データのまま鳴らす（AACにしない）
           if (low.endsWith('.wav')) todo.add(fn); // WAVが無くても、PMD本体から作る
           continue;
         }
@@ -1719,6 +1719,25 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     return out;
   }
 
+  // ファミコンのROMや曲が複数入った .nsf を、曲ごとの .nsf に分ける
+  Future<List<PlatformFile>> _nsfSongs(String path, String name) async {
+    final base = await getTemporaryDirectory();
+    final dir = Directory('${base.path}/nsf_scan/${_hash(name)}');
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
+    if (await Pmd.scanNsf(path, dir.path) <= 0) return [];
+    final title = _stem(name).replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+    final out = <PlatformFile>[];
+    await for (final e in dir.list()) {
+      if (e is! File) continue;
+      final n = e.uri.pathSegments.last.replaceAll('.nsf', '');
+      out.add(PlatformFile(
+          name: '$title $n.nsf', size: await e.length(), path: e.path));
+    }
+    out.sort((a, b) => a.name.compareTo(b.name));
+    return out;
+  }
+
   // PMD(PC-98のFM音源曲)を選んで、WAVに変換していまのリストに追加する。
   // 音色ファイル(.PPC/.P86 とドラムの 2608_*.WAV)も一緒に選べば、アプリ内に保存される。
   Future<void> addPmdFiles() async {
@@ -1745,6 +1764,11 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           // ROMから長さでBGMらしい曲だけを取り出して、.agb の曲として足す
           toast('ROMから曲を探しています…');
           final found = await _gbaSongs(src, f.name);
+          if (found.isEmpty) badRom++;
+          songs.addAll(found);
+        } else if (ext == 'nes' || ext == 'nsf') {
+          toast('曲を取り出しています…');
+          final found = await _nsfSongs(src, f.name);
           if (found.isEmpty) badRom++;
           songs.addAll(found);
         } else if (Pmd.isSong(f.name)) {
@@ -1783,7 +1807,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           fail++;
           lastErr = Pmd.isMidi(f.name)
               ? 'MIDI/MUSとして読めませんでした'
-              : Pmd.isDew(f.name) ? '.dew として読めませんでした' : Pmd.isBfm(f.name) ? '.bfm として読めませんでした' : Pmd.isAgb(f.name) ? '.agb として読めませんでした' : 'PMDとして読めませんでした';
+              : Pmd.isDew(f.name) ? '.dew として読めませんでした' : Pmd.isBfm(f.name) ? '.bfm として読めませんでした' : Pmd.isAgb(f.name) ? '.agb として読めませんでした' : Pmd.isNsf(f.name) || Pmd.isSpc(f.name) ? '.nsf/.spc として読めませんでした' : 'PMDとして読めませんでした';
           continue;
         }
         final stem = _hash('pmd|${f.name}|${f.size}');
@@ -2523,7 +2547,7 @@ class _HomePageState extends State<HomePage> {
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
         title: Text('[ ${h.curPl.name} ]', style: kTitle),
         children: [
-          mi(c, 'ゲームの曲（PMD・WM・PAI・ファルコム・MIDI・dew・bfm・GBAのROM）を追加', 'pmd'),
+          mi(c, 'ゲームの曲（PMD・WM・PAI・ファルコム・MIDI・dew・bfm・GBA/FCのROM・nsf・spc）を追加', 'pmd'),
           mi(c, 'スマホ内のファイルを追加', 'phone'),
           mi(c, 'ストックから追加（サーバーで変換済み）', 'stock'),
           mi(c, 'MIDIの音色（SoundFont）', 'sf'),
