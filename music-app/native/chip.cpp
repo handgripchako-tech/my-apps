@@ -101,6 +101,21 @@ static int to_wav(const char *path, const char *wav, int rate, int fade_sec) {
     return ok ? 0 : 2;
 }
 
+// 読み込み $8000・初期化 $C000 の .nsf の見出しを作る
+static void nsf_header(Bytes &nsf, int songs, int play) {
+    nsf.assign(128, 0);
+    memcpy(nsf.data(), "NESM\x1a", 5);
+    nsf[5] = 1;
+    nsf[6] = (uint8_t)songs;
+    nsf[7] = 1;
+    nsf[0x09] = 0x80;
+    nsf[0x0B] = 0xC0;
+    nsf[0x0C] = play & 255;
+    nsf[0x0D] = play >> 8;
+    nsf[0x6E] = 0xFF;
+    nsf[0x6F] = 0x40;  // NTSC 16639us
+}
+
 // 魔神英雄伝ワタル外伝(FC)の ROM から .nsf を組み立てる。
 // 音の処理と曲データはバンク13($8000 初期化 / $8003 毎フレーム / $8006 曲指定)、曲テーブルは $89E4。
 static bool nsf_from_rom(const Bytes &rom, Bytes &nsf) {
@@ -117,20 +132,42 @@ static bool nsf_from_rom(const Bytes &rom, Bytes &nsf) {
     }
     if (songs.empty()) return false;
 
-    nsf.assign(128, 0);
-    memcpy(nsf.data(), "NESM\x1a", 5);
-    nsf[5] = 1;
-    nsf[6] = (uint8_t)songs.size();
-    nsf[7] = 1;
-    nsf[0x09] = 0x80;  // 読み込み $8000
-    nsf[0x0B] = 0xC0;  // 初期化 $C000
-    nsf[0x0C] = 0x03;
-    nsf[0x0D] = 0x80;  // 再生 $8003
-    nsf[0x6E] = 0xFF;
-    nsf[0x6F] = 0x40;  // NTSC 16639us
+    nsf_header(nsf, (int)songs.size(), 0x8003);
     nsf.insert(nsf.end(), bank, bank + 0x4000);
     // $C000: A=何曲目 → 初期化して、表で引いた曲番号を指定
     static const uint8_t stub[] = {0x48, 0x20, 0x00, 0x80, 0x68, 0xAA, 0xBD, 0x0C, 0xC0, 0x4C, 0x06, 0x80};
+    nsf.insert(nsf.end(), stub, stub + sizeof stub);
+    nsf.insert(nsf.end(), songs.begin(), songs.end());
+    return true;
+}
+
+// からくり剣豪伝ムサシロード(FC)。MMC3 の8KBバンク8・9 に音の処理と曲データがある。
+// $98F1 初期化 / $9A78 毎フレーム / $9946 曲指定。曲テーブルは $9F55、トラックの表は $9E23
+static bool nsf_musashi(const Bytes &rom, Bytes &nsf) {
+    static const uint8_t sig[] = {0xA9, 0xC0, 0x8D, 0x17, 0x40};
+    if (rom.size() < 16 + 16 * 0x2000 || memcmp(rom.data(), "NES\x1a", 4)) return false;
+    const uint8_t *code = rom.data() + 16 + 8 * 0x2000;
+    if (memcmp(code + 0x1A78, sig, sizeof sig)) return false;
+
+    Bytes songs;
+    for (int i = 0; i < 100 && code[0x1F55 + 2 * i] != 0xFF; i++) {
+        int first = code[0x1F55 + 2 * i], count = code[0x1F56 + 2 * i];
+        if (first < 0x20 || count < 2) continue;  // 前半は効果音
+        bool empty = true;
+        for (int t = first; t < first + count; t++) {
+            int p = code[0x1E24 + 3 * t] | code[0x1E25 + 3 * t] << 8;
+            if (p < 0x8000 || p >= 0xC000 || code[p - 0x8000] != 0xFF) empty = false;
+        }
+        if (!empty) songs.push_back(i);
+    }
+    if (songs.empty()) return false;
+
+    // $C000: A=何曲目 → 初期化して、表で引いた曲番号を指定
+    static const uint8_t stub[] = {0x48, 0xA9, 0x0F, 0x8D, 0x15, 0x40, 0x20, 0xF1, 0x98,
+                                   0xA9, 0x23, 0x85, 0x28, 0xA9, 0x9E, 0x85, 0x29,
+                                   0x68, 0xAA, 0xBD, 0x19, 0xC0, 0x4C, 0x46, 0x99};
+    nsf_header(nsf, (int)songs.size(), 0x9A78);
+    nsf.insert(nsf.end(), code, code + 0x4000);
     nsf.insert(nsf.end(), stub, stub + sizeof stub);
     nsf.insert(nsf.end(), songs.begin(), songs.end());
     return true;
@@ -141,7 +178,7 @@ API int nsf_scan(const char *path, const char *outdir, int min_sec) {
     Bytes d, nsf;
     if (!read_all(path, d)) return -1;
     if (is_nsf(d)) nsf = d;
-    else if (!nsf_from_rom(d, nsf)) return -1;
+    else if (!nsf_from_rom(d, nsf) && !nsf_musashi(d, nsf)) return -1;
     int count = nsf[6], out = 0;
     for (int i = 0; i < count; i++) {
         nsf[7] = (uint8_t)(i + 1);
