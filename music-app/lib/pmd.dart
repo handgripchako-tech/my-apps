@@ -26,7 +26,7 @@ class Pmd {
   Pmd._();
 
   /// PMD曲の拡張子(中身かどうかはネイティブ側でも確認する)
-  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus', 'dew', 'bfm'};
+  static const songExts = {'m', 'm2', 'mz', 'mp', 'mdt', 'wm', 'pai', 'fal', 'mid', 'midi', 'mus', 'dew', 'bfm', 'agb'};
 
   /// 標準MIDI(.mid)。SoundFont（GS対応）で鳴らす
   static bool _isMid(String path) {
@@ -68,20 +68,23 @@ class Pmd {
   /// ブレイブフェンサー武蔵伝(PS1) の曲。楽譜と楽器をまとめた .bfm
   static bool isBfm(String path) => path.toLowerCase().endsWith('.bfm');
 
-  /// 保存してある本体がゲームの元データ(.dew / .bfm)の曲か（スマホ内ファイル名で）
+  /// GBA(MP2K) の曲。1曲ぶんの楽譜と楽器を ROM から抜いた .agb
+  static bool isAgb(String path) => path.toLowerCase().endsWith('.agb');
+
+  /// 保存してある本体がゲームの元データ(.dew / .bfm / .agb)の曲か（スマホ内ファイル名で）
   static bool isGameSrc(Directory pd, String fn) {
     final p = srcFile(pd, _stemOf(fn)).path;
-    return isDew(p) || isBfm(p);
+    return isDew(p) || isBfm(p) || isAgb(p);
   }
 
   /// ネイティブ側の関数名の頭（pmd / mdt / wm）
   static String _kind(String path) =>
-      isBfm(path) ? 'bfm' : isDew(path) ? 'dew' : _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
+      isAgb(path) ? 'gba' : isBfm(path) ? 'bfm' : isDew(path) ? 'dew' : _isMid(path) ? 'mid' : _isMus(path) ? 'mus' :
       _isMdt(path) ? 'mdt' : (_isWm(path) ? 'wm' : (_isPai(path) ? 'pai' : (_isFal(path) ? 'fal' : 'pmd')));
 
   /// 本体の保存用の拡張子
   static String _srcExt(String path) =>
-      isBfm(path) ? '.bfm' : isDew(path) ? '.dew' : _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
+      isAgb(path) ? '.agb' : isBfm(path) ? '.bfm' : isDew(path) ? '.dew' : _isMid(path) ? '.mid' : _isMus(path) ? '.mus' :
       _isMdt(path) ? '.mdt' : (_isWm(path) ? '.wm' : (_isPai(path) ? '.pai' : (_isFal(path) ? '.fal' : '.m')));
 
   /// WM の曲を鳴らすためのドライバ(MUSIC.COM)が保存済みか
@@ -167,6 +170,8 @@ class Pmd {
     if (de.existsSync()) return de;
     final bf = File('${pd.path}/pmdsrc/$stem.bfm');
     if (bf.existsSync()) return bf;
+    final gb = File('${pd.path}/pmdsrc/$stem.agb');
+    if (gb.existsSync()) return gb;
     return File('${pd.path}/pmdsrc/$stem.m');
   }
 

@@ -17,6 +17,7 @@ add_library(pmdwav SHARED
     midsynth.c
     dew.c
     bfm.c
+    gba.c
     mdrv2.cpp
     pc98drv.cpp
     x86emu.cpp
