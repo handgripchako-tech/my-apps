@@ -44,7 +44,6 @@ private const val OWN_LABEL = "Claudeへ"
 class FloatService : Service() {
     companion object {
         var alive = false
-        var instance: FloatService? = null
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -72,6 +71,7 @@ class FloatService : Service() {
     private var seenAt = 0L
     private var filledAt = 0L
     private var probe: View? = null
+    private val check = Runnable { checkCopy() }
     private var field: EditText? = null
     private var note: TextView? = null
 
@@ -102,7 +102,6 @@ class FloatService : Service() {
             prefs(this).edit().putBoolean("camera", !prefs(this).getBoolean("camera", true)).apply()
         foreground()
         alive = true
-        instance = this
         if (!added) {
             addBubble()
             Shot.hide = { on -> capturing = on; apply() }
@@ -115,7 +114,7 @@ class FloatService : Service() {
 
     override fun onDestroy() {
         alive = false
-        instance = null
+        ui.removeCallbacks(check)
         endProbe()
         Shot.hide = null
         ui.removeCallbacks(tick)
@@ -184,6 +183,7 @@ class FloatService : Service() {
         }
         paint("…", Color.GRAY)
         bubbleAt = windowParams(dp(52), dp(52)).apply {
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
             gravity = Gravity.TOP or Gravity.START
             x = prefs(this@FloatService).getInt("x", 0)
             y = prefs(this@FloatService).getInt("y", dp(200))
@@ -195,6 +195,10 @@ class FloatService : Service() {
         var moved = false
         bubble.setOnTouchListener { _, e ->
             when (e.action) {
+                MotionEvent.ACTION_OUTSIDE -> {
+                    ui.removeCallbacks(check)
+                    ui.postDelayed(check, 700)
+                }
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY
                     startX = bubbleAt.x; startY = bubbleAt.y
@@ -444,9 +448,10 @@ class FloatService : Service() {
         refresh()
     }
 
-    /** Claude で「コピー」が押されたら、一瞬だけ前面の窓を出してクリップボードを確かめる。 */
-    fun checkCopy() {
-        if (!added || camera || probe != null) return
+    /** 一瞬だけ前面の窓を出してクリップボードを確かめる（Android は前面でないと読めない）。 */
+    private fun checkCopy() {
+        // コマンド窓を使っている最中は邪魔しない
+        if (!added || camera || probe != null || panel?.hasWindowFocus() == true) return
         val view = object : View(this) {
             override fun onWindowFocusChanged(has: Boolean) {
                 super.onWindowFocusChanged(has)
@@ -462,8 +467,9 @@ class FloatService : Service() {
     }
 
     private fun readCopy() {
+        val cm = getSystemService(ClipboardManager::class.java)
+        if (cm.primaryClipDescription?.timestamp == seenAt) return
         val c = copiedText() ?: return
-        if (c.at == seenAt) return
         seenAt = c.at
         val input = field
         if (input != null) fill(input) else {
