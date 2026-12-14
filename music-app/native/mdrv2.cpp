@@ -5,6 +5,7 @@
  * 形式の解釈は公開されている解析情報と、実ファイルの観察による推定を含む。
  * 音量・テンポ・SSGエンベロープ等は「それらしく」鳴る近似で、実機と完全一致はしない。
  */
+#include "render.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -526,7 +527,8 @@ void setup_channels(Engine &e) {
 
 /* mode: 0=WAV出力 1=長さ測定のみ */
 int run(const char *path, const char *pcm_dir, const char *wav_path, int rate, int loops,
-        int fade_sec, char *title, char *compo, int measure_only, int *out_len) {
+        int fade_sec, char *title, char *compo, int measure_only, int *out_len,
+        long long *frames = nullptr) {
     Song s;
     if (!load_file(path, s) || !parse_song(s)) return 1;
     copy_title(s, title, compo);
@@ -550,11 +552,15 @@ int run(const char *path, const char *pcm_dir, const char *wav_path, int rate, i
     e.opna = opna;
     setup_channels(e);
 
+    long long planned = 0;
+    if (!measure_only) run(path, pcm_dir, nullptr, rate, loops, fade_sec, nullptr, nullptr, 1, nullptr, &planned);
+
     FILE *fp = nullptr;
     if (!measure_only) {
         fp = fopen(wav_path, "wb");
         if (!fp) { delete opna; return 2; }
-        write_header(fp, rate, 0);
+        write_header(fp, rate, (uint32_t)(planned * 4));
+        fflush(fp);
     }
 
     const double MAX_SEC = 900.0;
@@ -595,6 +601,7 @@ int run(const char *path, const char *pcm_dir, const char *wav_path, int rate, i
             }
             fwrite(&outbuf[0], 4, ns, fp);
             written += ns;
+            fflush(fp);
         } else if (measure_only) {
             written += ns;
         }
@@ -618,8 +625,10 @@ int run(const char *path, const char *pcm_dir, const char *wav_path, int rate, i
             }
         }
         if (finished && written >= total_limit) break;
+        if (render_abort_flag) break;
     }
     if (measure_only && !finished && out_len) *out_len = (int)elapsed;
+    if (frames) *frames = written;
 
     if (fp) {
         uint32_t bytes = (uint32_t)(written * 4);
@@ -628,7 +637,7 @@ int run(const char *path, const char *pcm_dir, const char *wav_path, int rate, i
         fclose(fp);
     }
     delete opna;
-    return 0;
+    return render_abort_flag && !measure_only ? RENDER_ABORTED : 0;
 }
 
 } /* namespace */

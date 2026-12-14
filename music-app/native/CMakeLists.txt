@@ -7,8 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # 古いコードなので警告は全部黙らせる
-set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -O2 -w -fvisibility=hidden")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O2 -w -fvisibility=hidden -Wno-c++11-narrowing -Wno-error")
+set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -O3 -w -fvisibility=hidden")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -w -fvisibility=hidden -Wno-c++11-narrowing -Wno-error")
 
 set(PM ${CMAKE_CURRENT_SOURCE_DIR}/pmdmini)
 

@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:just_audio/just_audio.dart';
 import 'net.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -303,14 +306,34 @@ class Pmd {
   // いま聴きたい曲の変換先。順番待ちの先頭に入れる
   static String? _wanted;
 
+  // いま変換している曲の書き出し先（途中から鳴らすのに使う）
+  static String? _running;
+
+  static void _abort(bool on) {
+    try {
+      DynamicLibrary.open('libpmdwav.so')
+          .lookupFunction<Void Function(Int32), void Function(int)>(
+              'render_abort')(on ? 1 : 0);
+    } catch (_) {}
+  }
+
   static Future<T> _serial<T>(Future<T> Function() job,
       {String? key, bool cancellable = false}) {
     final c = Completer<T>();
     final j = _Job(() async {
       try {
+        _abort(false);
+        if (key != null) {
+          try {
+            File(key).deleteSync(); // 前の残りを読まないように
+          } catch (_) {}
+          _running = key;
+        }
         c.complete(await job());
       } catch (e, st) {
         c.completeError(e, st);
+      } finally {
+        _running = null;
       }
     }, () => c.completeError(StateError('cancelled')), key, cancellable);
     if (key != null && key == _wanted) {
@@ -344,6 +367,59 @@ class Pmd {
     }
     final i = _queue.indexWhere((j) => j.key != null && j.key == _wanted);
     if (i > 0) _queue.insert(0, _queue.removeAt(i));
+    // 次の曲に変換が要るときは、いま変換中の別の曲を途中で打ち切る
+    final r = _running;
+    if (r != null && pd != null && fn != null && r != _wanted &&
+        !File('${pd.path}/$fn').existsSync() &&
+        !File('${pd.path}/${_stemOf(fn)}.m4a').existsSync() &&
+        hasSrc(pd, fn)) {
+      final name = r.substring(r.lastIndexOf('/') + 1);
+      _jobs.remove(name.substring(0, name.length - 4));
+      _abort(true);
+    }
+  }
+
+  /// 再生用。変換が終わるのを待たず、書き出し始めたら途中から鳴らせる音源を返す。
+  /// 変換済みならファイルの場所(path)を返す
+  static Future<({String? path, StreamAudioSource? source})> open(
+      Directory? pd, String fn) async {
+    if (pd == null) return (path: null, source: null);
+    var done = false;
+    String? result;
+    final job = ensureWav(pd, fn, cancellable: true).then((v) {
+      done = true;
+      return result = v;
+    });
+    final tmp = _tmpOf(pd, fn);
+    while (!done) {
+      if (_running == tmp) {
+        final len = await _wavLength(tmp);
+        if (len != null) {
+          return (path: null, source: _GrowingWav(tmp, '${pd.path}/$fn', len, job));
+        }
+      }
+      await Future.any(
+          [job, Future<void>.delayed(const Duration(milliseconds: 10))]);
+    }
+    return (path: result, source: null);
+  }
+
+  /// 書き出し中のWAVの見出しから、できあがりの大きさを読む。まだ分からなければ null
+  static Future<int?> _wavLength(String path) async {
+    try {
+      final f = File(path);
+      if (await f.length() < 44 + 4096) return null;
+      final r = await f.open();
+      try {
+        final h = await r.read(44);
+        final data = h[40] | h[41] << 8 | h[42] << 16 | h[43] << 24;
+        return data > 0 ? 44 + data : null;
+      } finally {
+        await r.close();
+      }
+    } catch (_) {
+      return null;
+    }
   }
 
   /// GBAのROMから、[minSec]秒以上の曲(BGMらしいもの)を1曲ずつ .agb にして outDir に書く。
@@ -478,7 +554,7 @@ class Pmd {
       try {
         return await job;
       } finally {
-        _jobs.remove(fn);
+        if (identical(_jobs[fn], job)) _jobs.remove(fn);
       }
     } catch (_) {
       return null;
@@ -498,7 +574,7 @@ class Pmd {
     final err = await toWav(src.path, tmp, cancellable: cancellable);
     if (err != null) {
       try {
-        await File(tmp).delete();
+        if (_running != tmp) await File(tmp).delete();
       } catch (_) {}
       return null;
     }
@@ -590,6 +666,66 @@ class Pmd {
         } catch (_) {}
       }
     } catch (_) {}
+  }
+}
+
+/// 書き出している途中のWAVを、できた分から再生側に渡す
+// ignore: experimental_member_use
+class _GrowingWav extends StreamAudioSource {
+  _GrowingWav(this.tmp, this.wav, this.length, Future<String?> job) {
+    job.then((v) {
+      ok = v != null;
+      done = true;
+    });
+  }
+
+  final String tmp, wav;
+  final int length;
+  bool done = false, ok = false;
+
+  @override
+  Future<StreamAudioResponse> request([int? start, int? end]) async {
+    final s = start ?? 0;
+    final e = end ?? length;
+    return StreamAudioResponse(
+      sourceLength: length,
+      contentLength: e - s,
+      offset: s,
+      stream: _read(s, e),
+      contentType: 'audio/wav',
+    );
+  }
+
+  Stream<List<int>> _read(int start, int end) async* {
+    RandomAccessFile f;
+    try {
+      f = await File(tmp).open(); // 名前が変わっても、開いたままで読み続けられる
+    } catch (_) {
+      f = await File(wav).open();
+    }
+    try {
+      var pos = start;
+      while (pos < end) {
+        final finished = done; // 大きさを見る前に覚える
+        final have = await f.length();
+        if (pos < have) {
+          await f.setPosition(pos);
+          final b = await f.read(min(65536, min(end, have) - pos));
+          if (b.isEmpty) break;
+          pos += b.length;
+          yield b;
+        } else if (finished) {
+          if (!ok) break;
+          final n = min(65536, end - pos); // 足りない分は無音
+          pos += n;
+          yield Uint8List(n);
+        } else {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+    } finally {
+      await f.close();
+    }
   }
 }
 

@@ -1,5 +1,6 @@
 /* ブレイブフェンサー武蔵伝 (PS1) の曲(.bfm)を WAV にする。
    .bfm = ディスク内の曲の塊(.sqv: MIDI風の楽譜 + 0x7000 から VAB)を波形の終わりまで切り出したもの。 */
+#include "wavsink.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -150,12 +151,56 @@ EXPORT int bfm_probe(const char *path, const char *libdir, char *title, char *co
   unload(); return 1;
 }
 
+/* 音を作らずに楽譜を進めて、ループする曲の長さ(フレーム)を出す。ループしない曲は 0 */
+static long dry_frames(int want){
+  for(int i=0;i<16;i++){ ch[i].prog=0; ch[i].vol=127; ch[i].pan=64; ch[i].bend=64; }
+  int div=data[16+12]<<8|data[16+13];
+  mp=data+16+22;
+  const u8 *lp=NULL; int lst=0, st=0, nrm=0, nrl=0, ended=0, loops=0;
+  double tempo=500000, wait=0; float wet=0.3f;
+  long max=SR_OUT*60*8L, now;
+  wait=vlq()*tempo/div*SR_OUT/1e6;
+  for(now=0; now<max; now++){
+    int guard=0;
+    while(!ended && wait<=0 && guard++<10000){
+      if(mp>=data+0x7000){ ended=1; break; }
+      int c=*mp;
+      if(c==0xff){
+        int type=mp[1]; mp+=2; u32 len=vlq();
+        if(type==0x51) tempo=mp[0]<<16|mp[1]<<8|mp[2];
+        mp+=len; if(type==0x2f){ ended=1; break; }
+      } else {
+        if(c&0x80){ st=c; mp++; }
+        int k=st&0xf0, n=st&15;
+        if(k==0x80) note_off(n,*mp++);
+        else if(k==0x90){ int key=*mp++, vel=*mp++; if(vel){ note_on(n,key,vel,now); } else note_off(n,key); }
+        else if(k==0xc0) ch[n].prog=*mp++;
+        else if(k==0xd0) mp++;
+        else if(k==0xe0){ ch[n].bend=*mp++; for(int i=0;i<NV;i++) if(vc[i].on && vc[i].ch==n) set_pitch(&vc[i]); }
+        else { int cc=*mp++, val=*mp++;
+          if(cc==7) ch[n].vol=val; else if(cc==10) ch[n].pan=val; else if(cc==98) nrl=val;
+          else if(cc==6 && nrm==16 && nrl==16) wet=val/127.f;
+          else if(cc==99){ nrm=val;
+            if(val==20){ /* ループ先頭: 次の時間待ちから */ lp=mp; lst=st; }
+            if(val==30 && lp){ mp=lp; st=lst; loops++; } } }
+      }
+      wait+=vlq()*tempo/div*SR_OUT/1e6;
+    }
+    wait-=1;
+    if(loops>=want){ long t=now+(long)(SR_OUT*8); return t<max?t:max; }
+    if(ended) return 0;
+  }
+  (void)wet; return max;
+}
+
 /* 0=成功, 1=読めない, 2=書き出し失敗。fade_sec は使わない（8秒） */
 EXPORT int bfm_to_wav(const char *path, const char *libdir, const char *wav_path,
                       int rate, int want, int fade_sec, char *title, char *compo){
   if(title) title[0]=0; if(compo) compo[0]=0;
   if(load(path)) return 1;
   if(want<1) want=2;
+  long total=dry_frames(want);
+  unload(); if(load(path)) return 1; /* 数えるのに進めた状態を戻す */
   for(int i=0;i<16;i++){ ch[i].prog=0; ch[i].vol=127; ch[i].pan=64; ch[i].bend=64; }
   int div=data[16+12]<<8|data[16+13];
   mp=data+16+22;
@@ -163,8 +208,11 @@ EXPORT int bfm_to_wav(const char *path, const char *libdir, const char *wav_path
   double tempo=500000, wait=0; float wet=0.3f;
   long max=SR_OUT*60*8L, now, fade=-1, endat=-1; float *out=calloc(max*2,sizeof(float));
   if(!out){ unload(); return 2; }
+  WavSink ws; if(ws_open(&ws,path,wav_path,SR_OUT,total,0)){ free(out); unload(); return 2; }
+  int aborted=0;
   wait=vlq()*tempo/div*SR_OUT/1e6;
   for(now=0; now<max; now++){
+    if(now && !(now&8191)){ if(render_abort_flag){ aborted=1; break; } ws_pump(&ws,out,now,0); }
     int guard=0;
     while(!ended && wait<=0 && guard++<10000){
       if(mp>=data+0x7000){ ended=1; break; }
@@ -201,14 +249,7 @@ EXPORT int bfm_to_wav(const char *path, const char *libdir, const char *wav_path
     out[2*now]=l; out[2*now+1]=r;
     if(ended){ if(endat<0) endat=now; if(now-endat>SR_OUT && (!sounding || now-endat>SR_OUT*5)) break; }
   }
-  long len=now; float peak=1; for(long i=0;i<2*len;i++) if(fabsf(out[i])>peak) peak=fabsf(out[i]);
-  float g=29000.f/peak; if(g>8)g=8;
-  FILE *f=fopen(wav_path,"wb"); if(!f){ free(out); unload(); return 2; }
-  u32 dl=len*4, v32; u16 v16;
-  fwrite("RIFF",1,4,f); v32=36+dl; fwrite(&v32,4,1,f); fwrite("WAVEfmt ",1,8,f); v32=16; fwrite(&v32,4,1,f);
-  v16=1; fwrite(&v16,2,1,f); v16=2; fwrite(&v16,2,1,f); v32=SR_OUT; fwrite(&v32,4,1,f); v32=SR_OUT*4; fwrite(&v32,4,1,f);
-  v16=4; fwrite(&v16,2,1,f); v16=16; fwrite(&v16,2,1,f); fwrite("data",1,4,f); fwrite(&dl,4,1,f);
-  for(long i=0;i<2*len;i++){ float x=out[i]*g; int16_t s=x>32767?32767:x<-32768?-32768:(int)x; fwrite(&s,2,1,f); }
-  int bad=ferror(f); bad|=fclose(f); free(out); unload();
-  return bad?2:0;
+  if(!aborted) ws_pump(&ws,out,now,1);
+  int bad=ws_close(&ws,!aborted); free(out); unload();
+  return aborted?RENDER_ABORTED:bad;
 }

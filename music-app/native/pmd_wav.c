@@ -7,6 +7,9 @@
 #include <string.h>
 #include <stdint.h>
 #include "pmdmini/pmdmini.h"
+#include "render.h"
+
+volatile int render_abort_flag = 0;
 
 #if defined(__GNUC__)
 #define PMDW_EXPORT __attribute__((visibility("default")))
@@ -33,6 +36,8 @@ static void write_header(FILE *fp, uint32_t rate, uint32_t data_bytes) {
     memcpy(h + 36, "data", 4);     put_u32(h + 40, data_bytes);
     fwrite(h, 1, 44, fp);
 }
+
+PMDW_EXPORT void render_abort(int v) { render_abort_flag = v; }
 
 /*
  * PMD を WAV(16bit/ステレオ)に変換する。
@@ -89,7 +94,8 @@ int pmd_to_wav(const char *pmd_path, const char *pcm_dir, const char *wav_path,
 
     fp = fopen(wav_path, "wb");
     if (!fp) { pmd_stop(); return 2; }
-    write_header(fp, rate, 0);
+    write_header(fp, rate, (uint32_t)(total * 4)); /* 長さは先に分かる */
+    fflush(fp);
 
     while (done < total) {
         int n = BLOCK, i;
@@ -110,6 +116,8 @@ int pmd_to_wav(const char *pmd_path, const char *pcm_dir, const char *wav_path,
         /* 16bit リトルエンディアンで書く(ARMもx86もそのまま) */
         if (fwrite(buf, 4, n, fp) != (size_t)n) { fclose(fp); pmd_stop(); return 2; }
         done += n;
+        if ((done & 4095) == 0) fflush(fp);
+        if (render_abort_flag) { fclose(fp); pmd_stop(); return RENDER_ABORTED; }
     }
 
     data_bytes = (uint32_t)(done * 4);

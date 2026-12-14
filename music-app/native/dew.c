@@ -1,5 +1,6 @@
 /* DewPrism (PS1) の曲(.dew)を WAV にする。ゲーム本体の再生処理を読み解いて再現したもの。
    .dew = "DEW1", pklen, wvlen, 表の先頭アドレス, 表の長さ (各u32), 曲データ, 波形, 表 */
+#include "wavsink.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -312,20 +313,41 @@ EXPORT int dew_probe(const char *path, const char *libdir, char *title, char *co
   unload(); return 1;
 }
 
+static void setup_tracks(float *wet){
+  ntr=seq[6]; if(ntr>24)ntr=24;
+  *wet=(int16_t)r16(seq+8)/32767.f; if(!seq[7])*wet=0; if(*wet<0)*wet=-*wet;
+  master_l=r16(seq+12); master_r=r16(seq+14);
+  for(int i=0;i<ntr;i++){ tr[i].p=seq+r16(seq+80+2*i); track_reset(&tr[i],0x80); set_prog(&tr[i],0); }
+}
+/* 音を作らずに、ループする曲の長さ(フレーム)を出す。ループしない曲は 0 */
+static long dry_frames(int want){
+  float wet; setup_tracks(&wet);
+  double acc=0; long max=SR_OUT*60*10L;
+  for(now=0; now<max; now++){
+    if(acc<=0){ tick(); acc+=SR_OUT/(tempo*0.8); }
+    acc-=1;
+    if(loops>=want){ long t=now+(long)(SR_OUT*8); return t<max?t:max; }
+    int alive=0; for(int i=0;i<ntr;i++) if(tr[i].flags&0x80) alive++;
+    if(!alive) return 0;
+  }
+  return max;
+}
+
 /* 0=成功, 1=読めない, 2=書き出し失敗。fade_sec は使わない（元の変換と同じ8秒） */
 EXPORT int dew_to_wav(const char *path, const char *libdir, const char *wav_path,
                       int rate, int want, int fade_sec, char *title, char *compo){
   if(title) title[0]=0; if(compo) compo[0]=0;
   if(load(path)) return 1;
   if(want<1) want=2;
-  ntr=seq[6]; if(ntr>24)ntr=24;
-  float wet=(int16_t)r16(seq+8)/32767.f; if(!seq[7])wet=0; if(wet<0)wet=-wet;
-  master_l=r16(seq+12); master_r=r16(seq+14);
-  for(int i=0;i<ntr;i++){ tr[i].p=seq+r16(seq+80+2*i); track_reset(&tr[i],0x80); set_prog(&tr[i],0); }
+  long total=dry_frames(want);
+  unload(); if(load(path)) return 1; /* 数えるのに進めた状態を戻す */
+  float wet; setup_tracks(&wet);
   long max=SR_OUT*60*10L; float *out=malloc(sizeof(float)*2*max);
   if(!out){ unload(); return 2; }
-  double acc=0; long fade_at=-1, ended=-1;
+  WavSink ws; if(ws_open(&ws,path,wav_path,SR_OUT,total,0)){ free(out); unload(); return 2; }
+  double acc=0; long fade_at=-1, ended=-1; int aborted=0;
   for(now=0; now<max; now++){
+    if(now && !(now&8191)){ if(render_abort_flag){ aborted=1; break; } ws_pump(&ws,out,now,0); }
     if(acc<=0){ tick(); acc+=SR_OUT/(tempo*0.8); }
     acc-=1;
     float l=0,r=0,wl=0,wr=0; int sounding=0;
@@ -340,13 +362,7 @@ EXPORT int dew_to_wav(const char *path, const char *libdir, const char *wav_path
     if(!alive){ if(ended<0)ended=now; if(!sounding || now-ended>SR_OUT*5) { now+=SR_OUT; if(now>max)now=max; 
         for(long k=now-SR_OUT;k<now;k++){ out[2*k]=reverb(0,0)*wet; out[2*k+1]=reverb(1,0)*wet; } break; } }
   }
-  long n=now; float peak=1; for(long i=0;i<2*n;i++) if(fabsf(out[i])>peak) peak=fabsf(out[i]);
-  float g=29000.f/peak; if(g>8)g=8;
-  FILE *f=fopen(wav_path,"wb"); if(!f){ free(out); unload(); return 2; } u32 dl=n*4, v32; u16 v16;
-  fwrite("RIFF",1,4,f); v32=36+dl; fwrite(&v32,4,1,f); fwrite("WAVEfmt ",1,8,f); v32=16; fwrite(&v32,4,1,f);
-  v16=1; fwrite(&v16,2,1,f); v16=2; fwrite(&v16,2,1,f); v32=SR_OUT; fwrite(&v32,4,1,f); v32=SR_OUT*4; fwrite(&v32,4,1,f);
-  v16=4; fwrite(&v16,2,1,f); v16=16; fwrite(&v16,2,1,f); fwrite("data",1,4,f); fwrite(&dl,4,1,f);
-  for(long i=0;i<2*n;i++){ float x=out[i]*g; int16_t s=x>32767?32767:x<-32768?-32768:(int)x; fwrite(&s,2,1,f); }
-  int bad=ferror(f); bad|=fclose(f); free(out); unload();
-  return bad?2:0;
+  if(!aborted) ws_pump(&ws,out,now,1);
+  int bad=ws_close(&ws,!aborted); free(out); unload();
+  return aborted?RENDER_ABORTED:bad;
 }

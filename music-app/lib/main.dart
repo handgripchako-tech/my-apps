@@ -565,7 +565,7 @@ class Offline {
         h.notifyUi();
         // WAV(PMD由来など)は端末内で測る (送らないので速く、オフラインでも可)。測れなければサーバーに送る
         l = await Lufs.ofWav(path) ?? await h.api.uploadLufs(File(path), path.split('.').last);
-        if (!had) await Pmd.dropWav(phoneDir, fn0);
+        if (!had && h.nowItem?.p != it.p) await Pmd.dropWav(phoneDir, fn0);
         if (l == null) break;
         seen[it.p] = l;
       }
@@ -1347,23 +1347,16 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       // 前の曲はすぐ黙らせる (一時停止にすると通知が消えることがあるので、音量だけ0にする)
       await player.setVolume(0);
       if (my != _seq) return;
-      if (it.isPhone &&
-          off.localPath(it) == null &&
-          Pmd.hasSrc(off.phoneDir, it.p.substring(6))) {
-        toast(Pmd.isMidi(it.p)
-            ? 'MIDIを音にしています…'
-            : Pmd.isGameSrc(off.phoneDir!, it.p.substring(6))
-                ? 'BGMを音にしています…'
-                : 'PMDを変換中…');
-      }
       final net = await Net.allowed();
       String? local;
+      StreamAudioSource? growing; // 変換しながら鳴らす音源
       if (it.isPhone) {
-        local = await Pmd.ensureWav(off.phoneDir, it.p.substring(6),
-            cancellable: true);
+        final o = await Pmd.open(off.phoneDir, it.p.substring(6));
+        local = o.path;
+        growing = o.source;
       }
       if (my != _seq) return;
-      local ??= off.localPath(it);
+      if (growing == null) local ??= off.localPath(it);
       final tReady = sw.elapsedMilliseconds;
       var g = 0.0;
       if (S.norm) {
@@ -1373,7 +1366,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
           unawaited(api.measureList(plId));
         }
         // 音量の問い合わせが長引くときは待たずに鳴らし、答えが来てから直す
-        final gf = _gainFor(it, pl, local != null);
+        final gf = _gainFor(it, pl, local != null || growing != null);
         var late = false;
         g = await gf.timeout(const Duration(milliseconds: 300), onTimeout: () {
           late = true;
@@ -1391,7 +1384,9 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       await _setGain(g);
       final tGain = sw.elapsedMilliseconds;
       Duration? dur;
-      if (local != null) {
+      if (growing != null) {
+        dur = await player.setAudioSource(growing);
+      } else if (local != null) {
         try {
           dur = await player.setFilePath(local);
         } catch (_) {
@@ -1410,7 +1405,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       if (tAll >= 700) {
         String s(int ms) => (ms / 1000).toStringAsFixed(1);
         toast('切替 ${s(tAll)}秒（準備${s(tReady)} 音量${s(tGain - tReady)} 読込${s(tAll - tGain)}）'
-            '${local == null ? ' サーバーから' : ''}');
+            '${local == null && growing == null ? ' サーバーから' : ''}');
       }
       if (dur != null) {
         mediaItem.add(MediaItem(

@@ -1,5 +1,6 @@
 // ファミコン(.nsf) と スーファミ(.spc) の曲を game-music-emu で WAV にする。
 // アプリでは1曲=1ファイル。曲が複数入った .nsf は、見出しの「開始曲番号」を変えた写しを曲ごとに作る。
+#include "render.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,6 +79,7 @@ static int to_wav(const char *path, const char *wav, int rate, int fade_sec) {
     size_t max = (size_t)((ms + fade_sec * 1000) / 1000.0 * rate) * 2;
     short buf[4096];
     while (pcm.size() < max && !gme_track_ended(emu)) {
+        if (render_abort_flag) { gme_delete(emu); return RENDER_ABORTED; }
         if (gme_play(emu, 4096, buf)) break;
         pcm.insert(pcm.end(), buf, buf + 4096);
     }

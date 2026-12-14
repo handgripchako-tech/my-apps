@@ -8,6 +8,7 @@
  *   - PAI: "synthia 3.00(FM3+PSG3)" (S20S_4.BIN)。seg:0000 を far call して初期化。
  *          曲はドライバと同じセグメントの 1B86h に置き、INT 60h AH=0, DX=0 で演奏開始。
  */
+#include "render.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -385,9 +386,9 @@ int render(int kind, const std::vector<uint8_t> &drv, const std::vector<uint8_t>
     if (!start_drv(m, kind, drv, song, pcm_dir, rate)) { delete m.opna; return 1; }
     FILE *fp = fopen(wav_path, "wb");
     if (!fp) { delete m.opna; return 2; }
-    write_header(fp, rate, 0);
-
     long long total = (long long)(seconds * rate);
+    write_header(fp, rate, (uint32_t)(total * 4));
+    fflush(fp);
     long long written = 0, acc = 0;
     long long fade_from = total - (long long)(fade_sec * rate);
     std::vector<int32_t> mix;
@@ -414,9 +415,10 @@ int render(int kind, const std::vector<uint8_t> &drv, const std::vector<uint8_t>
             }
             fwrite(&pcm[0], 4, ns, fp);
             written += ns;
+            fflush(fp);
         }
         m.tick();
-        if (m.cpu.fault) break;
+        if (m.cpu.fault || render_abort_flag) break;
     }
     fseek(fp, 0, SEEK_SET);
     write_header(fp, rate, (uint32_t)(written * 4));
@@ -424,7 +426,7 @@ int render(int kind, const std::vector<uint8_t> &drv, const std::vector<uint8_t>
 #ifdef PC98DRV_TEST
     fprintf(stderr, "writes=%ld steps=%ld fault=%d %s\n", m.writes, m.cpu.steps, m.cpu.fault, m.cpu.err);
 #endif
-    int rc = m.cpu.fault ? 1 : 0;
+    int rc = render_abort_flag ? RENDER_ABORTED : m.cpu.fault ? 1 : 0;
     delete m.opna;
     return rc;
 }

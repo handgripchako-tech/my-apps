@@ -6,6 +6,7 @@
  *    利用者が入れたものがあればそちらを優先し、無ければ同梱の GeneralUser-GS.sf2
  * 外部公開: mid_probe / mid_to_wav / mus_probe / mus_to_wav （pmd_to_wav と同じ形）
  */
+#include "render.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -413,7 +414,6 @@ static int render(tml_message *msgs, const char *sf2_dir, const char *wav_path,
     rv_init(&rv, rate); ch_init(&ch, rate);
     fp = fopen(wav_path, "wb");
     if (!fp) { for (i = NCH-1; i >= 0; i--) tsf_close(f[i]); rv_free(&rv); free(ch.b); return 2; }
-    wav_header(fp, rate, 0);
 
     total = (long long)len_ms * rate / 1000;
     if (fade_at_end && fade_sec > 0) {
@@ -424,6 +424,8 @@ static int render(tml_message *msgs, const char *sf2_dir, const char *wav_path,
         fade_len = 0; fade_start = total;
         total += rate * 2;    /* 余韻(リリース・リバーブ)のぶん */
     }
+    wav_header(fp, rate, (uint32_t)(total * 4));
+    fflush(fp);
 
     while (done < total) {
         int n = BLOCK, s;
@@ -479,12 +481,14 @@ static int render(tml_message *msgs, const char *sf2_dir, const char *wav_path,
         fwrite(pcm, 4, n, fp);
         bytes += n * 4;
         done += n;
+        fflush(fp);
+        if (render_abort_flag) break;
     }
     wav_header(fp, rate, bytes);
     fclose(fp);
     for (i = NCH-1; i >= 0; i--) tsf_close(f[i]);
     rv_free(&rv); free(ch.b);
-    return 0;
+    return render_abort_flag ? RENDER_ABORTED : 0;
 }
 
 static void set_str(char *dst, const char *s) { if (dst) { strncpy(dst, s, 255); dst[255] = 0; } }

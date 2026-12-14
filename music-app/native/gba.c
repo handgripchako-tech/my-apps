@@ -2,6 +2,7 @@
 /* GBAのMP2K(Sappy)曲を48kHz/浮動小数で鳴らし直す。
    gba_synth ROM list            … 曲一覧
    gba_synth ROM 番号 out.wav     … 1曲をWAVに */
+#include "wavsink.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -319,23 +320,30 @@ static double render_voice(Voice *v,double pitch){
     return s/32;
 }
 
-static int wav_write(const char *path,const float *b,long n){
-    double peak=1e-9; for(long i=0;i<2*n;i++) if(fabs(b[i])>peak) peak=fabs(b[i]);
-    double g=0.89/peak;
-    FILE *f=fopen(path,"wb"); if(!f) return 2;
-    uint32_t data=n*4, v; uint16_t s;
-#define W4(x) v=(x); fwrite(&v,4,1,f)
-#define W2(x) s=(x); fwrite(&s,2,1,f)
-    fwrite("RIFF",1,4,f); W4(36+data); fwrite("WAVEfmt ",1,8,f); W4(16); W2(1); W2(2); W4(SR); W4(SR*4); W2(4); W2(16);
-    fwrite("data",1,4,f); W4(data);
-    for(long i=0;i<2*n;i++){ W2((int16_t)lrint(b[i]*g*32767)); }
-    int bad=ferror(f); bad|=fclose(f); return bad?2:0;
+/* 音を作らずに楽譜だけ進めて、書き出すフレーム数を先に出す。分からなければ 0 */
+static long dry_frames(long h){
+    int n=u8(h); if(!n||n>16) return 0;
+    ntr=n; vg=ptr(h+4); memset(V,0,sizeof V); memset(T,0,sizeof T); tempo=150;
+    for(int i=0;i<n;i++){ T[i].pc=ptr(h+8+4*i); T[i].on=1; T[i].vol=100; T[i].bendr=2; T[i].lfos=22; T[i].key=60; T[i].vel=127; }
+    dry=1; int tc=0; double next=0; long total=0, max=SR*300L;
+    for(;;){
+        long at=(long)ceil(next); if(at>=max) { total=max; break; }
+        next+=SR/FPS; tc+=tempo;
+        while(tc>=150){ tc-=150; for(int i=0;i<ntr;i++) track_tick(i); }
+        int playing=0, looping=0, done=1;
+        for(int i=0;i<ntr;i++) if(T[i].on){ playing=1; if(T[i].loops) looping=1; if(T[i].loops<2) done=0; }
+        if(!playing) break;  /* 鳴り終わる曲は短いので、まとめて書く */
+        if(looping&&done){ total=at+(long)(SR*8); if(total>max) total=max; break; }
+    }
+    dry=0; return total;
 }
 
 /* 曲ヘッダー h を鳴らして wav に書く。0=成功 1=曲が読めない 2=書けない */
 static int last_reverb; static double last_sec;
-static int render(long h,const char *path){
+static int render(long h,const char *path,const char *src){
     ntr=u8(h); if(!ntr||ntr>16) return 1;
+    long total=dry_frames(h);
+    ntr=u8(h);
     memset(V,0,sizeof V); memset(T,0,sizeof T); memset(used,0,sizeof used); memset(rate,0,sizeof rate); memset(lo,0,sizeof lo); memset(hi,0,sizeof hi); tempo=150;
     for(int i=0;i<nc;i++) free(C[i].d); nc=0;
     mark(h,8+4*ntr);
@@ -347,7 +355,13 @@ static int render(long h,const char *path){
     float *bus=calloc(max*2,sizeof(float)); if(!bus){ free(out); return 2; }
     double next=0, fade=-1; int tc=0; long n;
     double pitch[16]={0};
+    WavSink ws; if(ws_open(&ws,src,path,(int)SR,total,1)){ free(out); free(bus); return 2; }
+    double xl=0,yl=0,xr=0,yr=0; long filtered=0; int aborted=0;
+/* 直流を除いてから、できた分を書き足す */
+#define EMIT(last) do{ for(;filtered<n;filtered++){ double a=out[2*filtered], b=out[2*filtered+1]; \
+        yl=a-xl+0.999*yl; xl=a; yr=b-xr+0.999*yr; xr=b; out[2*filtered]=yl; out[2*filtered+1]=yr; } ws_pump(&ws,out,n,last); }while(0)
     for(n=0;n<max;n++){
+        if(n && !(n&8191)){ if(render_abort_flag){ aborted=1; break; } if(total) EMIT(0); }
         if(n>=next){
             next+=SR/FPS;
             tc+=tempo;
@@ -377,13 +391,11 @@ static int render(long h,const char *path){
         if(fade>=0){ g=1-(n-fade)/(SR*8.0); if(g<=0) break; }
         out[2*n]=(dl+pl)*g; out[2*n+1]=(dr+pr)*g;
     }
-    /* 直流を除く */
-    double xl=0,yl=0,xr=0,yr=0;
-    for(long i=0;i<n;i++){
-        double a=out[2*i], b=out[2*i+1];
-        yl=a-xl+0.999*yl; xl=a; yr=b-xr+0.999*yr; xr=b; out[2*i]=yl; out[2*i+1]=yr;
-    }
-    int rc=wav_write(path,out,n); free(out); free(bus); last_sec=(double)n/SR; return rc;
+    int rc=RENDER_ABORTED;
+    if(!aborted) EMIT(1);
+    { int w=ws_close(&ws,!aborted); if(!aborted) rc=w; }
+#undef EMIT
+    free(out); free(bus); last_sec=(double)n/SR; return rc;
 }
 
 /* ---- 読み込み: ROMそのもの、または1曲ぶんを詰めた .agb ---- */
@@ -471,7 +483,7 @@ API int gba_probe(const char *path,const char *lib,char *title,char *compo){
 API int gba_to_wav(const char *path,const char *lib,const char *wav,int sr,int loops,int fade_sec,char *title,char *compo){
     if(title) title[0]=0; if(compo) compo[0]=0;
     if(load(path)||agb_song<0){ free(rom); rom=NULL; return 1; }
-    int rc=render(agb_song,wav); free(rom); rom=NULL; return rc;
+    int rc=render(agb_song,wav,path); free(rom); rom=NULL; return rc;
 }
 API int gba_scan(const char *path,const char *outdir,int min_sec){
     if(load(path)||agb_song>=0){ free(rom); rom=NULL; return -1; }
@@ -484,7 +496,7 @@ int main(int argc,char **argv){
     if(getenv("GBA_NR")) NRK=atof(getenv("GBA_NR"));
     if(!strcmp(argv[2],"scan")){ if(argc<4) return 1;
         printf("%d曲\n",scan(argv[3],argc>4?atoi(argv[4]):30)); return 0; }
-    if(!strcmp(argv[2],"play")) return argc<4||agb_song<0?1:render(agb_song,argv[3]);
+    if(!strcmp(argv[2],"play")) return argc<4||agb_song<0?1:render(agb_song,argv[3],argv[1]);
     int count; long tab=find_table(&count);
     if(tab<0){ puts("曲テーブルが見つかりません"); return 1; }
     if(!strcmp(argv[2],"list")){
@@ -499,12 +511,12 @@ int main(int argc,char **argv){
         int song=atoi(argv[3]); if(song<0||song>=count) return 1;
         long h=ptr(tab+8*song); seen=calloc(romsize,1);
         /* 一度鳴らして、使った場所だけを詰める */
-        int rc=render(h,"/dev/null"); if(rc) return rc;
+        int rc=render(h,"/dev/null","/dev/null"); if(rc) return rc;
         return pack(h,argv[4]);
     }
     int song=atoi(argv[2]); if(argc<4||song<0||song>=count) return 1;
     if(argc>4) solo=atoi(argv[4])-1;
-    int rc=render(ptr(tab+8*song),argv[3]); if(rc){ puts("鳴らせない曲"); return rc; }
+    int rc=render(ptr(tab+8*song),argv[3],argv[1]); if(rc){ puts("鳴らせない曲"); return rc; }
     printf("song %d: %d tracks, reverb %d, %.1f秒\n",song,ntr,last_reverb,last_sec);
     const char *nm[5]={"PCM","矩形波1","矩形波2","波形(4bit)","ノイズ"};
     for(int i=0;i<ntr;i++){ if(solo>=0&&i!=solo) continue;
