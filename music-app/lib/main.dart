@@ -1001,6 +1001,67 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
   PList? _allCache;
   String _allSig = '';
 
+  /// 全リスト再生モード。ONの間は、どのリストの曲を選んでも全リストの中で続ける
+  bool allMode = false;
+
+  /// 同じ曲（別リストのコピー含む）が、全リストの中でどの曲かを探す
+  String? _allUOf(Item it) {
+    final k = it.dupKeys.first;
+    for (final x in _allList().items) {
+      if (x.dupKeys.first == k) return x.u;
+    }
+    return null;
+  }
+
+  /// 一覧から曲を選んだとき。全リスト再生モードなら全リストの中で再生する
+  Future<void> playFromList(String plId, String u) async {
+    if (allMode && plId != kAllId) {
+      final pl = _pl(plId);
+      final i = pl == null ? -1 : pl.items.indexWhere((x) => x.u == u);
+      if (i >= 0) {
+        final vu = _allUOf(pl!.items[i]);
+        if (vu != null) {
+          await playItem(kAllId, vu);
+          return;
+        }
+      }
+    }
+    await playItem(plId, u);
+  }
+
+  void toggleAll() {
+    allMode = !allMode;
+    final it = nowItem;
+    if (it != null) {
+      if (allMode && playPl != kAllId) {
+        // 今の曲はそのまま、次から全リストの中で続ける
+        final vu = _allUOf(it);
+        if (vu != null) {
+          playPl = kAllId;
+          playU = vu;
+          order = _buildOrder(_allList(), vu);
+        }
+      } else if (!allMode && playPl == kAllId) {
+        // 今の曲が入っているリストに戻る
+        final k = it.dupKeys.first;
+        outer:
+        for (final p in S.pls) {
+          for (final y in p.items) {
+            if (y.dupKeys.first == k) {
+              playPl = p.id;
+              playU = y.u;
+              order = _buildOrder(p, y.u);
+              break outer;
+            }
+          }
+        }
+      }
+      _pushState();
+    }
+    _notify();
+    toast(allMode ? '全リスト再生 ON（どのリストの曲も混ぜて続けます）' : '全リスト再生 OFF');
+  }
+
   /// 全リストの曲をまとめた仮のリスト。同じ曲は1回だけ。リストが変わったら作り直す
   PList _allList() {
     final sig = S.pls
@@ -1030,6 +1091,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       S.shuffle = true;
       _save();
     }
+    allMode = true;
     final u = pl.items[_rnd.nextInt(pl.items.length)].u;
     toast('全リスト（${pl.items.length}曲）をシャッフル再生');
     await playItem(kAllId, u);
@@ -3118,6 +3180,8 @@ class _HomePageState extends State<HomePage> {
             Expanded(child: StatCell('ノーマライズ', h.S.norm, h.toggleNorm)),
             const SizedBox(width: 6),
             Expanded(child: StatCell('スペアナ', h.S.viz, h.toggleViz)),
+            const SizedBox(width: 6),
+            Expanded(child: StatCell('全リスト', h.allMode, h.toggleAll)),
           ],
         ),
         if (h.S.norm) _normRef(),
@@ -3256,12 +3320,14 @@ class _HomePageState extends State<HomePage> {
                     itemExtent: kRow,
                     itemCount: pl.items.length,
                     itemBuilder: (context, i) {
+                      final nowKey = h.playPl == kAllId ? h.nowItem?.dupKeys.first : null;
                       final it = pl.items[i];
-                      final now = h.playPl == pl.id && h.playU == it.u;
+                      final now = (h.playPl == pl.id && h.playU == it.u) ||
+                          (h.playPl == kAllId && nowKey != null && it.dupKeys.first == nowKey);
                       final tile = InkWell(
                         onTap: () => _selMode
                             ? setState(() => _sel.contains(it.u) ? _sel.remove(it.u) : _sel.add(it.u))
-                            : h.playItem(pl.id, it.u),
+                            : h.playFromList(pl.id, it.u),
                         onLongPress: () => setState(() => _sel.add(it.u)),
                         child: Container(
                           color: _sel.contains(it.u)
