@@ -391,6 +391,7 @@ static int render(tml_message *msgs, const char *sf2_dir, const char *wav_path,
     short pcm[BLOCK*2];
     reverb_t rv; chorus_t ch;
     unsigned int len_ms = 0;
+    double skip_ms = 0;   /* 最初の音の前の無音を詰めた分(ミリ秒) */
     tml_message *m = msgs;
     FILE *fp;
     long long total, done = 0, fade_start, fade_len;
@@ -402,6 +403,12 @@ static int render(tml_message *msgs, const char *sf2_dir, const char *wav_path,
     if (!base) return 3;
     tml_get_info(msgs, NULL, NULL, NULL, NULL, &len_ms);
     if (rate < 8000) rate = 44100;
+    {   /* 最初の音の0.1秒前まで詰める（曲の頭の無音で鳴り出しが遅れないように） */
+        tml_message *q;
+        for (q = msgs; q; q = q->next)
+            if (q->type == TML_NOTE_ON && q->velocity) { if (q->time > 100) skip_ms = q->time - 100; break; }
+        if (skip_ms > len_ms) skip_ms = 0;
+    }
     for (i = 0; i < NCH; i++) {
         f[i] = i == 0 ? base : tsf_copy(base);
         tsf_set_output(f[i], TSF_STEREO_INTERLEAVED, rate, 0.0f);
@@ -415,7 +422,7 @@ static int render(tml_message *msgs, const char *sf2_dir, const char *wav_path,
     fp = fopen(wav_path, "wb");
     if (!fp) { for (i = NCH-1; i >= 0; i--) tsf_close(f[i]); rv_free(&rv); free(ch.b); return 2; }
 
-    total = (long long)len_ms * rate / 1000;
+    total = (long long)(len_ms - skip_ms) * rate / 1000;
     if (fade_at_end && fade_sec > 0) {
         fade_len = (long long)fade_sec * rate;
         if (fade_len > total / 3) fade_len = total / 3;
@@ -431,7 +438,7 @@ static int render(tml_message *msgs, const char *sf2_dir, const char *wav_path,
         int n = BLOCK, s;
         double now_ms;
         if (total - done < n) n = (int)(total - done);
-        now_ms = done * 1000.0 / rate;
+        now_ms = done * 1000.0 / rate + skip_ms;
         for (; m && m->time <= now_ms; m = m->next) {
             int c = m->channel & 15;
             switch (m->type) {

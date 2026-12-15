@@ -1988,6 +1988,54 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     _notify();
   }
 
+  /// 選んだ曲（us）をリストから消す。keepOnly=true なら「選んだ曲以外」を消す。消した数を返す
+  Future<int> removeMany(String plId, Set<String> us, {bool keepOnly = false}) async {
+    final pl = _pl(plId);
+    if (pl == null) return 0;
+    final drop = <String>{
+      for (final x in pl.items) if (keepOnly ? !us.contains(x.u) : us.contains(x.u)) x.u
+    };
+    if (drop.isEmpty) return 0;
+    final before = pl.items.length;
+    final playingGone = playPl == plId && drop.contains(playU);
+    pl.items.removeWhere((x) => drop.contains(x.u));
+    if (playPl == plId) order = order.where((x) => !drop.contains(x)).toList();
+    _save();
+    if (playingGone) {
+      await stop();
+    } else {
+      _notify();
+    }
+    return before - pl.items.length;
+  }
+
+  /// 選んだ曲（us）をまとめて別のリストへ移動／コピー。同じ曲が移動先にあれば追加しない
+  Future<void> moveMany(String srcId, Set<String> us, String destId, {bool copy = false}) async {
+    final src = _pl(srcId);
+    final dst = _pl(destId);
+    if (src == null || dst == null || srcId == destId || us.isEmpty) return;
+    var added = 0, skipped = 0;
+    for (final it in List<Item>.from(src.items)) {
+      if (!us.contains(it.u)) continue;
+      if (dst.items.any((x) => x.dupKeys.any(it.dupKeys.contains))) {
+        skipped++;
+        continue;
+      }
+      dst.items.add(Item(u: _uid(), p: it.p, m: it.m, t: it.t, l: it.l, f: it.f));
+      if (playPl == dst.id && order.isNotEmpty) order.add(dst.items.last.u);
+      added++;
+    }
+    if (copy) {
+      _save();
+      _notify();
+    } else {
+      await removeMany(srcId, us);
+    }
+    final word = copy ? 'コピー' : '移動';
+    toast('「${dst.name}」へ$added曲を$word'
+        '${skipped > 0 ? '（同じ曲$skipped曲は追加せず${copy ? '' : '、元から消しました'}）' : ''}');
+  }
+
   /// 曲を別のリストへ移動（copy=true ならコピー）。同じ曲が移動先にあれば追加せず、移動のときは元から消すだけ
   Future<void> moveItem(String srcId, String u, String destId, {bool copy = false}) async {
     final src = _pl(srcId);
@@ -2359,6 +2407,9 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final MusicHandler h = handler;
   final ScrollController _sc = ScrollController();
+  // 複数選択（曲を長押しで開始）
+  final Set<String> _sel = {};
+  bool get _selMode => _sel.isNotEmpty;
   double? _drag;
   String? _lastU;
 
@@ -2961,7 +3012,10 @@ class _HomePageState extends State<HomePage> {
                       bg: p.id == cur.id ? kBtn : kBg,
                       fg: p.id == cur.id ? Colors.black : kTxt,
                       border: p.id == cur.id ? null : kLine,
-                      onTap: () => h.selectPl(p.id),
+                      onTap: () {
+                        _sel.clear();
+                        h.selectPl(p.id);
+                      },
                     ),
                   ),
                 RBtn('＋', bg: kBg, fg: kCyan, border: kCyan, onTap: _newPl),
@@ -3009,16 +3063,23 @@ class _HomePageState extends State<HomePage> {
                       final it = pl.items[i];
                       final now = h.playPl == pl.id && h.playU == it.u;
                       return InkWell(
-                        onTap: () => h.playItem(pl.id, it.u),
-                        onLongPress: () => _menuItem(it),
+                        onTap: () => _selMode
+                            ? setState(() => _sel.contains(it.u) ? _sel.remove(it.u) : _sel.add(it.u))
+                            : h.playItem(pl.id, it.u),
+                        onLongPress: () => setState(() => _sel.add(it.u)),
                         child: Container(
-                          color: now ? const Color(0xFF0A2A0A) : null,
+                          color: _sel.contains(it.u)
+                              ? const Color(0xFF3A3A00)
+                              : (now ? const Color(0xFF0A2A0A) : null),
                           child: Row(
                             children: [
                               SizedBox(
                                 width: 34,
-                                child: Text('${i + 1}',
-                                    textAlign: TextAlign.right, style: kMutS),
+                                child: Text(_selMode ? (_sel.contains(it.u) ? '☑' : '☐') : '${i + 1}',
+                                    textAlign: TextAlign.right,
+                                    style: _selMode && _sel.contains(it.u)
+                                        ? const TextStyle(color: kGreen, fontSize: 16)
+                                        : kMutS),
                               ),
                               const SizedBox(width: 8),
                               Expanded(
@@ -3036,7 +3097,7 @@ class _HomePageState extends State<HomePage> {
                                 ),
                               ),
                               InkWell(
-                                onTap: () => h.delItem(pl.id, it.u),
+                                onTap: _selMode ? null : () => h.delItem(pl.id, it.u),
                                 child: const SizedBox(
                                   width: 44,
                                   height: kRow,
@@ -3053,9 +3114,121 @@ class _HomePageState extends State<HomePage> {
                     },
                   ),
           ),
+          if (_selMode) _selBar(pl),
         ],
       ),
     );
+  }
+
+  // 複数選択のときの操作バー
+  Widget _selBar(PList pl) {
+    final ids = pl.items.map((x) => x.u).toSet();
+    _sel.removeWhere((u) => !ids.contains(u)); // 消えた曲は選択から外す
+    return Container(
+      padding: const EdgeInsets.only(top: 6),
+      decoration: const BoxDecoration(border: Border(top: BorderSide(color: kLine))),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('${_sel.length}曲を選択中', style: kMutS),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              RBtn(_sel.length == ids.length ? '全解除' : '全選択',
+                  bg: kBg, fg: kTxt, border: kLine,
+                  onTap: () => setState(() {
+                        if (_sel.length == ids.length) {
+                          _sel.clear();
+                        } else {
+                          _sel.addAll(ids);
+                        }
+                      })),
+              RBtn('選択以外を消す', bg: kBg, fg: kRed, border: kRed, onTap: () => _selKeepOnly(pl)),
+              RBtn('選択を消す', bg: kBg, fg: kRed, border: kRed, onTap: () => _selDelete(pl)),
+              RBtn('移動', fg: Colors.black, onTap: () => _selMove(pl, false)),
+              RBtn('コピー', fg: Colors.black, onTap: () => _selMove(pl, true)),
+              RBtn('やめる', bg: kBg, fg: kMut, border: kLine, onTap: () => setState(_sel.clear)),
+            ],
+          ),
+          const SizedBox(height: 4),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirm(String msg) async {
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: kBg,
+        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
+        content: Text(msg, style: const TextStyle(color: kTxt, fontFamily: kMono, fontSize: 14)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('やめる', style: TextStyle(color: kMut, fontFamily: kMono))),
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('実行', style: TextStyle(color: kRed, fontFamily: kMono))),
+        ],
+      ),
+    );
+    return r == true;
+  }
+
+  Future<void> _selKeepOnly(PList pl) async {
+    final us = Set<String>.from(_sel);
+    final n = pl.items.where((x) => !us.contains(x.u)).length;
+    if (n == 0) {
+      toast('消す曲がありません');
+      return;
+    }
+    if (!await _confirm('選んだ${us.length}曲を残して、他の$n曲を「${pl.name}」から消します（曲のファイルは消えません）')) return;
+    final d = await h.removeMany(pl.id, us, keepOnly: true);
+    if (!mounted) return;
+    setState(_sel.clear);
+    toast('$d曲を消して、${us.length}曲を残しました');
+  }
+
+  Future<void> _selDelete(PList pl) async {
+    final us = Set<String>.from(_sel);
+    if (!await _confirm('選んだ${us.length}曲を「${pl.name}」から消します')) return;
+    final d = await h.removeMany(pl.id, us);
+    if (!mounted) return;
+    setState(_sel.clear);
+    toast('$d曲を消しました');
+  }
+
+  Future<void> _selMove(PList pl, bool copy) async {
+    final others = h.S.pls.where((p) => p.id != pl.id).toList();
+    if (others.isEmpty) {
+      toast('移動先のリストがありません（＋で新しいリストを作ってください）');
+      return;
+    }
+    Widget mi(BuildContext c, String label, String key) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: RBtn(label, fg: Colors.black, onTap: () => Navigator.pop(c, key)),
+        );
+    final dest = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        backgroundColor: kBg,
+        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
+        title: Text(copy ? '[ コピー先のリスト ]' : '[ 移動先のリスト ]', style: kTitle),
+        children: [
+          for (final p in others) mi(c, p.name, p.id),
+          mi(c, '閉じる', 'x'),
+        ],
+      ),
+    );
+    if (!mounted || dest == null || dest == 'x') return;
+    final us = Set<String>.from(_sel);
+    await h.moveMany(pl.id, us, dest, copy: copy);
+    if (!mounted) return;
+    setState(_sel.clear);
   }
 }
 
