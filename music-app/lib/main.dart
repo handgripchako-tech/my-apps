@@ -31,6 +31,8 @@ const Color kLine = Color(0xFFC8C8C8);
 const Color kYellow = Color(0xFFFFE600);
 const Color kCyan = Color(0xFF00E5E5);
 const Color kGreen = Color(0xFF39FF39);
+const Color kDirBlue = Color(0xFF5FA8FF); // ls の ディレクトリ色
+const Color kPrompt = Color(0xFF2FBF2F); // プロンプトの緑
 const Color kRed = Color(0xFFFF4040);
 const Color kBtn = Color(0xFFB4B4B4);
 const Color kTxt = Color(0xFFF2F2F2);
@@ -2228,6 +2230,7 @@ class RBtn extends StatelessWidget {
     this.fg = Colors.black,
     this.border,
     this.bevel = false,
+    this.plain = false,
     this.fontSize = 15,
     this.pad = const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
   });
@@ -2236,7 +2239,8 @@ class RBtn extends StatelessWidget {
   final Color bg;
   final Color fg;
   final Color? border;
-  final bool bevel; // true = 選択中・主要ボタン（シアンの枠）
+  final bool bevel; // true = 選択中・主要ボタン（シアン）
+  final bool plain; // true = [ ] を付けない。bevel と一緒だと反転表示
   final double fontSize;
   final EdgeInsets pad;
 
@@ -2269,9 +2273,10 @@ class RBtn extends StatelessWidget {
       text = fg;
       line = border ?? const Color(0xFF5A5A5A);
     }
-    final shown = label.length <= 14 ? '[ $label ]' : '> $label';
+    final shown = plain ? label : (label.length <= 14 ? '[ $label ]' : '> $label');
+    final rev = plain && bevel;
     return Material(
-      color: Colors.transparent,
+      color: rev ? kDirBlue : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -2283,7 +2288,7 @@ class RBtn extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: text,
+              color: rev ? Colors.black : text,
               fontSize: fontSize,
               fontWeight: bevel ? FontWeight.bold : FontWeight.normal,
               fontFamily: kMono,
@@ -2357,6 +2362,7 @@ class StatCell extends StatelessWidget {
 
 const TextStyle kTitle =
     TextStyle(color: kYellow, fontSize: 15, fontWeight: FontWeight.bold, fontFamily: kMono);
+const TextStyle kPromptS = TextStyle(color: kPrompt, fontSize: 14, fontFamily: kMono);
 const TextStyle kMutS = TextStyle(color: kMut, fontSize: 12, fontFamily: kMono);
 
 // ------------------------------------------------------------ ダイアログ
@@ -2895,11 +2901,11 @@ class _HomePageState extends State<HomePage> {
   Widget _header() {
     return Row(
       children: [
-        const Text('music:~\$',
+        const Text('chako@home:~\$ music',
             style: TextStyle(
-                color: kGreen, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: kMono)),
+                color: kPrompt, fontSize: 16, fontWeight: FontWeight.normal, fontFamily: kMono)),
         const SizedBox(width: 4),
-        Container(width: 10, height: 20, color: kGreen),
+        Container(width: 9, height: 18, color: kGreen),
         const Spacer(),
         RBtn('追加', bevel: true, pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 8), onTap: _openBrowser),
         const SizedBox(width: 6),
@@ -2934,7 +2940,7 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('# 再生中', style: kTitle),
+          const Text('chako@home:~\$ now', style: kPromptS),
           const SizedBox(height: 6),
           RepaintBoundary(child: Marquee(
             it?.t ?? '待機中',
@@ -3121,23 +3127,24 @@ class _HomePageState extends State<HomePage> {
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: RBtn(
-                      ((h.playPl == p.id && h.isPlaying) ? '♪ ' : '') + (p.offline ? '↓' : '') + p.name,
+                      ((h.playPl == p.id && h.isPlaying) ? '♪' : '') + (p.offline ? '↓' : '') + p.name + '/',
+                      plain: true,
                       bevel: p.id == cur.id,
-                      bg: p.id == cur.id ? kBtn : kBg,
-                      fg: p.id == cur.id ? Colors.black : kTxt,
-                      border: p.id == cur.id ? null : kLine,
+                      bg: kBg,
+                      fg: kDirBlue,
+                      pad: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                       onTap: () {
                         _sel.clear();
                         h.selectPl(p.id);
                       },
                     ),
                   ),
-                RBtn('＋', bg: kBg, fg: kCyan, border: kCyan, onTap: _newPl),
+                RBtn('[+]', plain: true, bg: kBg, fg: kGreen, onTap: _newPl),
               ],
             ),
           ),
           const SizedBox(width: 6),
-          RBtn('⋯', bg: kBg, fg: kTxt, border: kLine, onTap: _menuPl),
+          RBtn('menu', bg: kBg, fg: kGreen, onTap: _menuPl),
         ],
       ),
     );
@@ -3151,8 +3158,8 @@ class _HomePageState extends State<HomePage> {
           Row(
             children: [
               Expanded(
-                child: Text('# ${pl.name}',
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: kTitle),
+                child: Text('chako@home:~\$ ls ${pl.name}/',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: kPromptS),
               ),
               if (pl.offline && h.off.status.isNotEmpty)
                 Padding(
