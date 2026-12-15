@@ -25,6 +25,8 @@ import 'dart:typed_data' as vz_td;
 const String kDefaultBase = 'https://test-server.tail71fb16.ts.net';
 const String kMono = 'monospace';
 const double kRow = 46.0;
+/// 全リストをまとめた仮のリストのID（保存はしない）
+const String kAllId = '*all*';
 
 const Color kBg = Color(0xFF000000);
 const Color kLine = Color(0xFFC8C8C8);
@@ -996,7 +998,45 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     if (_pl(S.cur) == null) S.cur = S.pls.first.id;
   }
 
+  PList? _allCache;
+  String _allSig = '';
+
+  /// 全リストの曲をまとめた仮のリスト。同じ曲は1回だけ。リストが変わったら作り直す
+  PList _allList() {
+    final sig = S.pls
+        .map((p) => '${p.id}:${p.items.length}:${p.items.isEmpty ? '' : p.items.last.u}')
+        .join(',');
+    final c = _allCache;
+    if (c != null && sig == _allSig) return c;
+    final seen = <String>{};
+    final items = <Item>[];
+    for (final p in S.pls) {
+      for (final it in p.items) {
+        if (seen.add(it.dupKeys.first)) items.add(it);
+      }
+    }
+    _allSig = sig;
+    return _allCache = PList(id: kAllId, name: '全リスト', items: items);
+  }
+
+  /// 全リストをシャッフルして再生する
+  Future<void> playAllShuffle() async {
+    final pl = _allList();
+    if (pl.items.isEmpty) {
+      toast('曲がありません');
+      return;
+    }
+    if (!S.shuffle) {
+      S.shuffle = true;
+      _save();
+    }
+    final u = pl.items[_rnd.nextInt(pl.items.length)].u;
+    toast('全リスト（${pl.items.length}曲）をシャッフル再生');
+    await playItem(kAllId, u);
+  }
+
   PList? _pl(String? id) {
+    if (id == kAllId) return _allList();
     for (final p in S.pls) {
       if (p.id == id) return p;
     }
@@ -1373,7 +1413,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       var g = 0.0;
       if (S.norm) {
         final mk = '$plId:${pl.items.length}';
-        if (_measKey != mk) {
+        if (plId != kAllId && _measKey != mk) {
           _measKey = mk;
           unawaited(api.measureList(plId));
         }
@@ -1454,6 +1494,16 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
   Future<double> _gainFor(Item it, PList pl, bool isLocal) async {
     double? lu(Item x) => x.isPhone ? x.l : off.localLufs(x);
     final l = lu(it);
+    if (pl.id == kAllId) {
+      // 全リスト再生: サーバーは「リストごとの基準」しか知らないので、端末で分かる音量だけで揃える
+      if (l == null) return 0.0;
+      var ref0 = l;
+      for (final x in pl.items) {
+        final v = lu(x);
+        if (v != null && v < ref0) ref0 = v;
+      }
+      return max(-30.0, min(0.0, ref0 - l));
+    }
     if (it.isPhone && l == null) return 0.0; // まだ測定前のスマホ内の曲は補正なし
     final allLocal = pl.items.every((x) => (x.isPhone && x.l == null) || lu(x) != null);
     if (isLocal && l != null) {
@@ -1520,7 +1570,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         await Pmd.ensureWav(off.phoneDir, it.p.substring(6), cancellable: true);
       } else if (d == 1 && !off.has(it)) {
         if (S.norm) {
-          unawaited(api.gainInfo(it, playPl));
+          unawaited(api.gainInfo(it, playPl == kAllId ? null : playPl));
         } else if (it.m != null && it.m!.isNotEmpty) {
           api.warm(it);
         }
@@ -1535,8 +1585,14 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     if (order.isEmpty) order = _buildOrder(pl, playU);
     final n = order.length;
     final i = order.indexOf(playU ?? '');
-    final nu = order[(((i + d) % n) + n) % n];
-    await playItem(pl.id, nu);
+    for (var k = 1; k <= n; k++) {
+      final nu = order[(((i + d * k) % n) + n) % n];
+      // 全リスト再生中にどこかのリストから消された曲は飛ばす
+      if (pl.items.any((x) => x.u == nu)) {
+        await playItem(pl.id, nu);
+        return;
+      }
+    }
   }
 
   void _onError([String msg = '再生できません']) {
@@ -1650,7 +1706,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     if (it == null) return;
     if (S.norm) {
       final pl = _pl(playPl);
-      if (pl != null) unawaited(api.measureList(pl.id));
+      if (pl != null && pl.id != kAllId) unawaited(api.measureList(pl.id));
       final g = pl == null ? 0.0 : await _gainFor(it, pl, off.has(it));
       if (nowItem?.u == it.u) await _setGain(g);
     } else {
@@ -2785,6 +2841,8 @@ class _HomePageState extends State<HomePage> {
         contentPadding: const EdgeInsets.only(bottom: 8),
         title: Text('# ${h.curPl.name}', style: kTitle),
         children: [
+          const MenuHead('再生'),
+          row(c, '全リストをシャッフル再生', 'all'),
           const MenuHead('追加'),
           row(c, 'ゲームの曲を追加（PMD・MIDI・nsf・spc ほか）', 'pmd'),
           row(c, 'スマホ内のファイルを追加', 'phone'),
@@ -2807,7 +2865,9 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (!mounted || a == null) return;
-    if (a == 'ren') {
+    if (a == 'all') {
+      await h.playAllShuffle();
+    } else if (a == 'ren') {
       final r = await promptText(context, '# 名前を変更', h.curPl.name, ok: '変更');
       if (r != null) h.renamePl(r);
     } else if (a == 'pull') {
