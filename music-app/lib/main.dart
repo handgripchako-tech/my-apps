@@ -2211,13 +2211,9 @@ class Dbl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(border: Border.all(color: kLine, width: 1.2)),
-      padding: const EdgeInsets.all(2.5),
-      child: Container(
-        decoration: BoxDecoration(border: Border.all(color: kLine, width: 1.2)),
-        padding: pad,
-        child: child,
-      ),
+      decoration: BoxDecoration(border: Border.all(color: const Color(0xFF5A5A5A), width: 1)),
+      padding: pad,
+      child: child,
     );
   }
 }
@@ -2239,29 +2235,45 @@ class RBtn extends StatelessWidget {
   final Color bg;
   final Color fg;
   final Color? border;
-  final bool bevel;
+  final bool bevel; // true = 選択中・主要ボタン（シアンの枠）
   final double fontSize;
   final EdgeInsets pad;
 
   @override
   Widget build(BuildContext context) {
-    BoxBorder? bd;
+    // 旧デザインの指定（塗りつぶし）を、枠と文字の色に読み替える
+    Color text;
+    Color line;
     if (bevel) {
-      bd = const Border(
-        top: BorderSide(color: Colors.white70, width: 2),
-        left: BorderSide(color: Colors.white70, width: 2),
-        bottom: BorderSide(color: Color(0xFF555555), width: 2),
-        right: BorderSide(color: Color(0xFF555555), width: 2),
-      );
-    } else if (border != null) {
-      bd = Border.all(color: border!, width: 1.2);
+      text = kCyan;
+      line = kCyan;
+    } else if (bg == const Color(0xFFB00000)) {
+      text = kRed;
+      line = kRed;
+    } else if (bg == const Color(0xFFB35900)) {
+      text = const Color(0xFFFFA040);
+      line = const Color(0xFFFFA040);
+    } else if (bg == kBtn) {
+      if (fg == Colors.black) {
+        text = kTxt;
+        line = const Color(0xFF8A8A8A);
+      } else if (fg == const Color(0xFF8A0000)) {
+        text = kRed;
+        line = kRed;
+      } else {
+        text = fg;
+        line = fg;
+      }
+    } else {
+      text = fg;
+      line = border ?? const Color(0xFF5A5A5A);
     }
     return Material(
-      color: bg,
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Container(
-          decoration: bd == null ? null : BoxDecoration(border: bd),
+          decoration: BoxDecoration(border: Border.all(color: line, width: 1)),
           padding: pad,
           alignment: Alignment.center,
           child: Text(
@@ -2270,7 +2282,7 @@ class RBtn extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: fg,
+              color: text,
               fontSize: fontSize,
               fontWeight: FontWeight.bold,
               fontFamily: kMono,
@@ -2278,6 +2290,39 @@ class RBtn extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// メニューの1行（枠なし・左寄せ）。ターミナルの選択肢のような見た目
+class MenuRow extends StatelessWidget {
+  const MenuRow(this.label, this.onTap, {super.key, this.fg = kTxt});
+  final String label;
+  final VoidCallback onTap;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+        child: Text('> $label', style: TextStyle(color: fg, fontSize: 14, fontFamily: kMono)),
+      ),
+    );
+  }
+}
+
+/// メニューの見出し
+class MenuHead extends StatelessWidget {
+  const MenuHead(this.label, {super.key});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 2),
+      child: Text('# $label', style: const TextStyle(color: kYellow, fontSize: 12, fontFamily: kMono)),
     );
   }
 }
@@ -2293,17 +2338,21 @@ class StatCell extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Container(
-        decoration: BoxDecoration(border: Border.all(color: kLine, width: 1)),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        decoration: BoxDecoration(
+            border: Border.all(color: on ? kGreen : const Color(0xFF5A5A5A), width: 1)),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(label,
-                style: const TextStyle(color: kTxt, fontSize: 14, fontFamily: kMono)),
-            Text(on ? '■ON' : '□OFF',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: kTxt, fontSize: 12, fontFamily: kMono)),
+            const SizedBox(height: 2),
+            Text(on ? '[ON]' : '[--]',
                 style: TextStyle(
-                    color: on ? kGreen : kRed,
-                    fontSize: 14,
+                    color: on ? kGreen : kMut,
+                    fontSize: 13,
                     fontWeight: FontWeight.bold,
                     fontFamily: kMono)),
           ],
@@ -2458,12 +2507,64 @@ class _HomePageState extends State<HomePage> {
     final net = await h.off.netInfo();
     final use = await h.off.usage();
     if (!mounted) return;
-    final r = await promptText(context, '[ サーバーのアドレス ]', h.api.base,
-        ok: '保存',
-        hint: '例: http://100.102.7.80:5000' +
-            (svcError != null ? '\n通知サービス異常: $svcError' : '\n通知サービス: 初期化OK') +
-            '\n${h.off.summary}\n$use\n通信: $net');
-    if (r != null) await h.setBase(r);
+    final ctl = TextEditingController(text: h.api.base);
+    final r = await showDialog<String>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setD) => AlertDialog(
+          backgroundColor: kBg,
+          shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1)),
+          title: const Text('[ 設定 ]', style: kTitle),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('# サーバーのアドレス', style: TextStyle(color: kYellow, fontSize: 12, fontFamily: kMono)),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: ctl,
+                  style: const TextStyle(color: kTxt, fontFamily: kMono, fontSize: 14),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: kLine)),
+                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: kCyan)),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text('例: http://100.102.7.80:5000', style: kMutS),
+                const SizedBox(height: 14),
+                const Text('# モバイル通信', style: TextStyle(color: kYellow, fontSize: 12, fontFamily: kMono)),
+                const SizedBox(height: 4),
+                StatCell(Net.block ? '使わない（Wi-Fiだけ）' : '使う', !Net.block, () async {
+                  await Net.setBlock(!Net.block);
+                  setD(() {});
+                }),
+                const SizedBox(height: 14),
+                const Text('# 状態', style: TextStyle(color: kYellow, fontSize: 12, fontFamily: kMono)),
+                const SizedBox(height: 4),
+                Text(
+                    '通知サービス: ${svcError != null ? '異常 $svcError' : 'OK'}\n'
+                    '${h.off.summary}\n$use\n通信: $net',
+                    style: kMutS),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('閉じる', style: TextStyle(color: kMut, fontFamily: kMono)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(c, ctl.text),
+              child: const Text('保存',
+                  style: TextStyle(color: kCyan, fontFamily: kMono, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (r != null && r.trim() != h.api.base) await h.setBase(r);
   }
 
   Future<void> _newPl() async {
@@ -2674,32 +2775,35 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _menuPl() async {
-    Widget mi(BuildContext c, String label, String key, {Color fg = Colors.black}) =>
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: RBtn(label, fg: fg, onTap: () => Navigator.pop(c, key)),
-        );
+    Widget row(BuildContext c, String label, String key, {Color fg = kTxt}) =>
+        MenuRow(label, () => Navigator.pop(c, key), fg: fg);
     final a = await showDialog<String>(
       context: context,
       builder: (c) => SimpleDialog(
         backgroundColor: kBg,
-        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
+        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1)),
+        titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+        contentPadding: const EdgeInsets.only(bottom: 8),
         title: Text('[ ${h.curPl.name} ]', style: kTitle),
         children: [
-          mi(c, 'ゲームの曲（PMD・WM・PAI・ファルコム・MIDI・dew・bfm・GBA/FCのROM・nsf・spc）を追加', 'pmd'),
-          mi(c, 'スマホ内のファイルを追加', 'phone'),
-          mi(c, 'ストックから追加（サーバーで変換済み）', 'stock'),
-          mi(c, 'MIDIの音色（SoundFont）', 'sf'),
-          mi(c, 'MIDIの頭の無音を詰め直す（古い曲だけ）', 'trim'),
-          mi(c, '重複チェック（同じ曲を消す）', 'dup'),
-          mi(c, '名前を変更', 'ren'),
-          mi(c, 'サーバーの控えからリストを読み込む', 'pull'),
-          mi(c, Net.block ? 'モバイル通信: 使わない（タップで許可）' : 'モバイル通信: 使う（タップで止める）', 'net'),
-          mi(c, h.curPl.offline ? 'スマホに保存: ON（タップでOFF）' : 'スマホに保存: OFF（タップでON）', 'off'),
-          if (h.curPl.offline) mi(c, '今すぐ保存（回線を問わない）', 'now'),
-          mi(c, '曲を全部消す', 'clr', fg: const Color(0xFF8A0000)),
-          mi(c, 'このリストを削除', 'del', fg: const Color(0xFF8A0000)),
-          mi(c, '閉じる', 'x'),
+          const MenuHead('追加'),
+          row(c, 'ゲームの曲を追加（PMD・MIDI・nsf・spc ほか）', 'pmd'),
+          row(c, 'スマホ内のファイルを追加', 'phone'),
+          row(c, 'ストックから追加（変換済み）', 'stock'),
+          const MenuHead('MIDI'),
+          row(c, '音色（SoundFont）', 'sf'),
+          row(c, '頭の無音を詰め直す（古い曲だけ）', 'trim'),
+          const MenuHead('このリスト'),
+          row(c, '名前を変更', 'ren'),
+          row(c, '重複チェック（同じ曲を消す）', 'dup'),
+          row(c, h.curPl.offline ? 'スマホに保存: ON（タップでOFF）' : 'スマホに保存: OFF（タップでON）', 'off'),
+          if (h.curPl.offline) row(c, '今すぐ保存（回線を問わない）', 'now'),
+          row(c, 'サーバーの控えから読み込む', 'pull'),
+          const MenuHead('消す'),
+          row(c, '曲を全部消す', 'clr', fg: kRed),
+          row(c, 'このリストを削除', 'del', fg: kRed),
+          const SizedBox(height: 6),
+          row(c, '閉じる', 'x', fg: kMut),
         ],
       ),
     );
@@ -2798,15 +2902,15 @@ class _HomePageState extends State<HomePage> {
   Widget _header() {
     return Row(
       children: [
-        const Text('C:\\MUSIC>',
+        const Text('music:~\$',
             style: TextStyle(
-                color: kCyan, fontSize: 20, fontWeight: FontWeight.bold, fontFamily: kMono)),
+                color: kGreen, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: kMono)),
         const SizedBox(width: 4),
-        Container(width: 16, height: 22, color: kBtn),
+        Container(width: 10, height: 20, color: kGreen),
         const Spacer(),
-        RBtn('追加', bevel: true, onTap: _openBrowser),
+        RBtn('追加', bevel: true, pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 8), onTap: _openBrowser),
         const SizedBox(width: 6),
-        RBtn('設定', bevel: true, onTap: _settings),
+        RBtn('設定', bevel: true, pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 8), onTap: _settings),
       ],
     );
   }
@@ -2938,11 +3042,11 @@ class _HomePageState extends State<HomePage> {
             Expanded(child: StatCell('シャッフル', h.S.shuffle, h.toggleShuffle)),
             const SizedBox(width: 6),
             Expanded(child: StatCell('ノーマライズ', h.S.norm, h.toggleNorm)),
+            const SizedBox(width: 6),
+            Expanded(child: StatCell('スペアナ', h.S.viz, h.toggleViz)),
           ],
         ),
         if (h.S.norm) _normRef(),
-        const SizedBox(height: 6),
-        StatCell('スペアナ', h.S.viz, h.toggleViz),
       ],
     );
   }
@@ -3079,7 +3183,7 @@ class _HomePageState extends State<HomePage> {
                     itemBuilder: (context, i) {
                       final it = pl.items[i];
                       final now = h.playPl == pl.id && h.playU == it.u;
-                      return InkWell(
+                      final tile = InkWell(
                         onTap: () => _selMode
                             ? setState(() => _sel.contains(it.u) ? _sel.remove(it.u) : _sel.add(it.u))
                             : h.playItem(pl.id, it.u),
@@ -3092,16 +3196,16 @@ class _HomePageState extends State<HomePage> {
                             children: [
                               SizedBox(
                                 width: 34,
-                                child: Text(_selMode ? (_sel.contains(it.u) ? '☑' : '☐') : '${i + 1}',
+                                child: Text(_selMode ? (_sel.contains(it.u) ? '[x]' : '[ ]') : '${i + 1}',
                                     textAlign: TextAlign.right,
                                     style: _selMode && _sel.contains(it.u)
-                                        ? const TextStyle(color: kGreen, fontSize: 16)
+                                        ? const TextStyle(color: kGreen, fontSize: 13, fontFamily: kMono)
                                         : kMutS),
                               ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  (now ? '▶ ' : '') + (h.off.has(it) ? '↓ ' : '') + it.t,
+                                  (now ? '> ' : '') + (h.off.has(it) ? '↓ ' : '') + it.t,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -3113,20 +3217,27 @@ class _HomePageState extends State<HomePage> {
                                   ),
                                 ),
                               ),
-                              InkWell(
-                                onTap: _selMode ? null : () => h.delItem(pl.id, it.u),
-                                child: const SizedBox(
-                                  width: 44,
-                                  height: kRow,
-                                  child: Center(
-                                    child: Text('✕',
-                                        style: TextStyle(color: kRed, fontSize: 16)),
-                                  ),
-                                ),
-                              ),
+                              const SizedBox(width: 6),
                             ],
                           ),
                         ),
+                      );
+                      // 左へスワイプで消す（選択中は無効）。確認後に一覧から消えるので、いったん元に戻す
+                      return Dismissible(
+                        key: ValueKey('${pl.id}/${it.u}'),
+                        direction: _selMode ? DismissDirection.none : DismissDirection.endToStart,
+                        background: Container(
+                          color: const Color(0xFF4A0000),
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 16),
+                          child: const Text('消す', style: TextStyle(color: kRed, fontFamily: kMono, fontWeight: FontWeight.bold)),
+                        ),
+                        confirmDismiss: (_) async {
+                          h.delItem(pl.id, it.u);
+                          toast('消しました: ${it.t}');
+                          return false;
+                        },
+                        child: tile,
                       );
                     },
                   ),
@@ -3149,31 +3260,66 @@ class _HomePageState extends State<HomePage> {
         children: [
           Text('${_sel.length}曲を選択中', style: kMutS),
           const SizedBox(height: 4),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            alignment: WrapAlignment.center,
+          Row(
             children: [
-              RBtn(_sel.length == ids.length ? '全解除' : '全選択',
-                  bg: kBg, fg: kTxt, border: kLine,
-                  onTap: () => setState(() {
-                        if (_sel.length == ids.length) {
-                          _sel.clear();
-                        } else {
-                          _sel.addAll(ids);
-                        }
-                      })),
-              RBtn('選択以外を消す', bg: kBg, fg: kRed, border: kRed, onTap: () => _selKeepOnly(pl)),
-              RBtn('選択を消す', bg: kBg, fg: kRed, border: kRed, onTap: () => _selDelete(pl)),
-              RBtn('移動', fg: Colors.black, onTap: () => _selMove(pl, false)),
-              RBtn('コピー', fg: Colors.black, onTap: () => _selMove(pl, true)),
-              RBtn('やめる', bg: kBg, fg: kMut, border: kLine, onTap: () => setState(_sel.clear)),
+              Expanded(
+                child: RBtn(_sel.length == ids.length ? '全解除' : '全選択',
+                    bg: kBg, fg: kTxt, border: kLine, fontSize: 13,
+                    pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                    onTap: () => setState(() {
+                          if (_sel.length == ids.length) {
+                            _sel.clear();
+                          } else {
+                            _sel.addAll(ids);
+                          }
+                        })),
+              ),
+              const SizedBox(width: 4),
+              Expanded(child: RBtn('移動', fontSize: 13, pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9), onTap: () => _selMove(pl, false))),
+              const SizedBox(width: 4),
+              Expanded(child: RBtn('コピー', fontSize: 13, pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9), onTap: () => _selMove(pl, true))),
+              const SizedBox(width: 4),
+              Expanded(
+                child: RBtn('消す…', bg: kBg, fg: kRed, border: kRed, fontSize: 13,
+                    pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                    onTap: () => _selDeleteMenu(pl)),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: RBtn('やめる', bg: kBg, fg: kMut, border: kLine, fontSize: 13,
+                    pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                    onTap: () => setState(_sel.clear)),
+              ),
             ],
           ),
           const SizedBox(height: 4),
         ],
       ),
     );
+  }
+
+  Future<void> _selDeleteMenu(PList pl) async {
+    final a = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        backgroundColor: kBg,
+        shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1)),
+        titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+        contentPadding: const EdgeInsets.only(bottom: 8),
+        title: Text('[ ${_sel.length}曲を選択中 ]', style: kTitle),
+        children: [
+          MenuRow('選んだ曲を消す', () => Navigator.pop(c, 'del'), fg: kRed),
+          MenuRow('選んだ曲以外を消す', () => Navigator.pop(c, 'keep'), fg: kRed),
+          MenuRow('閉じる', () => Navigator.pop(c, 'x'), fg: kMut),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (a == 'del') {
+      await _selDelete(pl);
+    } else if (a == 'keep') {
+      await _selKeepOnly(pl);
+    }
   }
 
   Future<bool> _confirm(String msg) async {
