@@ -793,11 +793,23 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
   List<Recipe> _recipesFor(String text) =>
       _found.putIfAbsent(text, () => findRecipes(text, widget.recipes));
 
-  Widget _mealRow(String label, String text, {List<Recipe> extra = const []}) {
+  Widget _mealRow(String label, String text,
+      {List<Recipe> extra = const [], String dow = ''}) {
     final cs = Theme.of(context).colorScheme;
     final rs = <Recipe>[..._recipesFor(text)];
     for (final r in extra) {
       if (!rs.contains(r)) rs.add(r);
+    }
+    // 「火の夜」のように曜日つきで書かれたレシピも拾う。それでも無ければ同じ時間帯のレシピを候補にする
+    if (dow.isNotEmpty && (label == '朝' || label == '昼' || label == '夜')) {
+      for (final r in widget.recipes) {
+        if (r.when.contains('$dowの$label') && !rs.contains(r)) rs.add(r);
+      }
+      if (rs.isEmpty) {
+        for (final r in widget.recipes) {
+          if (!r.old && r.group == label) rs.add(r);
+        }
+      }
     }
     return InkWell(
       borderRadius: BorderRadius.circular(8),
@@ -832,7 +844,7 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
                     child: Wrap(
                       spacing: 6,
                       children: [
-                        for (final r in rs)
+                        for (final r in rs.take(6))
                           ActionChip(
                             visualDensity: VisualDensity.compact,
                             avatar: const Icon(Icons.menu_book_outlined, size: 16),
@@ -911,7 +923,7 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
     final rows = <Widget>[];
     for (var i = 0; i < d.meals.length; i++) {
       final label = i < data.labels.length ? data.labels[i] : '';
-      rows.add(_mealRow(label, d.meals[i]));
+      rows.add(_mealRow(label, d.meals[i], dow: d.dow));
     }
     final preps = d.prep
         .split(RegExp(r'[\n]+'))
