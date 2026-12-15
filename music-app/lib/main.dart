@@ -1254,9 +1254,11 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
   void saveSoon() => _save();
 
   // SoundFont を替えたとき、MIDI/.MUS の曲の作り置き(WAV/AAC)を消して、次の再生で作り直す
-  Future<void> resetMidiRenders() async {
+  // [onlyStale] のときは、頭の無音を詰める前(v66より前)に作った曲だけ。戻り値は作り直す曲数
+  Future<int> resetMidiRenders({bool onlyStale = false}) async {
     final pd = off.phoneDir;
-    if (pd == null) return;
+    if (pd == null) return 0;
+    var n = 0;
     final seen = <String>{};
     for (final pl in S.pls) {
       for (final it in pl.items) {
@@ -1265,6 +1267,13 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         if (!seen.add(fn) || !Pmd.isMidiSrc(pd, fn)) continue;
         final dot = fn.lastIndexOf('.');
         final stem = dot > 0 ? fn.substring(0, dot) : fn;
+        if (onlyStale) {
+          // 変換済みでないもの・もう詰めてあるものは、そのまま
+          if (Pmd.trimDone(pd, stem)) continue;
+          if (!File('${pd.path}/$stem.wav').existsSync() &&
+              !File('${pd.path}/$stem.m4a').existsSync()) continue;
+        }
+        n++;
         for (final ext in const ['wav', 'm4a']) {
           try {
             await File('${pd.path}/$stem.$ext').delete();
@@ -1273,6 +1282,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         if (!fn.toLowerCase().endsWith('.wav')) replacePhoneFile(it.p, 'local:$stem.wav');
       }
     }
+    return n;
   }
 
   // スマホ内ファイルの名前が変わったとき (圧縮して .m4a になったとき) に、全リストの曲を差し替える
@@ -2680,6 +2690,7 @@ class _HomePageState extends State<HomePage> {
           mi(c, 'スマホ内のファイルを追加', 'phone'),
           mi(c, 'ストックから追加（サーバーで変換済み）', 'stock'),
           mi(c, 'MIDIの音色（SoundFont）', 'sf'),
+          mi(c, 'MIDIの頭の無音を詰め直す（古い曲だけ）', 'trim'),
           mi(c, '重複チェック（同じ曲を消す）', 'dup'),
           mi(c, '名前を変更', 'ren'),
           mi(c, 'サーバーの控えからリストを読み込む', 'pull'),
@@ -2712,6 +2723,12 @@ class _HomePageState extends State<HomePage> {
       h.addPmdFiles();
     } else if (a == 'sf') {
       await _menuSf();
+    } else if (a == 'trim') {
+      if (await confirmBox(context,
+          '頭の無音を詰める前に作ったMIDIの曲だけ、作り置きを消します。次に再生したとき作り直します（サーバーの音色なら、サーバーにつながる所で再生してください）。')) {
+        final n = await h.resetMidiRenders(onlyStale: true);
+        toast(n == 0 ? '作り直す曲はありません' : '$n曲を作り直す形にしました');
+      }
     } else if (a == 'dup') {
       final drop = h.findDupsInPl();
       if (drop.isEmpty) {

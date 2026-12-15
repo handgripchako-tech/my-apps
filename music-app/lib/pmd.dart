@@ -561,7 +561,23 @@ class Pmd {
     }
   }
 
+  /// 頭の無音を詰める変換（v66〜）で作った曲の目印
+  static File _trimMark(Directory pd, String stem) => File('${pd.path}/pmdsrc/$stem.t66');
+  static bool trimDone(Directory pd, String stem) => _trimMark(pd, stem).existsSync();
+
   static Future<String?> _render(
+      Directory pd, String fn, File src, File wav, bool cancellable) async {
+    final r = await _render0(pd, fn, src, wav, cancellable);
+    final low = src.path.toLowerCase();
+    if (r != null && (low.endsWith('.mid') || low.endsWith('.midi') || low.endsWith('.mus'))) {
+      try {
+        await _trimMark(pd, _stemOf(fn)).writeAsString('1');
+      } catch (_) {}
+    }
+    return r;
+  }
+
+  static Future<String?> _render0(
       Directory pd, String fn, File src, File wav, bool cancellable) async {
     // サーバーの SoundFont を選んでいる .mid は、サーバーで音にして AAC で受け取る
     if (_isMid(src.path)) {
