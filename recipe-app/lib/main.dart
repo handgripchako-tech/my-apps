@@ -793,9 +793,12 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
   List<Recipe> _recipesFor(String text) =>
       _found.putIfAbsent(text, () => findRecipes(text, widget.recipes));
 
-  Widget _mealRow(String label, String text) {
+  Widget _mealRow(String label, String text, {List<Recipe> extra = const []}) {
     final cs = Theme.of(context).colorScheme;
-    final rs = _recipesFor(text);
+    final rs = <Recipe>[..._recipesFor(text)];
+    for (final r in extra) {
+      if (!rs.contains(r)) rs.add(r);
+    }
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: rs.isEmpty ? null : () => _pick(label, rs),
@@ -879,7 +882,32 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
     if (r != null) widget.onOpen(r);
   }
 
-  Widget _dayBody(MenuDay d, MenuData data) {
+  Recipe? _byName(String n) {
+    for (final r in widget.recipes) {
+      if (r.name == n) return r;
+    }
+    return null;
+  }
+
+  // 仕込みの行に出すレシピ（日曜は味セット、平日は夜の仕込み、翌日の昼が雑炊ならその味とたれ）
+  List<Recipe> _prepRecipes(MenuDay d, MenuDay? next) {
+    final out = <Recipe>[];
+    void add(Recipe? r) {
+      if (r != null && !out.contains(r)) out.add(r);
+    }
+
+    add(_byName(d.dow == '日' ? '日曜の味仕込み（雑炊の味セット5個）' : '平日の夜の仕込み（月〜金）'));
+    if (next != null && next.meals.length > 1) {
+      final lunch = next.meals[1];
+      for (final r in findRecipes(lunch, widget.recipes)) {
+        add(r);
+      }
+      if (lunch.contains('雑炊')) add(_byName('雑炊の作り置きだれ5種'));
+    }
+    return out;
+  }
+
+  Widget _dayBody(MenuDay d, MenuData data, MenuDay? next) {
     final rows = <Widget>[];
     for (var i = 0; i < d.meals.length; i++) {
       final label = i < data.labels.length ? data.labels[i] : '';
@@ -890,8 +918,17 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
+    final extra = _prepRecipes(d, next);
+    final nextLunch = (next != null && next.meals.length > 1) ? next.meals[1] : '';
+    if (preps.isEmpty && nextLunch.contains('雑炊')) {
+      preps.add('明日の昼の雑炊の味付けを仕込む');
+    }
     for (var i = 0; i < preps.length; i++) {
-      rows.add(_mealRow(i == 0 ? '仕込み' : '', i == 0 ? '（明日の分）${preps[i]}' : preps[i]));
+      rows.add(_mealRow(
+        i == 0 ? '仕込み' : '',
+        i == 0 ? '（明日の分）${preps[i]}' : preps[i],
+        extra: i == 0 ? extra : const [],
+      ));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
   }
@@ -959,7 +996,7 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
                     style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
-                  _dayBody(today, data),
+                  _dayBody(today, data, ti + 1 < data.days.length ? data.days[ti + 1] : null),
                 ],
               ),
             ),
@@ -975,7 +1012,7 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
               title: Text(d.label),
               childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
               expandedCrossAxisAlignment: CrossAxisAlignment.start,
-              children: [_dayBody(d, data)],
+              children: [_dayBody(d, data, data.days.indexOf(d) + 1 < data.days.length ? data.days[data.days.indexOf(d) + 1] : null)],
             ),
           const Divider(),
           if (data.shop.isNotEmpty)
