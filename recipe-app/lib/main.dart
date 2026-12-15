@@ -796,7 +796,10 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
   Widget _mealRow(String label, String text) {
     final cs = Theme.of(context).colorScheme;
     final rs = _recipesFor(text);
-    return Padding(
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: rs.isEmpty ? null : () => _pick(label, rs),
+      child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -844,7 +847,36 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
           ),
         ],
       ),
+    ));
+  }
+
+  Future<void> _pick(String label, List<Recipe> rs) async {
+    if (rs.length == 1) {
+      widget.onOpen(rs.first);
+      return;
+    }
+    final r = await showModalBottomSheet<Recipe>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text('$labelのレシピ', style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            for (final x in rs)
+              ListTile(
+                leading: const Icon(Icons.menu_book_outlined),
+                title: Text(x.name),
+                onTap: () => Navigator.of(ctx).pop(x),
+              ),
+          ],
+        ),
+      ),
     );
+    if (r != null) widget.onOpen(r);
   }
 
   Widget _dayBody(MenuDay d, MenuData data) {
@@ -853,7 +885,14 @@ class _MenuTabState extends State<MenuTab> with AutomaticKeepAliveClientMixin {
       final label = i < data.labels.length ? data.labels[i] : '';
       rows.add(_mealRow(label, d.meals[i]));
     }
-    if (d.prep.isNotEmpty) rows.add(_mealRow('仕込み', d.prep));
+    final preps = d.prep
+        .split(RegExp(r'[\n]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    for (var i = 0; i < preps.length; i++) {
+      rows.add(_mealRow(i == 0 ? '仕込み' : '', i == 0 ? '（明日の分）${preps[i]}' : preps[i]));
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
   }
 
