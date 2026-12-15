@@ -23,7 +23,7 @@ import 'dart:typed_data' as vz_td;
 
 // ------------------------------------------------------------ 設定・配色
 const String kDefaultBase = 'https://test-server.tail71fb16.ts.net';
-const String kMono = 'DotGothic16';
+const String kMono = 'monospace';
 const double kRow = 46.0;
 
 const Color kBg = Color(0xFF000000);
@@ -2211,7 +2211,8 @@ class Dbl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(border: Border.all(color: const Color(0xFF5A5A5A), width: 1)),
+      decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0xFF4A4A4A), width: 1))),
       padding: pad,
       child: child,
     );
@@ -2268,23 +2269,23 @@ class RBtn extends StatelessWidget {
       text = fg;
       line = border ?? const Color(0xFF5A5A5A);
     }
+    final shown = label.length <= 14 ? '[ $label ]' : '> $label';
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Container(
-          decoration: BoxDecoration(border: Border.all(color: line, width: 1)),
           padding: pad,
           alignment: Alignment.center,
           child: Text(
-            label,
+            shown,
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: text,
               fontSize: fontSize,
-              fontWeight: FontWeight.bold,
+              fontWeight: bevel ? FontWeight.bold : FontWeight.normal,
               fontFamily: kMono,
             ),
           ),
@@ -2337,25 +2338,17 @@ class StatCell extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-            border: Border.all(color: on ? kGreen : const Color(0xFF5A5A5A), width: 1)),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: kTxt, fontSize: 12, fontFamily: kMono)),
-            const SizedBox(height: 2),
-            Text(on ? '[ON]' : '[--]',
-                style: TextStyle(
-                    color: on ? kGreen : kMut,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    fontFamily: kMono)),
-          ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(on ? '[x] $label' : '[ ] $label',
+              maxLines: 1,
+              style: TextStyle(
+                  color: on ? kGreen : kMut,
+                  fontSize: 14,
+                  fontWeight: on ? FontWeight.bold : FontWeight.normal,
+                  fontFamily: kMono)),
         ),
       ),
     );
@@ -2514,7 +2507,7 @@ class _HomePageState extends State<HomePage> {
         builder: (c, setD) => AlertDialog(
           backgroundColor: kBg,
           shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1)),
-          title: const Text('[ 設定 ]', style: kTitle),
+          title: const Text('# 設定', style: kTitle),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2568,7 +2561,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _newPl() async {
-    final r = await promptText(context, '[ 新しいリスト ]', 'リスト${h.S.pls.length + 1}',
+    final r = await promptText(context, '# 新しいリスト', 'リスト${h.S.pls.length + 1}',
         ok: '作成');
     if (r != null) h.newPl(r);
   }
@@ -2597,7 +2590,7 @@ class _HomePageState extends State<HomePage> {
       builder: (c) => SimpleDialog(
         backgroundColor: kBg,
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
-        title: const Text('[ MIDIの音色 ]', style: kTitle),
+        title: const Text('# MIDIの音色', style: kTitle),
         children: [
           for (final n in list) mi(c, '${n == cur ? '● ' : '○ '}${show(n)}', 'use:$n'),
           mi(c, '＋ .sf2 を追加（スマホ内から）', 'add'),
@@ -2763,7 +2756,7 @@ class _HomePageState extends State<HomePage> {
       builder: (c) => SimpleDialog(
         backgroundColor: kBg,
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
-        title: Text(a == 'move' ? '[ 移動先のリスト ]' : '[ コピー先のリスト ]', style: kTitle),
+        title: Text(a == 'move' ? '# 移動先のリスト' : '# コピー先のリスト', style: kTitle),
         children: [
           for (final p in others) mi(c, p.name, p.id),
           mi(c, '閉じる', 'x'),
@@ -2784,7 +2777,7 @@ class _HomePageState extends State<HomePage> {
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1)),
         titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
         contentPadding: const EdgeInsets.only(bottom: 8),
-        title: Text('[ ${h.curPl.name} ]', style: kTitle),
+        title: Text('# ${h.curPl.name}', style: kTitle),
         children: [
           const MenuHead('追加'),
           row(c, 'ゲームの曲を追加（PMD・MIDI・nsf・spc ほか）', 'pmd'),
@@ -2809,7 +2802,7 @@ class _HomePageState extends State<HomePage> {
     );
     if (!mounted || a == null) return;
     if (a == 'ren') {
-      final r = await promptText(context, '[ 名前を変更 ]', h.curPl.name, ok: '変更');
+      final r = await promptText(context, '# 名前を変更', h.curPl.name, ok: '変更');
       if (r != null) h.renamePl(r);
     } else if (a == 'pull') {
       if (await confirmBox(context, 'すべてのリストを、サーバーの控えの内容に置き換えますか？')) {
@@ -2941,7 +2934,7 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('[ 再生中 ]', style: kTitle),
+          const Text('# 再生中', style: kTitle),
           const SizedBox(height: 6),
           RepaintBoundary(child: Marquee(
             it?.t ?? '待機中',
@@ -3158,7 +3151,7 @@ class _HomePageState extends State<HomePage> {
           Row(
             children: [
               Expanded(
-                child: Text('[ ${pl.name} ]',
+                child: Text('# ${pl.name}',
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: kTitle),
               ),
               if (pl.offline && h.off.status.isNotEmpty)
@@ -3306,7 +3299,7 @@ class _HomePageState extends State<HomePage> {
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1)),
         titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
         contentPadding: const EdgeInsets.only(bottom: 8),
-        title: Text('[ ${_sel.length}曲を選択中 ]', style: kTitle),
+        title: Text('# ${_sel.length}曲を選択中', style: kTitle),
         children: [
           MenuRow('選んだ曲を消す', () => Navigator.pop(c, 'del'), fg: kRed),
           MenuRow('選んだ曲以外を消す', () => Navigator.pop(c, 'keep'), fg: kRed),
@@ -3380,7 +3373,7 @@ class _HomePageState extends State<HomePage> {
       builder: (c) => SimpleDialog(
         backgroundColor: kBg,
         shape: const RoundedRectangleBorder(side: BorderSide(color: kLine, width: 1.2)),
-        title: Text(copy ? '[ コピー先のリスト ]' : '[ 移動先のリスト ]', style: kTitle),
+        title: Text(copy ? '# コピー先のリスト' : '# 移動先のリスト', style: kTitle),
         children: [
           for (final p in others) mi(c, p.name, p.id),
           mi(c, '閉じる', 'x'),
@@ -3537,7 +3530,7 @@ class _BrowserPageState extends State<BrowserPage> {
     final k = (e['k'] ?? '').toString();
     final n = (e['n'] ?? '').toString();
     final rel = dir.isEmpty ? n : '$dir/$n';
-    final tag = k == 'dir' ? '[DIR]' : (k == 'arc' ? '[ARC]' : '[ ♪ ]');
+    final tag = k == 'dir' ? '[DIR]' : (k == 'arc' ? '[ARC]' : '[♪]');
     final col = k == 'dir' ? kCyan : (k == 'arc' ? kYellow : kTxt);
     return InkWell(
       onTap: () {
