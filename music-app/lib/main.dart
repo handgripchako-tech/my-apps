@@ -2978,11 +2978,11 @@ class _HomePageState extends State<HomePage> {
                   child: LayoutBuilder(builder: (context, cons) {
                     final on = dur != Duration.zero;
                     final w = max(cons.maxWidth, 1.0);
-                    final frac = (cur / maxMs).clamp(0.0, 1.0);
+                    final frac = (cur / maxMs).clamp(0.0, 1.0).toDouble();
                     final n = max((w / 8.6).floor() - 3, 6);
                     final fill = (frac * n).round();
                     final bar = '[${'#' * fill}${'-' * (n - fill)}]';
-                    double at(Offset o) => (o.dx / w).clamp(0.0, 1.0) * maxMs;
+                    double at(Offset o) => (o.dx / w).clamp(0.0, 1.0).toDouble() * maxMs;
                     Future<void> commit() async {
                       final v = _drag;
                       if (v != null) await h.seek(Duration(milliseconds: v.toInt()));
