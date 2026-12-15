@@ -2975,27 +2975,42 @@ class _HomePageState extends State<HomePage> {
               children: [
                 Text(_fmt(Duration(milliseconds: cur.toInt())), style: kMutS),
                 Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                      activeTrackColor: kCyan,
-                      inactiveTrackColor: const Color(0xFF444444),
-                      thumbColor: kCyan,
-                    ),
-                    child: Slider(
-                      value: cur,
-                      min: 0,
-                      max: maxMs,
-                      onChanged:
-                          dur == Duration.zero ? null : (v) => setState(() => _drag = v),
-                      onChangeEnd: (v) async {
-                        await h.seek(Duration(milliseconds: v.toInt()));
-                        if (mounted) setState(() => _drag = null);
-                      },
-                    ),
-                  ),
+                  child: LayoutBuilder(builder: (context, cons) {
+                    final on = dur != Duration.zero;
+                    final w = max(cons.maxWidth, 1.0);
+                    final frac = (cur / maxMs).clamp(0.0, 1.0);
+                    final n = max((w / 8.6).floor() - 3, 6);
+                    final fill = (frac * n).round();
+                    final bar = '[${'#' * fill}${'-' * (n - fill)}]';
+                    double at(Offset o) => (o.dx / w).clamp(0.0, 1.0) * maxMs;
+                    Future<void> commit() async {
+                      final v = _drag;
+                      if (v != null) await h.seek(Duration(milliseconds: v.toInt()));
+                      if (mounted) setState(() => _drag = null);
+                    }
+
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: on ? (d) => setState(() => _drag = at(d.localPosition)) : null,
+                      onTapUp: on ? (_) => commit() : null,
+                      onTapCancel: on ? () => setState(() => _drag = null) : null,
+                      onHorizontalDragStart: on ? (d) => setState(() => _drag = at(d.localPosition)) : null,
+                      onHorizontalDragUpdate: on ? (d) => setState(() => _drag = at(d.localPosition)) : null,
+                      onHorizontalDragEnd: on ? (_) => commit() : null,
+                      onHorizontalDragCancel: on ? () => setState(() => _drag = null) : null,
+                      child: SizedBox(
+                        height: 36,
+                        child: Center(
+                          child: Text(bar,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.clip,
+                              style: TextStyle(
+                                  color: on ? kGreen : kMut, fontSize: 14, fontFamily: kMono)),
+                        ),
+                      ),
+                    );
+                  }),
                 ),
                 Text(_fmt(dur), style: kMutS),
               ],
