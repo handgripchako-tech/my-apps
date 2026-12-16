@@ -366,7 +366,10 @@ class FloatService : Service() {
             }
             val r = result
             when {
-                running -> body.addView(text("実行中…", 15f))
+                running -> {
+                    body.addView(text("実行中…（パスワード待ちなどで進まないときは中止）", 15f))
+                    body.addView(button("中止") { cancel() })
+                }
                 r != null -> body.addView(text(r.text, 11f, Color.LTGRAY, true))
                 problem != null -> body.addView(text(problem!!, 13f, Color.LTGRAY))
                 last != null -> body.addView(text(last!!.optString("cmd") + "\n" + last!!.optString("tail"), 11f, Color.LTGRAY, true))
@@ -502,6 +505,16 @@ class FloatService : Service() {
                 refresh()
             }
             .onFailure { toast("実行できません: ${it.message}") }
+    }
+
+    /** 止めて、すぐ次を実行できるようにする。後から届く返事は捨てる。 */
+    private fun cancel() {
+        runCatching { stopInTermux(this) }.onFailure { toast("中止できません: ${it.message}") }
+        job = -1
+        running = false
+        closePanel()
+        refresh()
+        toast("中止しました")
     }
 
     /** 直近のエラーを Claude の入力欄へ（送信は手動）。 */

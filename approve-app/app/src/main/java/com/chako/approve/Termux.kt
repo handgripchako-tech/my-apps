@@ -9,6 +9,26 @@ const val TERMUX_PERMISSION = "com.termux.permission.RUN_COMMAND"
 private const val TERMUX_HOME = "/data/data/com.termux/files/home"
 private const val BASH = "/data/data/com.termux/files/usr/bin/bash"
 private const val KEEP = 6000
+private const val LIMIT = 600
+
+// パスワードや入力を待って止まらないようにする: 入力は空、時間切れあり、番号は中止用に控える
+private val WRAP = """
+exec </dev/null
+export GIT_TERMINAL_PROMPT=0 SSH_ASKPASS_REQUIRE=never
+echo ${'$'}${'$'} > "${'$'}HOME/.approve-job"
+exec timeout -k 5 $LIMIT "${'$'}BASH" -c "${'$'}1"
+""".trimIndent()
+
+/** 実行中のコマンドを止める（timeout に送ると中のコマンドにも届く）。 */
+fun stopInTermux(c: Context) {
+    val run = Intent("com.termux.RUN_COMMAND")
+        .setClassName("com.termux", "com.termux.app.RunCommandService")
+        .putExtra("com.termux.RUN_COMMAND_PATH", BASH)
+        .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", "kill \"${'$'}(cat \"${'$'}HOME/.approve-job\")\""))
+        .putExtra("com.termux.RUN_COMMAND_WORKDIR", TERMUX_HOME)
+        .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+    c.startForegroundService(run)
+}
 
 /** 結果はアプリが受け取るので、末尾の「| termux-clipboard-set」は外す。 */
 fun cleanCommand(raw: String): String =
@@ -30,7 +50,7 @@ fun runInTermux(c: Context, cmd: String, id: Int) {
     val run = Intent("com.termux.RUN_COMMAND")
         .setClassName("com.termux", "com.termux.app.RunCommandService")
         .putExtra("com.termux.RUN_COMMAND_PATH", BASH)
-        .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", cmd))
+        .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", WRAP, "approve", cmd))
         .putExtra("com.termux.RUN_COMMAND_WORKDIR", TERMUX_HOME)
         .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
         .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", PendingIntent.getService(c, id, back, flags))
@@ -49,7 +69,14 @@ fun readResult(cmd: String, b: Bundle?): Result {
         .mapNotNull { it?.trimEnd()?.takeIf(String::isNotEmpty) }.joinToString("\n")
     if (out.length > KEEP) out = "（長いので後ろだけ）\n" + out.takeLast(KEEP)
     val ok = err == -1 && code == 0
+    val hint = when {
+        ok -> ""
+        code == 124 -> "（${LIMIT / 60}分で時間切れ。長い処理は nohup で切り離してください）"
+        Regex("a terminal is required|password is required|Permission denied \\([a-z,-]*password").containsMatchIn(out) ->
+            "（パスワードが必要なコマンドはここでは実行できません。Termux を開いて実行してください）"
+        else -> ""
+    }
     val head = "$ " + cmd.lineSequence().first().take(200)
-    return Result(ok, listOf(head, out.ifEmpty { "（出力なし）" }, if (ok) "" else "（終了コード $code）")
+    return Result(ok, listOf(head, out.ifEmpty { "（出力なし）" }, if (ok) "" else "（終了コード $code）", hint)
         .filter { it.isNotEmpty() }.joinToString("\n"))
 }
