@@ -309,6 +309,9 @@ class Pmd {
   // いま変換している曲の書き出し先（途中から鳴らすのに使う）
   static String? _running;
 
+  // 最後に曲を切り替えた時刻。裏の調査はしばらく待つ
+  static DateTime _focused = DateTime.fromMillisecondsSinceEpoch(0);
+
   static void _abort(bool on) {
     try {
       DynamicLibrary.open('libpmdwav.so')
@@ -358,6 +361,9 @@ class Pmd {
 
   /// 曲を切り替えたときに呼ぶ。[fn] の変換を先頭に回し、飛ばした曲・先読みの順番待ちは取りやめる
   static void focus(Directory? pd, String? fn) {
+    _focused = DateTime.now();
+    // 裏の調査は、切り替えた曲の邪魔にならないようにすぐ中止する（後でやり直す）
+    if (_running?.endsWith('.len.tmp') ?? false) _abort(true);
     _wanted = pd == null || fn == null ? null : _tmpOf(pd, fn);
     final drop =
         _queue.where((j) => j.cancellable && j.key != _wanted).toList();
@@ -369,7 +375,7 @@ class Pmd {
     if (i > 0) _queue.insert(0, _queue.removeAt(i));
     // 次の曲に変換が要るときは、いま変換中の別の曲を途中で打ち切る
     final r = _running;
-    if (r != null && pd != null && fn != null && r != _wanted &&
+    if (r != null && pd != null && fn != null && r != _wanted && !r.endsWith('.len.tmp') &&
         !File('${pd.path}/$fn').existsSync() &&
         !File('${pd.path}/${_stemOf(fn)}.m4a').existsSync() &&
         hasSrc(pd, fn)) {
@@ -461,8 +467,12 @@ class Pmd {
     final src = srcFile(pd, _stemOf(fn));
     final path = src.path;
     if (!isNsf(path) || !await src.exists() || await File('$path.len').exists()) return;
+    // 変換がなく、曲を切り替えて10秒たつまで待つ（再生を優先する）
+    while (_busy || DateTime.now().difference(_focused).inSeconds < 10) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
     try {
-      // key は打ち切りの目印。聴きたい曲の変換が必要になったら中断する
+      // key は中止するときの目印
       await _serial(
           () => Isolate.run(() {
                 final so = DynamicLibrary.open('libpmdwav.so');
