@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'extract.dart';
 import 'fs.dart';
 import 'jobs.dart';
 import 'launch.dart';
@@ -311,7 +312,38 @@ class _BrowserPageState extends State<BrowserPage> {
       await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => TextViewerPage(fs: fs, entry: e)));
       return;
     }
+    final f = fs;
+    if (canExtract(e) && canExtractOn(f)) {
+      final how = await pcPick<String>(context, '${e.name}（${fmtSize(e.size)}）', [
+        const MapEntry('ここに解凍する', 'extract'),
+        MapEntry(f.isServer ? '端末に落として、アプリで開く' : 'アプリで開く', 'open'),
+      ]);
+      if (how == null || !mounted) return;
+      if (how == 'extract') {
+        _extract([e]);
+        return;
+      }
+      await _openExternal(e, confirmed: true);
+      return;
+    }
+    if (f is ServerFs && f is! ShareFs && k == 'video' && await _stream(f, e)) return;
     await _openExternal(e);
+  }
+
+  /// サーバーの動画は、落とさずにそのまま再生する。渡せなければ false
+  Future<bool> _stream(ServerFs f, FEntry e) async {
+    try {
+      var mime = mimeOf(e.name);
+      if (!mime.startsWith('video/')) mime = 'video/*';
+      return await channel.invokeMethod('openUrl', {'url': f.urlFor(e.path), 'mime': mime}) == 'ok';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _extract(List<FEntry> items) {
+    if (Jobs.running) pcToast(context, '今の処理が終わったら解凍します');
+    extractAll(fs, items);
   }
 
   /// 進み具合と速度を出しながら端末へ落とす
@@ -335,13 +367,13 @@ class _BrowserPageState extends State<BrowserPage> {
     });
   }
 
-  Future<void> _openExternal(FEntry e) async {
+  Future<void> _openExternal(FEntry e, {bool confirmed = false}) async {
     var path = e.path;
     final f = fs;
     if (f is ServerFs) {
       // 誤タップで長く待たないように、圧縮ファイルと大きいものは先に聞く
       final archive = kindOf(e.name) == 'zip';
-      if (archive || e.size >= 50 * 1024 * 1024) {
+      if (!confirmed && (archive || e.size >= 50 * 1024 * 1024)) {
         final ok = await pcConfirm(context, archive ? '圧縮ファイル' : '大きなファイル',
             '${e.name}\n${fmtSize(e.size)} あります。端末に落としてから開きます。続けますか？', ok: '続ける');
         if (!ok || !mounted) return;
@@ -670,11 +702,17 @@ class _BrowserPageState extends State<BrowserPage> {
     final items = <MapEntry<String, String>>[];
     if (!fs.isServer) items.add(const MapEntry('共有', 'share'));
     if (fs.isServer) items.add(const MapEntry('端末の Download へ保存', 'save'));
+    final picked = _selected();
+    if (canExtractOn(fs) && picked.isNotEmpty && picked.every(canExtract)) items.add(const MapEntry('解凍する', 'extract'));
     items.add(const MapEntry('詳細', 'info'));
     final r = await pcPick<String>(context, 'その他', items);
     if (r == 'share') await _share();
     if (r == 'save') await _saveToDevice();
     if (r == 'info') await _info();
+    if (r == 'extract') {
+      setState(_sel.clear);
+      _extract(picked);
+    }
   }
 
   Future<void> _sortMenu() async {

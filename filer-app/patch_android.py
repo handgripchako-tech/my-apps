@@ -331,6 +331,18 @@ class MainActivity : FlutterActivity() {
                         result.success("error:" + e.message)
                     }
                 }
+                "openUrl" -> {
+                    // サーバーの動画を、落とさずにそのまま再生アプリへ渡す
+                    try {
+                        val i = Intent(Intent.ACTION_VIEW)
+                        i.setDataAndType(Uri.parse(call.argument<String>("url")), call.argument<String>("mime") ?: "video/*")
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        result.success("ok")
+                    } catch (e: Exception) {
+                        result.success("error:" + e.message)
+                    }
+                }
                 "share" -> {
                     val paths = call.argument<List<String>>("paths") ?: listOf()
                     try {
@@ -393,7 +405,7 @@ class MainActivity : FlutterActivity() {
                     ShareService.stop(this)
                     result.success(true)
                 }
-                else -> if (!Cleaner.handle(this, call, result)) result.notImplemented()
+                else -> if (!Extractor.handle(call, result) && !Cleaner.handle(this, call, result)) result.notImplemented()
             }
         }
     }
@@ -412,7 +424,8 @@ def patch_sources():
             os.remove(os.path.join(KOTLIN_DIR, name))
     with open(os.path.join(KOTLIN_DIR, "MainActivity.kt"), "w", encoding="utf-8") as f:
         f.write(MAIN_ACTIVITY)
-    shutil.copy(os.path.join("native", "Cleaner.kt"), os.path.join(KOTLIN_DIR, "Cleaner.kt"))
+    for name in ("Cleaner.kt", "Extractor.kt"):
+        shutil.copy(os.path.join("native", name), os.path.join(KOTLIN_DIR, name))
     # 共有サーバー（Java）は native/ にあるものを入れる
     java_dir = "android/app/src/main/java/com/chako/filer_app"
     os.makedirs(java_dir, exist_ok=True)
@@ -443,6 +456,37 @@ def patch_gradle_init():
     print("gradle init: compileSdk を揃える設定を作成しました")
 
 
+# 解凍に使うライブラリ
+LIBS = [
+    "net.lingala.zip4j:zip4j:2.11.5",
+    "org.apache.commons:commons-compress:1.27.1",
+    "org.tukaani:xz:1.10",
+    "com.github.junrar:junrar:7.5.5",
+]
+
+# 使わない追加部品（zstd など）が無いことで、縮小処理が止まらないように
+PROGUARD = """-dontwarn org.apache.commons.**
+-dontwarn org.brotli.**
+-dontwarn com.github.luben.**
+-dontwarn org.objectweb.asm.**
+-dontwarn org.slf4j.**
+-keep class org.apache.commons.compress.** { *; }
+-keep class com.github.junrar.** { *; }
+-keep class net.lingala.zip4j.** { *; }
+"""
+
+
+def patch_libs():
+    kts = "android/app/build.gradle.kts"
+    path = kts if os.path.exists(kts) else "android/app/build.gradle"
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("\ndependencies {\n%s}\n" % "".join('    implementation("%s")\n' % x for x in LIBS))
+    with open("android/app/proguard-rules.pro", "a", encoding="utf-8") as f:
+        f.write(PROGUARD)
+    print("gradle: 解凍用のライブラリを追加しました")
+
+
 patch_manifest()
+patch_libs()
 patch_sources()
 patch_gradle_init()

@@ -25,7 +25,8 @@ class Job {
 class Jobs {
   static final List<Job> _queue = <Job>[];
   static Job? current;
-  static bool asking = false; // 同じ名前の選び待ち
+  static bool asking = false; // 選び待ち・入力待ち
+  static String askTitle = '同じ名前があります。タップして選んでください';
   static final ValueNotifier<int> tick = ValueNotifier<int>(0);
 
   static bool get running => current != null;
@@ -89,7 +90,7 @@ class Jobs {
         busy = true;
         final f = fraction(p);
         await _notify('jobUpdate', {
-          'title': asking ? '同じ名前があります。タップして選んでください' : j.title,
+          'title': asking ? askTitle : j.title,
           'text': line(p),
           'percent': f == null ? -1 : (f * 100).round(),
         });
@@ -171,6 +172,7 @@ Future<ClashAnswer> askClash(BuildContext context, Fs dst, String dir, String na
 Future<ClashAnswer> askClashAnywhere(Fs dst, String dir, String name, bool canOverwrite) async {
   final c = navKey.currentContext;
   if (c == null) return const ClashAnswer(Clash.stop);
+  Jobs.askTitle = '同じ名前があります。タップして選んでください';
   Jobs.asking = true;
   try {
     return await askClash(c, dst, dir, name, canOverwrite);

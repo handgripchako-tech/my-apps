@@ -828,7 +828,9 @@ Future<void> openExternal(String src) async {
   if (vids.isEmpty || start < 0) {
     var name = src.split('/').last;
     try {
-      name = Uri.decodeComponent(name);
+      // ファイラーから来るサーバーの動画は、?path= の中に本当の名前がある
+      final inUrl = src.startsWith('http') ? Uri.parse(src).queryParameters['path'] : null;
+      name = inUrl != null ? inUrl.split('/').last : Uri.decodeComponent(name);
     } catch (_) {}
     vids = [Entry(name, 'video', src, 0, 0)];
     start = 0;

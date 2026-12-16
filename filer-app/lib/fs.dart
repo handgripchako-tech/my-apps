@@ -479,6 +479,16 @@ class ServerFs extends Fs {
     await _post('/fm/delete', {'paths': paths});
   }
 
+  // ---- 解凍（サーバーで行う） ----
+  Future<String> extractStart(String src, String password) async =>
+      '${(await _post('/fm/extract', {'src': src, 'password': password}, 30))['id']}';
+
+  Future<Map<String, dynamic>> extractStatus(String id) => _get('/fm/extract', {'id': id});
+
+  Future<void> extractCancel(String id) async {
+    await _post('/fm/extract_cancel', {'id': id}, 15);
+  }
+
   Future<void> emptyTrash() async {
     await _post('/fm/empty_trash', {});
   }
