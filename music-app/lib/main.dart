@@ -1015,6 +1015,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
 
   /// 一覧から曲を選んだとき。全リスト再生モードなら全リストの中で再生する
   Future<void> playFromList(String plId, String u) async {
+    if (plId == kAllId) allMode = true;
     if (allMode && plId != kAllId) {
       final pl = _pl(plId);
       final i = pl == null ? -1 : pl.items.indexWhere((x) => x.u == u);
@@ -1197,6 +1198,10 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         return;
       }
       final pl = curPl;
+      if (pl.id == kAllId) {
+        toast('全リストには追加できません。追加するリストを選んでください');
+        return;
+      }
       final same = findDup(it);
       if (same != null) {
         // もうリストにある曲なら、追加せずにそれを再生する
@@ -1847,6 +1852,10 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
 
   void addItems(List<Item> items) {
     final pl = curPl;
+    if (pl.id == kAllId) {
+      toast('全リストには追加できません。追加するリストを選んでください');
+      return;
+    }
     final seen = <String>{for (final x in pl.items) ...x.dupKeys};
     final add = <Item>[];
     var dup = 0;
@@ -2087,7 +2096,56 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     return before - pl.items.length;
   }
 
+  /// 全リストの曲（us）を、全部のリストから消す。同じ曲は別のリストのコピーも消える
+  Future<int> _delAll(Set<String> us) async {
+    final all = _allList();
+    final keys = <String>{
+      for (final x in all.items) if (us.contains(x.u)) x.dupKeys.first
+    };
+    if (keys.isEmpty) return 0;
+    // 全リスト再生中に今の曲を消すなら、次の曲へ進める
+    String? nu;
+    var wasPlaying = false;
+    final playingGone = playPl == kAllId && playU != null && us.contains(playU);
+    if (playingGone) {
+      wasPlaying = player.playing;
+      final o = order.isNotEmpty ? order : _buildOrder(all, playU);
+      final k = o.indexOf(playU!);
+      for (var j = 1; j < o.length; j++) {
+        final c = o[(k + j) % o.length];
+        if (!us.contains(c) && all.items.any((x) => x.u == c)) {
+          nu = c;
+          break;
+        }
+      }
+    }
+    var n = 0;
+    for (final p in List<PList>.from(S.pls)) {
+      final gone = <String>{
+        for (final x in p.items) if (keys.contains(x.dupKeys.first)) x.u
+      };
+      if (gone.isEmpty) continue;
+      n += await removeMany(p.id, gone);
+    }
+    order = order.where((x) => !us.contains(x)).toList();
+    if (playingGone) {
+      if (nu != null && wasPlaying) {
+        _notify();
+        await playItem(kAllId, nu);
+      } else {
+        await stop();
+      }
+    } else {
+      _notify();
+    }
+    return keys.length;
+  }
+
   Future<void> delItem(String plId, String u) async {
+    if (plId == kAllId) {
+      await _delAll({u});
+      return;
+    }
     final pl = _pl(plId);
     if (pl == null) return;
     final i = pl.items.indexWhere((x) => x.u == u);
@@ -2120,6 +2178,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
 
   /// 選んだ曲（us）をリストから消す。keepOnly=true なら「選んだ曲以外」を消す。消した数を返す
   Future<int> removeMany(String plId, Set<String> us, {bool keepOnly = false}) async {
+    if (plId == kAllId) return keepOnly ? 0 : await _delAll(us);
     final pl = _pl(plId);
     if (pl == null) return 0;
     final drop = <String>{
@@ -2892,6 +2951,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _menuPl() async {
+    final isAll = h.curPl.id == kAllId;
     Widget row(BuildContext c, String label, String key, {Color fg = kTxt}) =>
         MenuRow(label, () => Navigator.pop(c, key), fg: fg);
     final a = await showDialog<String>(
@@ -2905,22 +2965,26 @@ class _HomePageState extends State<HomePage> {
         children: [
           const MenuHead('再生'),
           row(c, '全リストをシャッフル再生', 'all'),
-          const MenuHead('追加'),
-          row(c, 'ゲームの曲を追加（PMD・MIDI・nsf・spc ほか）', 'pmd'),
-          row(c, 'スマホ内のファイルを追加', 'phone'),
-          row(c, 'ストックから追加（変換済み）', 'stock'),
+          if (!isAll) ...[
+            const MenuHead('追加'),
+            row(c, 'ゲームの曲を追加（PMD・MIDI・nsf・spc ほか）', 'pmd'),
+            row(c, 'スマホ内のファイルを追加', 'phone'),
+            row(c, 'ストックから追加（変換済み）', 'stock'),
+          ],
           const MenuHead('MIDI'),
           row(c, '音色（SoundFont）', 'sf'),
           row(c, '頭の無音を詰め直す（古い曲だけ）', 'trim'),
-          const MenuHead('このリスト'),
-          row(c, '名前を変更', 'ren'),
-          row(c, '重複チェック（同じ曲を消す）', 'dup'),
-          row(c, h.curPl.offline ? 'スマホに保存: ON（タップでOFF）' : 'スマホに保存: OFF（タップでON）', 'off'),
-          if (h.curPl.offline) row(c, '今すぐ保存（回線を問わない）', 'now'),
+          MenuHead(isAll ? '全リスト' : 'このリスト'),
+          if (!isAll) row(c, '名前を変更', 'ren'),
+          if (!isAll) row(c, '重複チェック（同じ曲を消す）', 'dup'),
+          if (!isAll) row(c, h.curPl.offline ? 'スマホに保存: ON（タップでOFF）' : 'スマホに保存: OFF（タップでON）', 'off'),
+          if (!isAll && h.curPl.offline) row(c, '今すぐ保存（回線を問わない）', 'now'),
           row(c, 'サーバーの控えから読み込む', 'pull'),
-          const MenuHead('消す'),
-          row(c, '曲を全部消す', 'clr', fg: kRed),
-          row(c, 'このリストを削除', 'del', fg: kRed),
+          if (!isAll) ...[
+            const MenuHead('消す'),
+            row(c, '曲を全部消す', 'clr', fg: kRed),
+            row(c, 'このリストを削除', 'del', fg: kRed),
+          ],
           const SizedBox(height: 6),
           row(c, '閉じる', 'x', fg: kMut),
         ],
@@ -2983,6 +3047,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _openBrowser() {
+    if (h.curPl.id == kAllId) {
+      toast('全リストには追加できません。追加するリストを選んでください');
+      return;
+    }
     Navigator.push(
         context, MaterialPageRoute(builder: (_) => BrowserPage(h: h)));
   }
@@ -3262,6 +3330,21 @@ class _HomePageState extends State<HomePage> {
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: RBtn(
+                    ((h.playPl == kAllId && h.isPlaying) ? '♪' : '') + '全リスト/',
+                    plain: true,
+                    bevel: cur.id == kAllId,
+                    bg: kBg,
+                    fg: kDirBlue,
+                    pad: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    onTap: () {
+                      _sel.clear();
+                      h.selectPl(kAllId);
+                    },
+                  ),
+                ),
                 for (final p in h.S.pls)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
@@ -3320,10 +3403,11 @@ class _HomePageState extends State<HomePage> {
                     itemExtent: kRow,
                     itemCount: pl.items.length,
                     itemBuilder: (context, i) {
-                      final nowKey = h.playPl == kAllId ? h.nowItem?.dupKeys.first : null;
+                      final nowKey =
+                          (h.playPl == kAllId || pl.id == kAllId) ? h.nowItem?.dupKeys.first : null;
                       final it = pl.items[i];
                       final now = (h.playPl == pl.id && h.playU == it.u) ||
-                          (h.playPl == kAllId && nowKey != null && it.dupKeys.first == nowKey);
+                          (nowKey != null && it.dupKeys.first == nowKey);
                       final tile = InkWell(
                         onTap: () => _selMode
                             ? setState(() => _sel.contains(it.u) ? _sel.remove(it.u) : _sel.add(it.u))
@@ -3416,8 +3500,10 @@ class _HomePageState extends State<HomePage> {
                         })),
               ),
               const SizedBox(width: 4),
-              Expanded(child: RBtn('移動', fontSize: 13, pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9), onTap: () => _selMove(pl, false))),
-              const SizedBox(width: 4),
+              if (pl.id != kAllId) ...[
+                Expanded(child: RBtn('移動', fontSize: 13, pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9), onTap: () => _selMove(pl, false))),
+                const SizedBox(width: 4),
+              ],
               Expanded(child: RBtn('コピー', fontSize: 13, pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 9), onTap: () => _selMove(pl, true))),
               const SizedBox(width: 4),
               Expanded(
@@ -3450,7 +3536,7 @@ class _HomePageState extends State<HomePage> {
         title: Text('# ${_sel.length}曲を選択中', style: kTitle),
         children: [
           MenuRow('選んだ曲を消す', () => Navigator.pop(c, 'del'), fg: kRed),
-          MenuRow('選んだ曲以外を消す', () => Navigator.pop(c, 'keep'), fg: kRed),
+          if (pl.id != kAllId) MenuRow('選んだ曲以外を消す', () => Navigator.pop(c, 'keep'), fg: kRed),
           MenuRow('閉じる', () => Navigator.pop(c, 'x'), fg: kMut),
         ],
       ),
@@ -3499,7 +3585,9 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _selDelete(PList pl) async {
     final us = Set<String>.from(_sel);
-    if (!await _confirm('選んだ${us.length}曲を「${pl.name}」から消します')) return;
+    if (!await _confirm(pl.id == kAllId
+        ? '選んだ${us.length}曲を、すべてのリストから消します'
+        : '選んだ${us.length}曲を「${pl.name}」から消します')) return;
     final d = await h.removeMany(pl.id, us);
     if (!mounted) return;
     setState(_sel.clear);
