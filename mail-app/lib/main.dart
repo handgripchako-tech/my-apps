@@ -23,11 +23,19 @@ const kDefaultUrl = 'http://100.102.7.80:8090';
 class Cfg {
   static String url = kDefaultUrl;
   static String token = '';
+  static String account = 'gmail'; // gmail | yahoo
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     url = p.getString('url') ?? kDefaultUrl;
     token = p.getString('token') ?? '';
+    account = p.getString('account') ?? 'gmail';
+  }
+
+  static Future<void> setAccount(String a) async {
+    account = a;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('account', a);
   }
 
   static Future<void> save(String u, String t) async {
@@ -47,9 +55,18 @@ class Cfg {
 // ---------- API ----------
 Map<String, String> _hdr() => {'X-Token': Cfg.token};
 
+const kAccounts = {'gmail': 'Gmail', 'yahoo': 'Yahoo'};
+
 Uri _u(String path, [Map<String, String>? q]) {
   final u = Uri.parse('${Cfg.url}$path');
-  return q == null ? u : u.replace(queryParameters: q);
+  return u.replace(queryParameters: {'account': Cfg.account, ...?q});
+}
+
+/// サーバーが古いと account を無視して Gmail を返すので、取り違えないように確かめる
+void checkAccount(Map<String, dynamic> j) {
+  if ((j['account'] ?? 'gmail') != Cfg.account) {
+    throw Exception('サーバー側が古いままです（git pull と mail-server の再起動をしてください）');
+  }
 }
 
 Map<String, dynamic> _decode(http.Response r) {
@@ -581,6 +598,9 @@ class _InboxPageState extends State<InboxPage> {
   int total = 0;
   int unseen = 0;
   bool loading = false;
+  bool flaggedOnly = false;
+  bool deleting = false;
+  int gen = 0; // 切り替え前の読み込み結果を捨てるための番号
   String? error;
   final ScrollController sc = ScrollController();
 
@@ -605,16 +625,21 @@ class _InboxPageState extends State<InboxPage> {
   }
 
   Future<void> _load({bool more = false}) async {
-    if (loading) return;
+    if (loading && more) return;
+    final my = ++gen;
     setState(() {
       loading = true;
       error = null;
     });
     try {
-      final j = await apiGet('/api/inbox',
-          {'offset': '${more ? items.length : 0}', 'limit': '30'});
+      final j = await apiGet('/api/inbox', {
+        'offset': '${more ? items.length : 0}',
+        'limit': '30',
+        if (flaggedOnly) 'flagged': '1',
+      });
+      if (!mounted || my != gen) return;
+      checkAccount(j);
       final list = (j['items'] as List).cast<Map<String, dynamic>>();
-      if (!mounted) return;
       setState(() {
         if (!more) items.clear();
         final have = items.map((e) => e['uid']).toSet();
@@ -623,10 +648,57 @@ class _InboxPageState extends State<InboxPage> {
         unseen = (j['unseen'] as int?) ?? 0;
       });
     } catch (e) {
-      if (mounted) setState(() => error = errText(e));
+      if (mounted && my == gen) {
+        setState(() => error = errText(e));
+        if (items.isNotEmpty) toast(context, errText(e));
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && my == gen) setState(() => loading = false);
     }
+  }
+
+  /// アカウントや絞り込みを変えて、一覧を最初から読み直す
+  Future<void> _switch({String? account, bool? flagged}) async {
+    if (deleting) return;
+    if (account != null) await Cfg.setAccount(account);
+    if (!mounted) return;
+    setState(() {
+      if (flagged != null) flaggedOnly = flagged;
+      items.clear();
+      total = 0;
+      unseen = 0;
+    });
+    if (sc.hasClients) sc.jumpTo(0);
+    _load();
+  }
+
+  Future<void> _toggleFlag(Map<String, dynamic> m) async {
+    final on = m['flagged'] != true;
+    setState(() => m['flagged'] = on);
+    try {
+      await apiPost('/api/message/${m['uid']}/flag', {'flag': on});
+      if (mounted && flaggedOnly) _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => m['flagged'] = !on);
+      toast(context, errText(e));
+    }
+  }
+
+  Widget _tab(String label, bool on, VoidCallback onTap, Color color) {
+    return Expanded(
+      child: PcPress(
+        onTap: onTap,
+        builder: (down) => Container(
+          margin: const EdgeInsets.all(2),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+              color: on || down ? color : kBg, border: Border.all(color: color, width: 1.5)),
+          child: Text(label, style: TextStyle(color: on || down ? kBg : color, fontSize: 13)),
+        ),
+      ),
+    );
   }
 
   Future<void> _open(Widget page) async {
@@ -635,17 +707,22 @@ class _InboxPageState extends State<InboxPage> {
   }
 
   Future<void> _deleteAll() async {
+    if (deleting) return;
+    deleting = true; // 確認中にアカウントが切り替わらないようにする
+    final name = kAccounts[Cfg.account];
     try {
       final j = await apiGet('/api/count');
+      checkAccount(j);
       final n = j['count'] as int;
+      final f = (j['flagged'] as int?) ?? 0;
       if (!mounted) return;
       final a = await pcAsk<bool>(
           context,
-          '全件削除',
-          '受信箱の $n 件を完全に削除します。\nゴミ箱も空になり、元に戻せません。',
+          '全件削除 ($name)',
+          '$name の受信箱の $n 件を完全に削除します。\n${f > 0 ? '印を付けた $f 件も消えます。\n' : ''}ゴミ箱も空になり、元に戻せません。',
           [PcChoice('やめる', false), PcChoice('削除する', true, kRed)]);
       if (a != true || !mounted) return;
-      final b = await pcAsk<bool>(context, '最終確認', '本当に $n 件すべてを削除しますか？',
+      final b = await pcAsk<bool>(context, '最終確認', '本当に $name の $n 件すべてを削除しますか？',
           [PcChoice('やめる', false), PcChoice('完全に削除', true, kRed)]);
       if (b != true) return;
       final r = await apiPost('/api/delete_all', {'confirm': n});
@@ -654,6 +731,8 @@ class _InboxPageState extends State<InboxPage> {
       _load();
     } catch (e) {
       if (mounted) toast(context, errText(e));
+    } finally {
+      deleting = false;
     }
   }
 
@@ -686,13 +765,14 @@ class _InboxPageState extends State<InboxPage> {
             final who = ((m['from_name'] as String?) ?? '').isNotEmpty
                 ? m['from_name'] as String
                 : m['from'] as String;
-            return PcPress(
+            final flagged = m['flagged'] == true;
+            final row = PcPress(
               onTap: () {
                 setState(() {
                   if (unread && unseen > 0) unseen--;
                   m['seen'] = true;
                 });
-                _open(MessagePage(uid: m['uid'] as int));
+                _open(MessagePage(uid: m['uid'] as int, flagged: m['flagged'] == true));
               },
               builder: (down) => Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
@@ -721,13 +801,44 @@ class _InboxPageState extends State<InboxPage> {
                 ),
               ),
             );
+            return Row(
+              key: ValueKey(m['uid']),
+              children: [
+                Expanded(child: row),
+                PcPress(
+                  onTap: () => _toggleFlag(m),
+                  builder: (down) => Container(
+                    width: 44,
+                    height: 48,
+                    alignment: Alignment.center,
+                    color: down ? kYellow : null,
+                    child: Text(flagged ? '★' : '☆',
+                        style: TextStyle(
+                            color: down ? kBg : (flagged ? kYellow : kGray), fontSize: 20)),
+                  ),
+                ),
+              ],
+            );
           },
         ),
       );
     }
     return PcScaffold(
-      title: '受信箱  未読$unseen  ${items.length}/$total 件',
-      body: body,
+      title: '${flaggedOnly ? '印つき' : '受信箱'}  未読$unseen  ${items.length}/$total 件',
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 2, 2, 0),
+            child: Row(children: [
+              for (final a in kAccounts.entries)
+                _tab(a.value, Cfg.account == a.key, () => _switch(account: a.key), kCyan),
+              const SizedBox(width: 8),
+              _tab('★印のみ', flaggedOnly, () => _switch(flagged: !flaggedOnly), kYellow),
+            ]),
+          ),
+          Expanded(child: body),
+        ],
+      ),
       keys: [
         PcButton('更新', onTap: () => _load(), color: kGreen),
         PcButton('作成', onTap: () => _open(const ComposePage())),
@@ -742,7 +853,8 @@ class _InboxPageState extends State<InboxPage> {
 // ---------- メール表示 ----------
 class MessagePage extends StatefulWidget {
   final int uid;
-  const MessagePage({super.key, required this.uid});
+  final bool flagged;
+  const MessagePage({super.key, required this.uid, this.flagged = false});
   @override
   State<MessagePage> createState() => _MessagePageState();
 }
@@ -753,6 +865,7 @@ class _MessagePageState extends State<MessagePage> {
   WebViewController? wc;
   bool showHtml = false; // 既定はPC98風テキスト。HTMLは「HTML」キーで切り替え
   bool images = false; // 外部画像は最初は読み込まない（追跡防止）
+  late bool flagged = widget.flagged;
 
   @override
   void initState() {
@@ -830,6 +943,17 @@ class _MessagePageState extends State<MessagePage> {
       if (!mounted) return;
       toast(context, '${r['sender']} をブロックしました（${r['purged']}件削除）');
       Navigator.pop(context);
+    } catch (e) {
+      if (mounted) toast(context, errText(e));
+    }
+  }
+
+  Future<void> _toggleFlag() async {
+    final on = !flagged;
+    try {
+      await apiPost('/api/message/${widget.uid}/flag', {'flag': on});
+      if (!mounted) return;
+      setState(() => flagged = on);
     } catch (e) {
       if (mounted) toast(context, errText(e));
     }
@@ -941,10 +1065,12 @@ class _MessagePageState extends State<MessagePage> {
       );
     }
     return PcScaffold(
-      title: 'メール',
+      title: 'メール (${kAccounts[Cfg.account]})',
       body: body,
       keys: [
         PcButton('返信', onTap: m == null ? null : _reply, color: kGreen),
+        PcButton(flagged ? '★外す' : '☆印',
+            onTap: m == null ? null : _toggleFlag, color: kYellow),
         PcButton('ブロック', onTap: m == null ? null : _block, color: kRed),
         PcButton(showHtml ? 'テキスト' : 'HTML',
             onTap: (m != null && _hasHtml)
@@ -1050,7 +1176,7 @@ class _ComposePageState extends State<ComposePage> {
   @override
   Widget build(BuildContext context) {
     return PcScaffold(
-      title: widget.replyUid == null ? '新規作成' : '返信',
+      title: '${widget.replyUid == null ? '新規作成' : '返信'} (${kAccounts[Cfg.account]})',
       body: ListView(
         padding: const EdgeInsets.all(10),
         children: [
@@ -1170,7 +1296,7 @@ class _BlockPageState extends State<BlockPage> {
   @override
   Widget build(BuildContext context) {
     return PcScaffold(
-      title: 'ブロック一覧  ${items.length} 件',
+      title: 'ブロック一覧 (${kAccounts[Cfg.account]})  ${items.length} 件',
       body: Column(
         children: [
           Padding(
