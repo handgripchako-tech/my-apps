@@ -77,6 +77,36 @@ struct NsfSong {
 // 曲の長さ（秒）。loop > 0 は「頭 intro + loop の繰り返し」、0 は intro で鳴り終わる、-1 は不明
 struct Length { double intro, loop; };
 
+// h の先頭 n フレームから繰り返しを探す。last_chance=0 は途中経過で、
+// 繰り返しが2周以上かつ90秒以上続いている（鳴り終わりは30秒以上静か）ときだけ決める
+static bool find_loop(const std::vector<uint64_t> &h, int n, int need, int last_chance,
+                      double frame, Length *len) {
+    const int sure = need * 3;
+    for (int p = 1; p <= n / 2; p++) {
+        int f = n - 1;
+        while (f >= p && h[f] == h[f - p]) f--;
+        int run = n - 1 - f;
+        int want = p > need ? p : need;
+        if (!last_chance && p >= 60) want = 2 * p > sure ? 2 * p : sure;
+        if (run < want) continue;
+        if (p < 60) break;  // 同じ値が続くだけ＝鳴り終わった（か、伸ばしたまま）
+        len->intro = (f - p + 1 > 0 ? f - p + 1 : 0) * frame;
+        len->loop = p * frame;
+        return true;
+    }
+    int last = n - 1;
+    while (last > 0 && h[last] == h[n - 1]) last--;
+    if (last < n - need) {  // 鳴り終わる曲
+        len->intro = last * frame;
+        len->loop = 0;
+        return true;
+    }
+    if (!last_chance) return false;
+    len->intro = 150;       // ループが分からない曲は150秒
+    len->loop = -1;
+    return true;
+}
+
 // 音を作らずに先へ進め、書き込みが同じ並びで繰り返す長さを探す
 static bool scan_loop(const Bytes &d, int rate, Length *len) {
     int us = d[0x6E] | d[0x6F] << 8;
@@ -84,6 +114,7 @@ static bool scan_loop(const Bytes &d, int rate, Length *len) {
     const int total = (int)(360 / frame), need = (int)(30 / frame);
     NsfSong *s = new NsfSong();
     if (!s->open(d, rate)) { delete s; return false; }
+    const int step = (int)(10 / frame);
     std::vector<uint64_t> h(total);
     double pos = rate * frame / 2;  // 区切りは呼び出しの中間に置く（境目で揺れないように）
     long done = (long)pos;
@@ -95,27 +126,14 @@ static bool scan_loop(const Bytes &d, int rate, Length *len) {
         s->player.Skip((xgm::UINT32)((long)pos - done));
         done = (long)pos;
         h[f] = s->tap.h;
+        // 10秒ぶんごとに調べて、はっきり分かった時点で打ち切る（残りは空回ししない）
+        if ((f + 1) % step == 0 && f + 1 < total && find_loop(h, f + 1, need, 0, frame, len)) {
+            delete s;
+            return true;
+        }
     }
     delete s;
-    for (int p = 1; p <= total / 2; p++) {
-        int f = total - 1;
-        while (f >= p && h[f] == h[f - p]) f--;
-        int run = total - 1 - f;
-        if (run < (p > need ? p : need)) continue;
-        if (p < 60) break;  // 同じ値が続くだけ＝鳴り終わった（か、伸ばしたまま）
-        len->intro = (f - p + 1 > 0 ? f - p + 1 : 0) * frame;
-        len->loop = p * frame;
-        return true;
-    }
-    int last = total - 1;
-    while (last > 0 && h[last] == h[total - 1]) last--;
-    if (last < total - need) {  // 鳴り終わる曲
-        len->intro = last * frame;
-        len->loop = 0;
-    } else {                    // ループが分からない曲は150秒
-        len->intro = 150;
-        len->loop = -1;
-    }
+    find_loop(h, total, need, 1, frame, len);
     return true;
 }
 
@@ -152,6 +170,15 @@ static void le(FILE *f, uint32_t v, int n) {
     for (int i = 0; i < n; i++) fputc((v >> (8 * i)) & 255, f);
 }
 
+static void wav_header(FILE *f, int rate, uint32_t bytes) {
+    fwrite("RIFF", 1, 4, f);
+    le(f, 36 + bytes, 4);
+    fwrite("WAVEfmt ", 1, 8, f);
+    le(f, 16, 4); le(f, 1, 2); le(f, 2, 2); le(f, rate, 4); le(f, rate * 4, 4); le(f, 4, 2); le(f, 16, 2);
+    fwrite("data", 1, 4, f);
+    le(f, bytes, 4);
+}
+
 static int save_wav(const char *wav, int rate, const std::vector<short> &pcm) {
     // 末尾の無音は切る
     size_t n = pcm.size();
@@ -160,13 +187,7 @@ static int save_wav(const char *wav, int rate, const std::vector<short> &pcm) {
 
     FILE *f = fopen(wav, "wb");
     if (!f) return 2;
-    uint32_t bytes = (uint32_t)(n * 2);
-    fwrite("RIFF", 1, 4, f);
-    le(f, 36 + bytes, 4);
-    fwrite("WAVEfmt ", 1, 8, f);
-    le(f, 16, 4); le(f, 1, 2); le(f, 2, 2); le(f, rate, 4); le(f, rate * 4, 4); le(f, 4, 2); le(f, 16, 2);
-    fwrite("data", 1, 4, f);
-    le(f, bytes, 4);
+    wav_header(f, rate, (uint32_t)(n * 2));
     bool ok = fwrite(pcm.data(), 2, n, f) == n;
     if (fclose(f)) ok = false;
     return ok ? 0 : 2;
@@ -184,12 +205,19 @@ static int nsf_render(const Bytes &d, const char *wav, int rate, int loops, int 
     NsfSong *s = new NsfSong();
     if (!s->open(d, rate)) { delete s; return 1; }
     std::vector<short> pcm;
-    pcm.reserve((size_t)total * 2);
+    FILE *f = NULL;
+    if (len.loop != 0) {  // 長さが先に分かる
+        f = fopen(wav, "wb");
+        if (!f) { delete s; return 2; }
+        wav_header(f, rate, (uint32_t)total * 4);
+    } else {
+        pcm.reserve((size_t)total * 2);
+    }
     const int frames = 2048;
     short buf[frames * 2];
     long done = 0, quiet = 0;
     while (done < total) {
-        if (render_abort_flag) { delete s; return RENDER_ABORTED; }
+        if (render_abort_flag) { if (f) fclose(f); delete s; return RENDER_ABORTED; }
         int n = total - done < frames ? (int)(total - done) : frames;
         s->player.Render(buf, n);
         for (int i = 0; i < n; i++) {
@@ -201,11 +229,16 @@ static int nsf_render(const Bytes &d, const char *wav, int rate, int loops, int 
             }
             quiet = abs(buf[2 * i]) <= 8 && abs(buf[2 * i + 1]) <= 8 ? quiet + 1 : 0;
         }
-        pcm.insert(pcm.end(), buf, buf + n * 2);
+        if (f) {
+            if (fwrite(buf, 4, n, f) != (size_t)n || fflush(f)) { fclose(f); delete s; return 2; }
+        } else {
+            pcm.insert(pcm.end(), buf, buf + n * 2);
+        }
         done += n;
         if (len.loop == 0 && quiet > (long)rate * 3 && done > rate) break;
     }
     delete s;
+    if (f) return fclose(f) ? 2 : 0;
     // 末尾の、ほとんど無音の部分は切る
     size_t n = pcm.size();
     while (n >= 2 && abs(pcm[n - 1]) <= 8 && abs(pcm[n - 2]) <= 8) n -= 2;
