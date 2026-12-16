@@ -84,7 +84,8 @@ String _unique(String name, Set<String> used, bool isDir) {
 
 /// src の items を dst の destDir へ。move なら元を消す。
 /// 同じ名前があるときは ask で聞く（ask がなければ両方残す）
-Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool move, Progress p, {AskClash? ask}) async {
+Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool move, Progress p,
+    {AskClash? ask, Future<void> Function(String name)? before}) async {
   final found = <String, FEntry>{}; // もとから置き先にあるもの
   final used = <String>{};
   for (final e in await dst.list(destDir)) {
@@ -144,6 +145,8 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
       }
     }
     used.add(_key(name));
+    // 置く直前の下準備（ホットフォルダの指示など）。上書きのときは元の名前
+    await before?.call(old != null ? it.name : name);
     if (old != null) {
       await _replace(src, dst, it, destDir, old, move, p);
     } else {

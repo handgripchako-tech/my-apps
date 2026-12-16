@@ -1,6 +1,33 @@
 import 'package:flutter/material.dart';
 
+import 'fs.dart';
 import 'ui.dart';
+
+/// Claude が解析するホットフォルダの入口（指示は「ファイル名.memo」で渡す）
+const kHotAiIn = '/home/hot/hotfolder/in';
+
+/// 解析の指示を選ぶ。やめたら null
+Future<String?> pickHotMemo(BuildContext context, List<FEntry> items) async {
+  final nes = items.every((e) => !e.isDir && e.name.toLowerCase().endsWith('.nes'));
+  final r = await pcPick<String>(context, '解析の指示', [
+    const MapEntry('おまかせ（音楽と画像）', '音楽と画像を取り出してください。'),
+    const MapEntry('音楽だけ', '音楽（BGM・効果音）だけ取り出してください。画像は不要です。'),
+    const MapEntry('画像だけ', '画像だけ取り出してください。音楽は不要です。'),
+    if (nes) const MapEntry('曲を .nsf にする', '音楽プレーヤーでそのまま鳴らせる .nsf を作ってください。画像は不要です。'),
+    const MapEntry('自由入力', ''),
+  ]);
+  if (r == null || r.isNotEmpty || !context.mounted) return r;
+  final t = (await pcPrompt(context, '解析の指示', hint: '例: ボス戦の曲だけ', ok: '決定'))?.trim();
+  return t == null || t.isEmpty ? null : t;
+}
+
+/// name の指示を書く。書き直すと、サーバーはもう一度解析する
+Future<void> writeHotMemo(ServerFs fs, String name, String text) async {
+  if (name.endsWith('.memo')) return;
+  final path = fs.join(kHotAiIn, '$name.memo');
+  if ((await fs.list(kHotAiIn)).any((e) => e.path == path)) await fs.delete([path]);
+  await fs.writeText(path, '$text\n');
+}
 
 /// サーバーのホットフォルダ（入れると自動で処理される場所）。
 /// 説明はサーバー側 line_bot.py / music.py の動きに合わせる。
@@ -11,12 +38,14 @@ class HotDir {
   final String icon;
   final String use;
   final String note;
-  String get path => '/home/chako/nas_storage/$dir';
+  String get path => dir.startsWith('/') ? dir : '/home/chako/nas_storage/$dir';
 }
 
 const _imgUse = '画像・圧縮ファイル・フォルダを入れると、大きい画像だけ縮小（短い辺1440px）。圧縮ファイルは zip になる。';
 
 const kHotDirs = <HotDir>[
+  HotDir('ゲーム解析（Claude）', kHotAiIn, 'folder', 'ゲームのファイルを入れると、音楽や画像を取り出す。入れるときに指示を選べる。',
+      '出力先: 一つ上の out ／ 元ファイルは残る'),
   HotDir('動画', 'hot_movie', 'movie', 'mkv・avi・wmv・mov などを MP4 に変換。mp4 はそのまま残る（処理しない）。', '出力先: mov'),
   HotDir('画像1', 'hot_image', 'image', _imgUse, '出力先: 新しいフォルダ'),
   HotDir('画像2', 'hot_image2', 'image', _imgUse, '出力先: yr'),

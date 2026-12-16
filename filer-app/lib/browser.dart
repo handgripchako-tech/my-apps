@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'extract.dart';
 import 'fs.dart';
+import 'hot.dart';
 import 'jobs.dart';
 import 'launch.dart';
 import 'ops.dart';
@@ -472,15 +473,23 @@ class _BrowserPageState extends State<BrowserPage> {
     final src = Clip.fs!;
     final items = Clip.items;
     final cut = Clip.cut;
+    // 解析のホットフォルダへ入れるときは、先に指示を選ぶ
+    Future<void> Function(String)? before;
+    final f = fs;
+    if (f is ServerFs && f.id == 'S' && _cur == kHotAiIn) {
+      final memo = await pickHotMemo(context, items);
+      if (memo == null || !mounted) return;
+      before = (name) => writeHotMemo(f, name, memo);
+    }
     if (!Launch.saving) {
-      _pasteBehind(src, items, cut);
+      _pasteBehind(src, items, cut, before);
       return;
     }
     var stopped = false;
     var skipped = 0;
     var placed = <String>[];
     final ok = await _busy(Launch.saving ? '保存中' : (cut ? '移動中' : 'コピー中'), (p) async {
-      await transfer(src, fs, items, _cur, cut, p, ask: (n, can) => askClash(context, fs, _cur, n, can));
+      await transfer(src, fs, items, _cur, cut, p, ask: (n, can) => askClash(context, fs, _cur, n, can), before: before);
       stopped = p.cancel;
       skipped = p.skipped;
       placed = p.placed;
@@ -507,7 +516,7 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   /// 貼り付けを裏で動かす（その間もほかの操作ができる）
-  void _pasteBehind(Fs src, List<FEntry> items, bool cut) {
+  void _pasteBehind(Fs src, List<FEntry> items, bool cut, Future<void> Function(String)? before) {
     final dst = fs;
     final dir = _cur;
     Clip.clear();
@@ -516,7 +525,7 @@ class _BrowserPageState extends State<BrowserPage> {
       title: cut ? '移動' : 'コピー',
       srcFs: src,
       srcPaths: [for (final e in items) e.path],
-      run: (p) => transfer(src, dst, items, dir, cut, p, ask: (n, can) => askClashAnywhere(dst, dir, n, can)),
+      run: (p) => transfer(src, dst, items, dir, cut, p, ask: (n, can) => askClashAnywhere(dst, dir, n, can), before: before),
       done: (ok, p) {
         // 失敗・中止のときは、やり直せるように貼り付けの帯を戻す
         if (!ok && !Clip.has) Clip.set(src, items, cut);
@@ -704,11 +713,28 @@ class _BrowserPageState extends State<BrowserPage> {
     if (fs.isServer) items.add(const MapEntry('端末の Download へ保存', 'save'));
     final picked = _selected();
     if (canExtractOn(fs) && picked.isNotEmpty && picked.every(canExtract)) items.add(const MapEntry('解凍する', 'extract'));
+    if (fs.id == 'S' && _cur == kHotAiIn) items.add(const MapEntry('解析の指示を出し直す', 'memo'));
     items.add(const MapEntry('詳細', 'info'));
     final r = await pcPick<String>(context, 'その他', items);
     if (r == 'share') await _share();
     if (r == 'save') await _saveToDevice();
     if (r == 'info') await _info();
+    final f = fs;
+    if (r == 'memo' && f is ServerFs && mounted) {
+      final targets = [for (final e in picked) if (!e.name.endsWith('.memo')) e];
+      if (targets.isEmpty) return;
+      final memo = await pickHotMemo(context, targets);
+      if (memo == null || !mounted) return;
+      setState(_sel.clear);
+      final ok = await _busy('指示を書いています', (p) async {
+        for (final e in targets) {
+          await writeHotMemo(f, e.name, memo);
+        }
+      });
+      _markChanged();
+      await _load();
+      if (ok && mounted) pcToast(context, '指示を出しました。1分ほどで解析が始まります');
+    }
     if (r == 'extract') {
       setState(_sel.clear);
       _extract(picked);

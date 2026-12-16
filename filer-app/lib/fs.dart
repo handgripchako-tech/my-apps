@@ -554,6 +554,12 @@ class ServerFs extends Fs {
         }
       });
 
+  /// 短い文章をファイルとして置く
+  Future<void> writeText(String destPath, String text) async {
+    final b = utf8.encode(text);
+    await _put(destPath, b.length, Stream<List<int>>.value(b));
+  }
+
   /// サーバーに、サブ機と直接やり取りしてもらう（この端末は指示と見守りだけ）。
   /// pull はサブ機→サーバー、push はサーバー→サブ機。
   /// 直接できない（サーバーが古い・サブ機に届かない）ときは false
