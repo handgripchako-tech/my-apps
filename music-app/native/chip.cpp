@@ -178,12 +178,51 @@ static bool nsf_musashi(const Bytes &rom, Bytes &nsf) {
     return true;
 }
 
+// 天地を喰らうII 諸葛孔明伝(FC)。MMC3 の8KBバンク$16・$17が音の処理、$18に曲データの続き。
+// $8000 毎フレーム / $8003 曲指定($F0 で停止)。$C000以降の曲データは $A000 をバンク$18に替えて読むので、
+// その切り替えを .nsf のバンク切り替え($5FFA,$5FFB)に書き換える（同じ長さ）。
+static bool nsf_tenchi2(const Bytes &rom, Bytes &nsf) {
+    static const uint8_t sig[] = {0x4C, 0x6C, 0x80, 0x4C, 0xFE, 0x80};
+    static const uint8_t from[2][10] = {{0xA9, 0x07, 0x8D, 0x00, 0x80, 0xA9, 0x18, 0x8D, 0x01, 0x80},
+                                        {0xA9, 0x07, 0x8D, 0x00, 0x80, 0xA9, 0x17, 0x8D, 0x01, 0x80}};
+    static const uint8_t to[2][10] = {{0xA9, 0x04, 0x8D, 0xFA, 0x5F, 0xA9, 0x05, 0x8D, 0xFB, 0x5F},
+                                      {0xA9, 0x02, 0x8D, 0xFA, 0x5F, 0xA9, 0x03, 0x8D, 0xFB, 0x5F}};
+    if (rom.size() < 16 + 64 * 0x2000 || memcmp(rom.data(), "NES\x1a", 4)) return false;
+    const uint8_t *src = rom.data() + 16 + 0x16 * 0x2000;
+    if (memcmp(src, sig, sizeof sig)) return false;
+    Bytes code(src, src + 3 * 0x2000);
+    for (int k = 0; k < 2; k++) {
+        size_t i = 0;
+        while (i + 10 <= 0x4000 && memcmp(&code[i], from[k], 10)) i++;
+        if (i + 10 > 0x4000) return false;
+        memcpy(&code[i], to[k], 10);
+    }
+
+    // BGM は曲番号 $00-$14（$0C はジングル）と $19
+    Bytes songs;
+    for (int i = 0; i <= 0x14; i++)
+        if (i != 0x0C) songs.push_back(i);
+    songs.push_back(0x19);
+
+    // $C000: A=何曲目 → 全部止めてから、表で引いた曲番号を指定
+    static const uint8_t stub[] = {0x48, 0xA9, 0x0F, 0x8D, 0x15, 0x40, 0xA9, 0xF0, 0x20, 0x03, 0x80,
+                                   0x68, 0xAA, 0xBD, 0x13, 0xC0, 0x4C, 0x03, 0x80};
+    nsf_header(nsf, (int)songs.size(), 0x8000);
+    // 4KBバンクの初期割り当て（6 が下の stub）
+    static const uint8_t banks[8] = {0, 1, 2, 3, 6, 6, 6, 6};
+    memcpy(&nsf[0x70], banks, sizeof banks);
+    nsf.insert(nsf.end(), code.begin(), code.end());
+    nsf.insert(nsf.end(), stub, stub + sizeof stub);
+    nsf.insert(nsf.end(), songs.begin(), songs.end());
+    return true;
+}
+
 // .nsf か対応している .nes を、1曲ずつの .nsf にして outdir に書く。返り値は曲数、-1 は未対応
 API int nsf_scan(const char *path, const char *outdir, int min_sec) {
     Bytes d, nsf;
     if (!read_all(path, d)) return -1;
     if (is_nsf(d)) nsf = d;
-    else if (!nsf_from_rom(d, nsf) && !nsf_musashi(d, nsf)) return -1;
+    else if (!nsf_from_rom(d, nsf) && !nsf_musashi(d, nsf) && !nsf_tenchi2(d, nsf)) return -1;
     int count = nsf[6], out = 0;
     for (int i = 0; i < count; i++) {
         nsf[7] = (uint8_t)(i + 1);
