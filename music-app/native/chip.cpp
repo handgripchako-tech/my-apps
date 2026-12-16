@@ -217,12 +217,34 @@ static bool nsf_tenchi2(const Bytes &rom, Bytes &nsf) {
     return true;
 }
 
+// Arkanoid II(FC)。16KBバンク1($8000)の $A000 初期化 / $A003 毎フレーム / $A006 曲指定。
+// バンク3($C000)は DPCM。BGM は番号 $20-$2A。呼び出し用の stub は、曲で読まれない $8000 の 4KB に置く。
+static bool nsf_ark2(const Bytes &rom, Bytes &nsf) {
+    static const uint8_t sig[] = {0x4C, 0x09, 0xA0, 0x4C, 0xAD, 0xA0, 0x4C, 0x30, 0xA0};
+    if (rom.size() < 16 + 4 * 0x4000 || memcmp(rom.data(), "NES\x1a", 4) || rom[4] != 4) return false;
+    if (memcmp(rom.data() + 16 + 0x6000, sig, sizeof sig)) return false;
+
+    // A=何曲目 → 初期化して、曲番号 $20+A を指定
+    static const uint8_t stub[] = {0x48, 0x20, 0x00, 0xA0, 0x68, 0x18, 0x69, 0x20,
+                                   0xA2, 0x00, 0xA0, 0x00, 0x4C, 0x06, 0xA0};
+    nsf_header(nsf, 11, 0xA003);
+    nsf[0x0B] = 0x80;  // 初期化は stub($8000)
+    static const uint8_t banks[8] = {8, 1, 2, 3, 4, 5, 6, 7};
+    memcpy(&nsf[0x70], banks, sizeof banks);
+    nsf.insert(nsf.end(), rom.begin() + 16 + 0x4000, rom.begin() + 16 + 0x8000);
+    nsf.insert(nsf.end(), rom.begin() + 16 + 0xC000, rom.begin() + 16 + 0x10000);
+    nsf.insert(nsf.end(), stub, stub + sizeof stub);
+    nsf.resize(128 + 9 * 0x1000, 0);
+    return true;
+}
+
 // .nsf か対応している .nes を、1曲ずつの .nsf にして outdir に書く。返り値は曲数、-1 は未対応
 API int nsf_scan(const char *path, const char *outdir, int min_sec) {
     Bytes d, nsf;
     if (!read_all(path, d)) return -1;
     if (is_nsf(d)) nsf = d;
-    else if (!nsf_from_rom(d, nsf) && !nsf_musashi(d, nsf) && !nsf_tenchi2(d, nsf)) return -1;
+    else if (!nsf_from_rom(d, nsf) && !nsf_musashi(d, nsf) && !nsf_tenchi2(d, nsf) &&
+             !nsf_ark2(d, nsf)) return -1;
     int count = nsf[6], out = 0;
     for (int i = 0; i < count; i++) {
         nsf[7] = (uint8_t)(i + 1);
