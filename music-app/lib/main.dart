@@ -666,6 +666,7 @@ class Offline {
 
   Future<void> requestSync({bool force = false}) async {
     if (dir == null) return;
+    unawaited(_prepareNsf());
     if (force) _force = true;
     if (_syncing) {
       _again = true;
@@ -682,6 +683,28 @@ class Offline {
       _syncing = false;
       _force = false;
       h.notifyUi();
+    }
+  }
+
+  bool _preparing = false;
+
+  // ファミコンの曲の長さを、裏で先に調べておく (通信は使わない)
+  Future<void> _prepareNsf() async {
+    final pd = phoneDir;
+    if (_preparing || pd == null || !h.stateReady) return;
+    _preparing = true;
+    try {
+      final files = <String>{
+        for (final pl in h.S.pls)
+          for (final it in pl.items)
+            if (it.isPhone) it.p.substring(6)
+      };
+      for (final fn in files) {
+        await Pmd.prepareNsf(pd, fn);
+      }
+    } catch (_) {
+    } finally {
+      _preparing = false;
     }
   }
 

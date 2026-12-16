@@ -193,10 +193,31 @@ static int save_wav(const char *wav, int rate, const std::vector<short> &pcm) {
     return ok ? 0 : 2;
 }
 
+// 調べた長さは <曲>.len に覚えておき、次からは空回ししない（先頭は曲の大きさ。違えば調べ直す）
+static bool cached_loop(const char *path, const Bytes &d, int rate, Length *len) {
+    char cache[2100];
+    snprintf(cache, sizeof cache, "%s.len", path);
+    FILE *f = fopen(cache, "r");
+    if (f) {
+        unsigned long size;
+        double intro, loop;
+        bool ok = fscanf(f, "%lu %lf %lf", &size, &intro, &loop) == 3 && size == d.size() && intro >= 0;
+        fclose(f);
+        if (ok) { len->intro = intro; len->loop = loop; return true; }
+    }
+    if (!scan_loop(d, rate, len)) return false;
+    f = fopen(cache, "w");
+    if (f) {
+        fprintf(f, "%lu %.17g %.17g\n", (unsigned long)d.size(), len->intro, len->loop);
+        fclose(f);
+    }
+    return true;
+}
+
 // .nsf: ループする曲は loops 周してフェードアウト、鳴り終わる曲はそこまで
-static int nsf_render(const Bytes &d, const char *wav, int rate, int loops, int fade_sec) {
+static int nsf_render(const char *path, const Bytes &d, const char *wav, int rate, int loops, int fade_sec) {
     Length len;
-    if (!scan_loop(d, rate, &len)) return render_abort_flag ? RENDER_ABORTED : 1;
+    if (!cached_loop(path, d, rate, &len)) return render_abort_flag ? RENDER_ABORTED : 1;
     // 鳴り終わる曲は、最後の書き込みから余韻を最大8秒。無音が3秒続いたらそこで終わり
     double sec = len.loop > 0 ? len.intro + len.loop * loops : len.loop < 0 ? len.intro : len.intro + 8;
     int fade = len.loop == 0 ? 0 : fade_sec;
@@ -251,7 +272,7 @@ static int to_wav(const char *path, const char *wav, int rate, int loops, int fa
     Bytes d;
     int track;
     if (!read_all(path, d)) return 1;
-    if (is_nsf(d)) return nsf_render(d, wav, rate, loops > 0 ? loops : 2, fade_sec);
+    if (is_nsf(d)) return nsf_render(path, d, wav, rate, loops > 0 ? loops : 2, fade_sec);
     Music_Emu *emu = open_song(d, rate, &track);
     if (!emu) return 1;
     int ms = 120000;
@@ -430,6 +451,15 @@ API int nsf_scan(const char *path, const char *outdir, int min_sec) {
         if (ok) out++;
     }
     return out;
+}
+
+// 再生の前に長さだけ調べておく
+API int nsf_prepare(const char *path) {
+    Bytes d;
+    Length len;
+    if (!read_all(path, d) || !is_nsf(d)) return 1;
+    if (!cached_loop(path, d, 44100, &len)) return render_abort_flag ? RENDER_ABORTED : 1;
+    return 0;
 }
 
 API int nsf_probe(const char *path, const char *lib, char *title, char *compo) { return probe(path, title, compo); }

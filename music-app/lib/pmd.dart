@@ -456,6 +456,30 @@ class Pmd {
         }));
   }
 
+  /// .nsf の長さ(ループ位置)を先に調べて覚えさせる。再生のときに待たずに済む
+  static Future<void> prepareNsf(Directory pd, String fn) async {
+    final src = srcFile(pd, _stemOf(fn));
+    final path = src.path;
+    if (!isNsf(path) || !await src.exists() || await File('$path.len').exists()) return;
+    try {
+      // key は打ち切りの目印。聴きたい曲の変換が必要になったら中断する
+      await _serial(
+          () => Isolate.run(() {
+                final so = DynamicLibrary.open('libpmdwav.so');
+                final fn = so.lookupFunction<Int32 Function(Pointer<Utf8>),
+                    int Function(Pointer<Utf8>)>('nsf_prepare');
+                final a = path.toNativeUtf8();
+                try {
+                  return fn(a);
+                } finally {
+                  calloc.free(a);
+                }
+              }),
+          key: '$path.len.tmp',
+          cancellable: true);
+    } catch (_) {}
+  }
+
   /// PMDとして読めて、長さがあるか調べる(変換はしない)
   static Future<bool> probe(String pmdPath) async {
     final libPath = (await libDir()).path;
