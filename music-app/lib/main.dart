@@ -1146,6 +1146,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       }
     } catch (_) {}
     await reload();
+    await resetNsfRenders(prefs);
     _initOpenWith();
     unawaited(cleanCache());
   }
@@ -1392,6 +1393,36 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       }
     }
     return n;
+  }
+
+  // .nsf の鳴らし方を NSFPlay に替えたので、前の作り置きと音量の測定値を一度だけ捨てる
+  Future<void> resetNsfRenders(SharedPreferences prefs) async {
+    final pd = off.phoneDir;
+    if (pd == null || prefs.getBool('nsfplay') == true) return;
+    final seen = <String>{};
+    for (final pl in S.pls) {
+      for (var i = 0; i < pl.items.length; i++) {
+        final it = pl.items[i];
+        if (!it.isPhone) continue;
+        final fn = it.p.substring(6);
+        final dot = fn.lastIndexOf('.');
+        final stem = dot > 0 ? fn.substring(0, dot) : fn;
+        if (!Pmd.isNsf(Pmd.srcFile(pd, stem).path)) continue;
+        if (seen.add(stem)) {
+          for (final ext in const ['wav', 'm4a']) {
+            try {
+              await File('${pd.path}/$stem.$ext').delete();
+            } catch (_) {}
+          }
+        }
+        pl.items[i] = Item(u: it.u, p: 'local:$stem.wav', m: null, t: it.t, l: it.l, f: it.f);
+      }
+    }
+    await prefs.setBool('nsfplay', true);
+    if (seen.isNotEmpty) {
+      _save();
+      _notify();
+    }
   }
 
   // スマホ内ファイルの名前が変わったとき (圧縮して .m4a になったとき) に、全リストの曲を差し替える

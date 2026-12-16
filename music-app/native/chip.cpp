@@ -1,4 +1,4 @@
-// ファミコン(.nsf) と スーファミ(.spc) の曲を game-music-emu で WAV にする。
+// ファミコン(.nsf) は NSFPlay、スーファミ(.spc) は game-music-emu で WAV にする。
 // アプリでは1曲=1ファイル。曲が複数入った .nsf は、見出しの「開始曲番号」を変えた写しを曲ごとに作る。
 #include "render.h"
 #include <stdint.h>
@@ -7,6 +7,7 @@
 #include <string.h>
 #include <vector>
 #include "gme/gme.h"
+#include "nsfplay/xgm/xgm.h"
 
 #define API extern "C" __attribute__((visibility("default")))
 
@@ -29,12 +30,99 @@ static bool read_all(const char *path, Bytes &out) {
 
 static bool is_nsf(const Bytes &d) { return d.size() > 128 && !memcmp(d.data(), "NESM\x1a", 5); }
 
+// 音源への書き込みを、1フレーム分ずつまとめた値にする（RAMへの書き込みは数えない）
+struct WriteTap : public xgm::IDevice {
+    uint64_t h = 0;
+    void Reset() {}
+    bool Write(xgm::UINT32 adr, xgm::UINT32 val, xgm::UINT32 = 0) {
+        // 2A03 と拡張音源。$5016 以降（バンク切り替えなど）は除く
+        if ((adr >= 0x4000 && adr < 0x5016) || adr >= 0x8000)
+            h = (h ^ (((uint64_t)adr << 8) | (val & 255))) * 1099511628211ULL;
+        return false;
+    }
+    bool Read(xgm::UINT32, xgm::UINT32 &, xgm::UINT32 = 0) { return false; }
+};
+
+struct NsfSong {
+    xgm::NSF nsf;
+    xgm::NSFPlayerConfig config;
+    xgm::NSFPlayer player;
+    WriteTap tap;
+
+    bool open(Bytes d, int rate) {
+        if (!nsf.Load(d.data(), (xgm::UINT32)d.size())) return false;
+        // Load() は長さの項目を埋めないので、ここで入れる。長さとフェードはこちらで決めるので切らせない
+        nsf.time_in_ms = 3600 * 1000;
+        nsf.loop_in_ms = 0;
+        nsf.fade_in_ms = -1;
+        nsf.loop_num = 0;
+        nsf.playtime_unknown = false;
+        nsf.playlist_mode = false;
+        config["MASTER_VOLUME"] = 256;
+        config["APU2_OPTION5"] = 0;  // ノイズと三角波の開始位置を毎回同じにする
+        config["APU2_OPTION7"] = 0;
+        config["AUTO_DETECT"] = 0;
+        config["AUTO_STOP"] = 0;
+        player.tap = &tap;
+        player.SetConfig(&config);
+        if (!player.Load(&nsf)) return false;
+        player.SetPlayFreq(rate);
+        player.SetChannels(2);
+        player.SetSong(d[7] > 0 && d[7] <= d[6] ? d[7] - 1 : 0);
+        player.Reset();
+        return true;
+    }
+};
+
+// 曲の長さ（秒）。loop > 0 は「頭 intro + loop の繰り返し」、0 は intro で鳴り終わる、-1 は不明
+struct Length { double intro, loop; };
+
+// 音を作らずに先へ進め、書き込みが同じ並びで繰り返す長さを探す
+static bool scan_loop(const Bytes &d, int rate, Length *len) {
+    int us = d[0x6E] | d[0x6F] << 8;
+    const double frame = (us ? us : 16639) / 1e6;
+    const int total = (int)(360 / frame), need = (int)(30 / frame);
+    NsfSong *s = new NsfSong();
+    if (!s->open(d, rate)) { delete s; return false; }
+    std::vector<uint64_t> h(total);
+    double pos = rate * frame / 2;  // 区切りは呼び出しの中間に置く（境目で揺れないように）
+    long done = (long)pos;
+    s->player.Skip((xgm::UINT32)done);
+    for (int f = 0; f < total; f++) {
+        if (render_abort_flag) { delete s; return false; }
+        s->tap.h = 1469598103934665603ULL;
+        pos += rate * frame;
+        s->player.Skip((xgm::UINT32)((long)pos - done));
+        done = (long)pos;
+        h[f] = s->tap.h;
+    }
+    delete s;
+    for (int p = 1; p <= total / 2; p++) {
+        int f = total - 1;
+        while (f >= p && h[f] == h[f - p]) f--;
+        int run = total - 1 - f;
+        if (run < (p > need ? p : need)) continue;
+        if (p < 60) break;  // 同じ値が続くだけ＝鳴り終わった（か、伸ばしたまま）
+        len->intro = (f - p + 1 > 0 ? f - p + 1 : 0) * frame;
+        len->loop = p * frame;
+        return true;
+    }
+    int last = total - 1;
+    while (last > 0 && h[last] == h[total - 1]) last--;
+    if (last < total - need) {  // 鳴り終わる曲
+        len->intro = last * frame;
+        len->loop = 0;
+    } else {                    // ループが分からない曲は150秒
+        len->intro = 150;
+        len->loop = -1;
+    }
+    return true;
+}
+
 static Music_Emu *open_song(const Bytes &d, int rate, int *track) {
     Music_Emu *emu = NULL;
     if (gme_open_data(d.data(), (long)d.size(), &emu, rate)) return NULL;
-    int n = gme_track_count(emu);
-    *track = is_nsf(d) ? d[7] - 1 : 0;
-    if (*track < 0 || *track >= n) *track = 0;
+    *track = 0;
     if (gme_start_track(emu, *track)) {
         gme_delete(emu);
         return NULL;
@@ -48,6 +136,12 @@ static int probe(const char *path, char *title, char *compo) {
     Bytes d;
     int track;
     if (!read_all(path, d)) return 0;
+    if (is_nsf(d)) {
+        NsfSong *s = new NsfSong();
+        bool ok = s->open(d, 44100);
+        delete s;
+        return ok;
+    }
     Music_Emu *emu = open_song(d, 44100, &track);
     if (!emu) return 0;
     gme_delete(emu);
@@ -58,11 +152,73 @@ static void le(FILE *f, uint32_t v, int n) {
     for (int i = 0; i < n; i++) fputc((v >> (8 * i)) & 255, f);
 }
 
+static int save_wav(const char *wav, int rate, const std::vector<short> &pcm) {
+    // 末尾の無音は切る
+    size_t n = pcm.size();
+    while (n >= 2 && pcm[n - 1] == 0 && pcm[n - 2] == 0) n -= 2;
+    if (n < 2) return 1;
+
+    FILE *f = fopen(wav, "wb");
+    if (!f) return 2;
+    uint32_t bytes = (uint32_t)(n * 2);
+    fwrite("RIFF", 1, 4, f);
+    le(f, 36 + bytes, 4);
+    fwrite("WAVEfmt ", 1, 8, f);
+    le(f, 16, 4); le(f, 1, 2); le(f, 2, 2); le(f, rate, 4); le(f, rate * 4, 4); le(f, 4, 2); le(f, 16, 2);
+    fwrite("data", 1, 4, f);
+    le(f, bytes, 4);
+    bool ok = fwrite(pcm.data(), 2, n, f) == n;
+    if (fclose(f)) ok = false;
+    return ok ? 0 : 2;
+}
+
+// .nsf: ループする曲は loops 周してフェードアウト、鳴り終わる曲はそこまで
+static int nsf_render(const Bytes &d, const char *wav, int rate, int loops, int fade_sec) {
+    Length len;
+    if (!scan_loop(d, rate, &len)) return render_abort_flag ? RENDER_ABORTED : 1;
+    // 鳴り終わる曲は、最後の書き込みから余韻を最大8秒。無音が3秒続いたらそこで終わり
+    double sec = len.loop > 0 ? len.intro + len.loop * loops : len.loop < 0 ? len.intro : len.intro + 8;
+    int fade = len.loop == 0 ? 0 : fade_sec;
+    long body = (long)(sec * rate), total = body + (long)fade * rate;
+
+    NsfSong *s = new NsfSong();
+    if (!s->open(d, rate)) { delete s; return 1; }
+    std::vector<short> pcm;
+    pcm.reserve((size_t)total * 2);
+    const int frames = 2048;
+    short buf[frames * 2];
+    long done = 0, quiet = 0;
+    while (done < total) {
+        if (render_abort_flag) { delete s; return RENDER_ABORTED; }
+        int n = total - done < frames ? (int)(total - done) : frames;
+        s->player.Render(buf, n);
+        for (int i = 0; i < n; i++) {
+            long at = done + i;
+            if (fade && at >= body) {
+                double g = (double)(total - at) / ((double)fade * rate);
+                buf[2 * i] = (short)(buf[2 * i] * g);
+                buf[2 * i + 1] = (short)(buf[2 * i + 1] * g);
+            }
+            quiet = abs(buf[2 * i]) <= 8 && abs(buf[2 * i + 1]) <= 8 ? quiet + 1 : 0;
+        }
+        pcm.insert(pcm.end(), buf, buf + n * 2);
+        done += n;
+        if (len.loop == 0 && quiet > (long)rate * 3 && done > rate) break;
+    }
+    delete s;
+    // 末尾の、ほとんど無音の部分は切る
+    size_t n = pcm.size();
+    while (n >= 2 && abs(pcm[n - 1]) <= 8 && abs(pcm[n - 2]) <= 8) n -= 2;
+    pcm.resize(n);
+    return save_wav(wav, rate, pcm);
+}
+
 // 長さの情報がない曲は120秒。途中で鳴り終わる曲（ジングル）はそこで終わる
-static int to_wav(const char *path, const char *wav, int rate, int fade_sec) {
+static int to_wav(const char *path, const char *wav, int rate, int loops, int fade_sec) {
     Bytes d;
     int track;
     if (!read_all(path, d)) return 1;
+    if (is_nsf(d)) return nsf_render(d, wav, rate, loops > 0 ? loops : 2, fade_sec);
     Music_Emu *emu = open_song(d, rate, &track);
     if (!emu) return 1;
     int ms = 120000;
@@ -84,23 +240,7 @@ static int to_wav(const char *path, const char *wav, int rate, int fade_sec) {
         pcm.insert(pcm.end(), buf, buf + 4096);
     }
     gme_delete(emu);
-    // 末尾の無音は切る
-    size_t n = pcm.size();
-    while (n >= 2 && pcm[n - 1] == 0 && pcm[n - 2] == 0) n -= 2;
-    if (n < 2) return 1;
-
-    FILE *f = fopen(wav, "wb");
-    if (!f) return 2;
-    uint32_t bytes = (uint32_t)(n * 2);
-    fwrite("RIFF", 1, 4, f);
-    le(f, 36 + bytes, 4);
-    fwrite("WAVEfmt ", 1, 8, f);
-    le(f, 16, 4); le(f, 1, 2); le(f, 2, 2); le(f, rate, 4); le(f, rate * 4, 4); le(f, 4, 2); le(f, 16, 2);
-    fwrite("data", 1, 4, f);
-    le(f, bytes, 4);
-    bool ok = fwrite(pcm.data(), 2, n, f) == n;
-    if (fclose(f)) ok = false;
-    return ok ? 0 : 2;
+    return save_wav(wav, rate, pcm);
 }
 
 // 読み込み $8000・初期化 $C000 の .nsf の見出しを作る
@@ -264,10 +404,10 @@ API int spc_probe(const char *path, const char *lib, char *title, char *compo) {
 API int nsf_to_wav(const char *path, const char *lib, const char *wav, int sr, int loops, int fade_sec, char *title, char *compo) {
     if (title) title[0] = 0;
     if (compo) compo[0] = 0;
-    return to_wav(path, wav, sr, fade_sec);
+    return to_wav(path, wav, sr, loops, fade_sec);
 }
 API int spc_to_wav(const char *path, const char *lib, const char *wav, int sr, int loops, int fade_sec, char *title, char *compo) {
     if (title) title[0] = 0;
     if (compo) compo[0] = 0;
-    return to_wav(path, wav, sr, fade_sec);
+    return to_wav(path, wav, sr, loops, fade_sec);
 }

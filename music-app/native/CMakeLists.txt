@@ -29,23 +29,12 @@ add_library(pmdwav SHARED
     gme/M3u_Playlist.cpp
     gme/Multi_Buffer.cpp
     gme/Music_Emu.cpp
-    gme/Nes_Apu.cpp
-    gme/Nes_Cpu.cpp
-    gme/Nes_Fds_Apu.cpp
-    gme/Nes_Fme7_Apu.cpp
-    gme/Nes_Namco_Apu.cpp
-    gme/Nes_Oscs.cpp
-    gme/Nes_Vrc6_Apu.cpp
-    gme/Nes_Vrc7_Apu.cpp
-    gme/Nsf_Emu.cpp
-    gme/Nsfe_Emu.cpp
     gme/Snes_Spc.cpp
     gme/Spc_Cpu.cpp
     gme/Spc_Dsp.cpp
     gme/Spc_Emu.cpp
     gme/Spc_Filter.cpp
     gme/gme.cpp
-    gme/ext/emu2413.c
     mdrv2.cpp
     pc98drv.cpp
     x86emu.cpp
@@ -64,6 +53,13 @@ add_library(pmdwav SHARED
     ${PM}/pmdwin/table.cpp
     ${PM}/pmdwin/util.cpp
 )
+
+# ファミコン(.nsf) は NSFPlay（nsfplay/readme.txt: 自由に再利用可）。game-music-emu は .spc だけに使う
+set(NP ${CMAKE_CURRENT_SOURCE_DIR}/nsfplay)
+file(GLOB_RECURSE NSFPLAY_SRC ${NP}/xgm/*.cpp ${NP}/xgm/*.c)
+add_library(nsfp STATIC ${NSFPLAY_SRC} ${NP}/vcm/group.cpp ${NP}/vcm/value.cpp ${NP}/fileutil_android.cpp)
+set_target_properties(nsfp PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(pmdwav nsfp)
 
 # game-music-emu 用（Android はリトルエンディアン）
 target_compile_definitions(pmdwav PRIVATE BLARGG_LITTLE_ENDIAN=1)

@@ -23,6 +23,9 @@
 	gme_vgz_type
 */
 
+// このアプリでは .spc だけ（.nsf は NSFPlay）
+#define GME_TYPE_LIST gme_spc_type
+
 // Uncomment to enable platform-specific optimizations
 //#define BLARGG_NONPORTABLE 1
 
