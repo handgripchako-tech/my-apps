@@ -33,6 +33,11 @@ class RecipeApp extends StatelessWidget {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
+      // 下のナビゲーションバーに画面が隠れないように、全画面に下の余白を入れる
+      builder: (context, child) => ColoredBox(
+        color: Theme.of(context).colorScheme.surface,
+        child: SafeArea(top: false, child: child!),
+      ),
       home: const Shell(),
     );
   }
