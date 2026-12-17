@@ -91,7 +91,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                 Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: Text('${_cur + 1}/${widget.items.length}',
-                      style: const TextStyle(color: Colors.black, fontSize: 15, fontWeight: FontWeight.bold)),
+                      style: const TextStyle(color: kMut, fontSize: 15)),
                 ),
               ],
             ),

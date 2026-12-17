@@ -13,6 +13,7 @@ import 'jobs.dart';
 import 'launch.dart';
 import 'ops.dart';
 import 'scan.dart';
+import 'search.dart';
 import 'share.dart';
 import 'tabs.dart';
 import 'ui.dart';
@@ -99,8 +100,7 @@ class Tile extends StatelessWidget {
               width: 60,
               height: 60,
               alignment: Alignment.center,
-              decoration: bevel(color: const Color(0xFF666666)),
-              child: Px(icon, color: color, size: 36),
+              child: Px(icon, color: color, size: 40),
             ),
             const SizedBox(height: 8),
             FittedBox(
@@ -474,6 +474,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     ];
   }
 
+  /// 裏の処理の一覧（何か動かしたことがあるときだけ出す）
+  Widget _jobsIcon() {
+    return ValueListenableBuilder<int>(
+      valueListenable: Jobs.tick,
+      builder: (c, v, w) => !Jobs.any
+          ? const SizedBox.shrink()
+          : BarIcon('download', color: Jobs.hasFailed ? kRed : kTxt, onTap: openJobs),
+    );
+  }
+
   Widget _tabsIcon() {
     final n = TabsModel.i.tabs.length;
     if (n == 0) return const SizedBox.shrink();
@@ -485,7 +495,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            const Px('tab', color: Colors.black, size: 26),
+            const Px('tab', color: kTxt, size: 26),
             Positioned(
               right: 5,
               bottom: 8,
@@ -503,10 +513,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _search() async {
     if (_needPerm()) return;
-    final q = (await pcPrompt(context, '端末内を検索', hint: 'ファイル名の一部', ok: '検索'))?.trim();
-    if (q == null || q.isEmpty || !mounted) return;
-    TabsModel.i.openSearch(q);
-    await _showTabs();
+    await _push(const SearchPage());
   }
 
   /// 貼り付け先を選んで開く（開いた先の「ここに貼付」で実行する）
@@ -678,10 +685,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             PcBar(
               leading: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 12),
-                child: Px('folder_open', color: Colors.black, size: 26),
+                child: Px('folder_open', color: kPrompt, size: 26),
               ),
-              title: const Text('ファイルマネージャ'),
+              title: const Text('filer ~'),
               actions: [
+                _jobsIcon(),
                 _tabsIcon(),
                 BarIcon('refresh', onTap: () {
                   unawaited(Scan.i.run());

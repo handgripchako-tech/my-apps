@@ -51,6 +51,7 @@ class Cfg {
 
   static String server = defaultServer;
   static bool showHidden = false;
+  static bool preview = true; // 画像・動画のプレビュー欄
   static String start = 'home'; // 起動時に開く画面: home / server
   static String root = '/storage/emulated/0';
   static String subHost = ''; // サブ機の Tailscale の IP
@@ -60,6 +61,7 @@ class Cfg {
     final p = await SharedPreferences.getInstance();
     server = p.getString('server') ?? defaultServer;
     showHidden = p.getBool('hidden') ?? false;
+    preview = p.getBool('preview') ?? true;
     start = p.getString('start') ?? 'home';
     subHost = p.getString('subHost') ?? '';
     subKey = p.getString('subKey') ?? '';
@@ -73,6 +75,7 @@ class Cfg {
     final p = await SharedPreferences.getInstance();
     await p.setString('server', server);
     await p.setBool('hidden', showHidden);
+    await p.setBool('preview', preview);
     await p.setString('start', start);
     await p.setString('subHost', subHost);
     await p.setString('subKey', subKey);
@@ -82,7 +85,8 @@ class Cfg {
 class FsError implements Exception {
   final String msg;
   final int code; // 通信先が返した番号（分からなければ 0）
-  FsError(this.msg, [this.code = 0]);
+  final bool net; // 通信が切れた（もう一度やれば続きから進める）
+  FsError(this.msg, [this.code = 0, this.net = false]);
   @override
   String toString() => msg;
 }
@@ -400,11 +404,13 @@ class ServerFs extends Fs {
     try {
       return await f();
     } on TimeoutException {
-      throw FsError(offline);
+      throw FsError(offline, 0, true);
     } on SocketException {
-      throw FsError(offline);
+      throw FsError(offline, 0, true);
+    } on HttpException {
+      throw FsError(offline, 0, true);
     } on http.ClientException {
-      throw FsError(offline);
+      throw FsError(offline, 0, true);
     }
   }
 
@@ -529,28 +535,97 @@ class ServerFs extends Fs {
     return c;
   }
 
-  /// 端末のファイルをサーバーへ置く
-  Future<void> upload(String localPath, String destPath) async {
-    final f = File(localPath);
-    await _put(destPath, f.lengthSync(), f.openRead());
+  // ---- 横断検索・サムネイル・圧縮 ----
+  /// 名前と種類で探す。place は 'server'（ホーム・NAS）か 'gdrive'
+  Future<(List<FEntry>, bool)> search(String q, String kind, String place) async {
+    final j = await _get('/fm/search', {'q': q, 'kind': kind, 'place': place}, 40);
+    final out = <FEntry>[];
+    for (final e in (j['entries'] as List? ?? [])) {
+      final m = e as Map;
+      final p = '${m['p']}';
+      out.add(FEntry(basename(p), p, m['d'] == true, (m['s'] as num?)?.toInt() ?? 0, (m['m'] as num?)?.toInt() ?? 0));
+    }
+    return (out, j['more'] == true);
   }
 
-  Future<void> _put(String destPath, int len, Stream<List<int>> data) => _wrap(() async {
-        final req = http.StreamedRequest('PUT', _u('/fm/upload', {'path': destPath}));
+  String thumbUrl(FEntry e) => _u('/fm/thumb', {'path': e.path, 'v': '${e.mtime}'}).toString();
+
+  Future<String> zipStart(List<String> paths, String dst) async =>
+      '${(await _post('/fm/compress', {'paths': paths, 'dst': dst}, 30))['id']}';
+
+  Future<Map<String, dynamic>> zipStatus(String id) => _get('/fm/compress', {'id': id});
+
+  Future<void> zipCancel(String id) async {
+    await _post('/fm/compress_cancel', {'id': id}, 15);
+  }
+
+  // ---- 送る・受け取る（tag があれば、切れても続きから） ----
+  /// 送りかけの大きさ。続きから送れない相手（古いもの・ドライブ）は null
+  Future<int?> _partSize(String destPath, String tag) async {
+    try {
+      final j = await _get('/fm/part', {'path': destPath, 'tag': tag});
+      return (j['size'] as num?)?.toInt() ?? 0;
+    } on FsError catch (e) {
+      if (e.code == 404 || e.code == 405) return null;
+      rethrow;
+    }
+  }
+
+  Future<void> dropPart(String destPath, String tag) async {
+    try {
+      await _post('/fm/part_drop', {'path': destPath, 'tag': tag}, 15);
+    } catch (_) {} // 消せなくても隠しファイルが残るだけ
+  }
+
+  /// 端末のファイルをサーバーへ置く
+  Future<void> upload(String localPath, String destPath,
+      {String? tag, void Function(int sent, int want)? onBytes, bool Function()? cancelled}) async {
+    final f = File(localPath);
+    final len = f.lengthSync();
+    final have = tag == null ? null : await _partSize(destPath, tag);
+    final from = have != null && have <= len ? have : 0;
+    var sent = from;
+    try {
+      await _put(
+          destPath,
+          len - from,
+          f.openRead(from).map((b) {
+            if (cancelled != null && cancelled()) throw FsError('中止しました');
+            sent += b.length;
+            onBytes?.call(sent, len);
+            return b;
+          }),
+          have == null ? const {} : {'tag': tag!, 'offset': '$from'});
+    } catch (_) {
+      if (cancelled != null && cancelled()) {
+        if (have != null) await dropPart(destPath, tag!);
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _put(String destPath, int len, Stream<List<int>> data, [Map<String, String> extra = const {}]) =>
+      _wrap(() async {
+        final req = http.StreamedRequest('PUT', _u('/fm/upload', {'path': destPath, ...extra}));
         req.contentLength = len;
         req.headers.addAll(headers);
         final fut = req.send();
         // 送り先が先に断ることがあるので、送り終わりは待たずに返事を待つ
-        unawaited(req.sink.addStream(data).then((_) => req.sink.close()));
+        Object? broke;
+        unawaited(req.sink.addStream(data).catchError((Object e) {
+          broke = e;
+        }).whenComplete(() => req.sink.close()));
         final resp = await fut;
         final body = await resp.stream.bytesToString();
+        if (broke != null) throw FsError('途中で切れました', 0, true);
         if (resp.statusCode != 200) {
           String m = 'アップロードに失敗 (${resp.statusCode})';
           try {
             final d = jsonDecode(body);
             if (d is Map && d['error'] != null) m = '${d['error']}';
           } catch (_) {}
-          throw FsError(m);
+          throw FsError(m, resp.statusCode, m.startsWith('途中'));
         }
       });
 
@@ -563,12 +638,12 @@ class ServerFs extends Fs {
   /// サーバーに、サブ機と直接やり取りしてもらう（この端末は指示と見守りだけ）。
   /// pull はサブ機→サーバー、push はサーバー→サブ機。
   /// 直接できない（サーバーが古い・サブ機に届かない）ときは false
-  Future<bool> direct(String mode, String srcPath, String destPath, bool Function() cancelled,
+  Future<bool> direct(String mode, String srcPath, String destPath, String tag, bool Function() cancelled,
       void Function(int bytes, int total) onBytes) async {
     String id;
     try {
       final j = await _post('/fm/direct',
-          {'mode': mode, 'host': Cfg.subHost, 'key': Cfg.subKey, 'src': srcPath, 'dst': destPath}, 40);
+          {'mode': mode, 'host': Cfg.subHost, 'key': Cfg.subKey, 'src': srcPath, 'dst': destPath, 'tag': tag}, 40);
       id = '${j['id']}';
     } on FsError catch (e) {
       if (e.code == 404 || e.code == 405 || e.code == 502) return false;
@@ -594,7 +669,7 @@ class ServerFs extends Fs {
       onBytes((s['bytes'] as num?)?.toInt() ?? 0, (s['total'] as num?)?.toInt() ?? 0);
       if (s['done'] != true) continue;
       final err = '${s['error'] ?? ''}';
-      if (err.isNotEmpty) throw FsError(err);
+      if (err.isNotEmpty) throw FsError(err, 0, s['retry'] == true);
       return true;
     }
   }
@@ -621,16 +696,17 @@ class ServerFs extends Fs {
             return b;
           }));
       // 途中で切れたものを成功にしない（移動だと元を消すため）
-      if (got != want) throw FsError('途中で切れました。もう一度試してください');
+      if (got != want) throw FsError('途中で切れました。もう一度試してください', 0, true);
     } finally {
       client.close();
     }
   }
 
   /// サーバーのファイルを端末へ落とす。
-  /// onBytes は受け取った量と全体（不明なら null）、cancelled が true になると中止する
+  /// onBytes は受け取った量と全体（不明なら null）、cancelled が true になると中止する。
+  /// tag があれば、切れたときに途中のものを残して、次は続きから受け取る
   Future<void> download(String srcPath, String localPath,
-          {void Function(int got, int? total)? onBytes, bool Function()? cancelled}) =>
+          {String? tag, void Function(int got, int? total)? onBytes, bool Function()? cancelled}) =>
       _wrap(() async {
         final client = http.Client();
         final stop = Completer<void>();
@@ -638,21 +714,34 @@ class ServerFs extends Fs {
         final watch = Timer.periodic(const Duration(milliseconds: 200), (_) {
           if (cancelled != null && cancelled() && !stop.isCompleted) stop.completeError(FsError('中止しました'));
         });
+        final dir = localPath.substring(0, localPath.lastIndexOf('/'));
+        final part = File(tag == null ? localPath : '$dir/.fm_$tag.fmpart');
         StreamSubscription<List<int>>? sub;
         IOSink? sink;
         var ok = false;
+        var keep = false;
         try {
+          var have = tag != null && part.existsSync() ? part.lengthSync() : 0;
           final req = http.Request('GET', _u('/fm/download', {'path': srcPath}));
           req.headers.addAll(headers);
+          if (have > 0) req.headers['range'] = 'bytes=$have-';
           final resp = await Future.any<http.StreamedResponse>(
               [client.send(req), stop.future.then<http.StreamedResponse>((_) => throw FsError('中止しました'))]);
-          if (resp.statusCode != 200) {
-            throw FsError('ダウンロードに失敗 (${resp.statusCode})');
+          if (resp.statusCode == 416) {
+            // 大きさが合わない送りかけは捨てる
+            part.deleteSync();
+            throw FsError('途中から続けられませんでした', 416, true);
           }
-          final want = resp.contentLength;
-          final out = File(localPath).openWrite();
+          if (resp.statusCode != 200 && resp.statusCode != 206) {
+            keep = tag != null;
+            throw FsError('ダウンロードに失敗 (${resp.statusCode})', resp.statusCode);
+          }
+          if (resp.statusCode == 200) have = 0; // 続きに対応していない相手
+          final want = resp.contentLength == null ? null : have + resp.contentLength!;
+          final out = part.openWrite(mode: have > 0 ? FileMode.append : FileMode.write);
           sink = out;
-          var got = 0;
+          keep = tag != null;
+          var got = have;
           final body = resp.stream.map((b) {
             got += b.length;
             onBytes?.call(got, want);
@@ -664,9 +753,10 @@ class ServerFs extends Fs {
           await out.close();
           sink = null;
           // 途中で切れたものを成功にしない（移動だと元を消すため）
-          if (want != null && File(localPath).lengthSync() != want) {
-            throw FsError('途中で切れました。もう一度試してください');
+          if (want != null && part.lengthSync() != want) {
+            throw FsError('途中で切れました。もう一度試してください', 0, true);
           }
+          if (tag != null) part.renameSync(localPath);
           ok = true;
         } finally {
           watch.cancel();
@@ -674,7 +764,8 @@ class ServerFs extends Fs {
           client.close();
           try {
             await sink?.close();
-            if (!ok && File(localPath).existsSync()) File(localPath).deleteSync();
+            if (cancelled != null && cancelled()) keep = false;
+            if (!ok && !keep && part.existsSync()) part.deleteSync();
           } catch (_) {}
         }
       });

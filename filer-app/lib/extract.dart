@@ -72,6 +72,43 @@ Future<Map<String, dynamic>> _once(Fs fs, FEntry e, String password, Progress p)
   } else {
     id = '${await channel.invokeMethod('extractStart', {'src': e.path, 'password': password})}';
   }
+  return _watch(e.name, id, p, server == null ? null : server.extractStatus, server?.extractCancel);
+}
+
+/// 選んだものを、今のフォルダの zip にする
+void compressTo(Fs fs, List<FEntry> items, String dir, String name) {
+  final dst = fs.join(dir, name);
+  final paths = [for (final e in items) e.path];
+  Jobs.add(Job(
+    title: '圧縮',
+    srcFs: fs,
+    srcPaths: paths,
+    run: (p) async {
+      p.total = 1;
+      p.part = 0;
+      p.text = name;
+      p.update();
+      final server = fs is ServerFs ? fs : null;
+      final id = server != null
+          ? await server.zipStart(paths, dst)
+          : '${await channel.invokeMethod('zipStart', {'srcs': paths, 'dst': dst})}';
+      final r = await _watch(name, id, p, server == null ? null : server.zipStatus, server?.zipCancel);
+      if (r['cancelled'] == true) {
+        p.cancel = true;
+        return;
+      }
+      final err = '${r['error'] ?? ''}';
+      if (err.isNotEmpty) throw FsError(err);
+      p.done = 1;
+      p.part = 0;
+    },
+    done: (ok, p) => Changes.bump(Object()),
+  ));
+}
+
+/// 終わるまで状況を聞く。status / cancel が null なら端末の中の処理
+Future<Map<String, dynamic>> _watch(String name, String id, Progress p,
+    Future<Map<String, dynamic>> Function(String)? status, Future<void> Function(String)? cancel) async {
   var asked = false;
   var misses = 0;
   while (true) {
@@ -80,29 +117,29 @@ Future<Map<String, dynamic>> _once(Fs fs, FEntry e, String password, Progress p)
     try {
       if (p.cancel && !asked) {
         asked = true;
-        if (server != null) {
-          await server.extractCancel(id);
+        if (cancel != null) {
+          await cancel(id);
         } else {
           await channel.invokeMethod('extractCancel', {'id': id});
         }
       }
-      if (server != null) {
-        s = await server.extractStatus(id);
+      if (status != null) {
+        s = await status(id);
       } else {
         final m = await channel.invokeMethod<Map<Object?, Object?>>('extractStatus', {'id': id});
-        if (m == null) throw PlatformException(code: 'gone', message: '解凍の記録がありません');
+        if (m == null) throw PlatformException(code: 'gone', message: '記録がありません');
         s = m.map((k, v) => MapEntry('$k', v));
       }
       misses = 0;
     } on FsError catch (err) {
-      // 通信が一瞬切れても、サーバー側の解凍は続いている
+      // 通信が一瞬切れても、サーバー側の処理は続いている
       if (err.code != 0 || ++misses > 40) rethrow;
       continue;
     }
     final got = (s['bytes'] as num?)?.toInt() ?? 0;
     final all = (s['total'] as num?)?.toInt() ?? 0;
     p.part = all > 0 ? (got / all).clamp(0.0, 0.99) : 0;
-    p.text = all > 0 ? '${e.name} ${(p.part * 100).round()}%' : '${e.name} ${fmtSize(got)}';
+    p.text = all > 0 ? '$name ${(p.part * 100).round()}%' : '$name ${fmtSize(got)}';
     p.update();
     if (s['done'] == true) return s;
   }

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'browser.dart';
-import 'find.dart';
 import 'fs.dart';
 import 'ops.dart';
 import 'scan.dart';
@@ -38,6 +37,8 @@ class TabSpec {
   final bool folders; // 最初にフォルダごとにまとめて出す
   bool pinned;
   String pinPath;
+  String? mark; // 色を付けて見せるもの
+  int markSerial = 0;
 
   bool get flat => loader != null;
 
@@ -71,6 +72,59 @@ class TabsModel extends ChangeNotifier {
   final List<TabSpec> tabs = <TabSpec>[];
   int active = 0;
   int _nid = 1;
+  bool split = false; // 上下分割
+  final List<int> panes = <int>[0, 0]; // 上・下に出すタブの id
+  int focus = 0;
+
+  /// 分割中は、今のタブ（active）が必ずどちらかの側に出るようにそろえる
+  void syncPanes() {
+    if (!split || tabs.isEmpty) return;
+    final act = tabs[active.clamp(0, tabs.length - 1)].id;
+    if (act != panes[focus]) {
+      if (act == panes[1 - focus]) {
+        focus = 1 - focus;
+      } else {
+        panes[focus] = act;
+      }
+    }
+    final other = 1 - focus;
+    if (panes[other] == panes[focus] || !tabs.any((t) => t.id == panes[other])) {
+      for (final t in tabs) {
+        if (t.id != panes[focus]) panes[other] = t.id;
+      }
+    }
+    if (!tabs.any((t) => t.id != act)) split = false;
+  }
+
+  void toggleSplit() {
+    if (split) {
+      split = false;
+    } else {
+      final cur = tabs[active.clamp(0, tabs.length - 1)];
+      if (tabs.length < 2) {
+        // 1つしか開いていなければ、反対側はメインストレージ
+        openPath(localFs, 'メイン', Cfg.root, Cfg.root);
+        if (tabs.length < 2) duplicate(cur);
+        active = tabs.indexOf(cur);
+      }
+      split = true;
+      focus = 0;
+      panes[0] = cur.id;
+      panes[1] = 0;
+    }
+    notifyListeners();
+  }
+
+  /// フォルダを開いて、path のものに色を付けて見せる
+  void reveal(Fs fs, String path) {
+    final dir = fs.parent(path);
+    openPath(fs, fs.basename(dir), dir, fs.isServer ? '' : Cfg.rootOf(path));
+    final t = tabs[active];
+    t.path = dir;
+    t.mark = path;
+    t.markSerial++;
+    notifyListeners();
+  }
 
   void touch() => notifyListeners();
 
@@ -160,26 +214,6 @@ class TabsModel extends ChangeNotifier {
             return Scan.i.listOf(catKey);
           },
         ));
-        n = tabs.length - 1;
-      }
-    }
-    active = n;
-    notifyListeners();
-  }
-
-  /// 端末内を名前で検索した結果を開く
-  void openSearch(String query) {
-    final k = 'find:$query';
-    var n = _indexOf((t) => t.key == k);
-    if (n < 0) {
-      final spec = TabSpec(
-          id: _nid++, fs: localFs, title: '検索: $query', path: '', root: '', key: k, loader: () => findByName(query));
-      final old = tabs.length >= kMaxTabs ? tabs.lastIndexWhere((t) => !t.pinned) : -1;
-      if (old >= 0) {
-        n = old;
-        tabs[n] = spec;
-      } else {
-        tabs.add(spec);
         n = tabs.length - 1;
       }
     }
@@ -300,11 +334,11 @@ class _TabsPageState extends State<TabsPage> {
   Widget _chip(int i) {
     final t = m.tabs[i];
     final on = i == m.active;
-    final fg = on ? Colors.black : kTxt;
+    final fg = on ? kPrompt : kMut;
     return Padding(
       padding: const EdgeInsets.only(right: 4),
       child: Material(
-        color: on ? kCyan : kBg,
+        color: kBg,
         child: InkWell(
           onTap: () {
             m.active = i;
@@ -313,11 +347,12 @@ class _TabsPageState extends State<TabsPage> {
           child: Container(
             constraints: const BoxConstraints(maxWidth: 170, minWidth: 64),
             padding: EdgeInsets.only(left: 8, right: t.pinned ? 8 : 0),
-            decoration: BoxDecoration(border: Border.all(color: on ? kCyan : kLine, width: 2)),
+            decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: on ? kPrompt : Colors.transparent, width: 3))),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Px(t.icon, size: 18, color: t.pinned ? (on ? const Color(0xFFC00018) : kYellow) : fg),
+                Px(t.icon, size: 18, color: t.pinned ? kYellow : fg),
                 const SizedBox(width: 5),
                 Flexible(
                   child: Text(t.label,
@@ -348,12 +383,7 @@ class _TabsPageState extends State<TabsPage> {
           // ホームへ戻る（タブは開いたまま残る）
           InkWell(
             onTap: () => Navigator.pop(context, Changes.dirty),
-            child: Container(
-              width: 48,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(border: Border.all(color: kYellow, width: 2)),
-              child: const Px('home', size: 24, color: kYellow),
-            ),
+            child: const SizedBox(width: 44, child: Center(child: Px('home', size: 24, color: kYellow))),
           ),
           const SizedBox(width: 4),
           Expanded(
@@ -362,15 +392,31 @@ class _TabsPageState extends State<TabsPage> {
               children: [for (var i = 0; i < m.tabs.length; i++) _chip(i)],
             ),
           ),
-          const SizedBox(width: 4),
-          SizedBox(width: 48, child: PcBtn('＋', onTap: _newTab, fontSize: 20)),
+          SizedBox(
+              width: 44,
+              child: PcBtn(m.split ? '▣' : '⊟', width: 44, bg: m.split ? kYellow : kBtn, onTap: m.toggleSplit, fontSize: 19)),
+          SizedBox(width: 40, child: PcBtn('＋', width: 40, onTap: _newTab, fontSize: 19)),
         ],
       ),
     );
   }
 
-  Widget _page(TabSpec t, bool act) {
+  /// 分割の反対側にあるフォルダ
+  SendTarget? _targetOf(int id) {
+    for (final t in m.tabs) {
+      if (t.id != id) continue;
+      if (t.flat || (t.fs.isServer && t.path.isEmpty)) return null;
+      return SendTarget(t.fs, t.path);
+    }
+    return null;
+  }
+
+  Widget _page(TabSpec t, bool act, {int? pane}) {
     return BrowserPage(
+      compact: pane != null,
+      mark: t.mark,
+      markSerial: t.markSerial,
+      target: pane == null ? null : () => _targetOf(m.panes[1 - pane]),
       key: ValueKey<int>(t.id),
       fs: t.fs,
       title: t.title,
@@ -397,24 +443,54 @@ class _TabsPageState extends State<TabsPage> {
     );
   }
 
+  /// 全部のタブを作ったまま、今出すものだけ場所を与える（切り替えても中身が残る）
+  Widget _panes(BoxConstraints box) {
+    final act = m.active.clamp(0, m.tabs.length - 1);
+    final half = box.maxHeight / 2;
+    final children = <Widget>[];
+    for (var i = 0; i < m.tabs.length; i++) {
+      final t = m.tabs[i];
+      final pane = !m.split ? null : (t.id == m.panes[0] ? 0 : (t.id == m.panes[1] ? 1 : null));
+      final shown = m.split ? pane != null : i == act;
+      final focused = i == act;
+      Widget child = _page(t, focused, pane: pane);
+      child = Listener(
+        onPointerDown: (_) {
+          if (m.split && !focused) {
+            m.active = i;
+            m.touch();
+          }
+        },
+        child: Container(
+          foregroundDecoration: m.split
+              ? BoxDecoration(border: Border.all(color: focused ? kPrompt : kRule, width: 1))
+              : null,
+          child: child,
+        ),
+      );
+      children.add(Positioned(
+        key: ValueKey<int>(t.id),
+        left: 0,
+        right: 0,
+        top: pane == 1 ? half : 0.0,
+        height: pane == null ? box.maxHeight : half,
+        child: Offstage(offstage: !shown, child: TickerMode(enabled: shown, child: child)),
+      ));
+    }
+    return Stack(children: children);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (m.tabs.isEmpty) return const Scaffold(backgroundColor: kBg);
-    final act = m.active.clamp(0, m.tabs.length - 1);
+    m.syncPanes();
     return Scaffold(
       backgroundColor: kBg,
       body: SafeArea(
         child: Column(
           children: [
             _strip(),
-            Expanded(
-              child: IndexedStack(
-                index: act,
-                children: [
-                  for (var i = 0; i < m.tabs.length; i++) _page(m.tabs[i], i == act),
-                ],
-              ),
-            ),
+            Expanded(child: LayoutBuilder(builder: (c, box) => _panes(box))),
           ],
         ),
       ),

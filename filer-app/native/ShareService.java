@@ -143,6 +143,12 @@ public class ShareService extends Service {
                         .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "filer:share");
                 wifi.setReferenceCounted(false);
                 s.setPower(power);
+                s.setThumbs(new FmServer.Thumbs() {
+                    @Override
+                    public byte[] make(java.io.File f) {
+                        return Thumbs.make(f);
+                    }
+                });
                 s.start(PORT);
                 server = s;
             }

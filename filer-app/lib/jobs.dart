@@ -19,6 +19,8 @@ class Job {
   final Future<void> Function(Progress p) run;
   final void Function(bool ok, Progress p) done; // ok は中止も失敗もしなかったとき
   final Progress p = Progress();
+  String state = '待ち'; // 待ち / 実行中 / 完了 / 中止 / 失敗
+  String error = '';
 }
 
 /// 裏の転送。1件ずつ順番に動かし、通知に進み具合を出す
@@ -28,6 +30,32 @@ class Jobs {
   static bool asking = false; // 選び待ち・入力待ち
   static String askTitle = '同じ名前があります。タップして選んでください';
   static final ValueNotifier<int> tick = ValueNotifier<int>(0);
+
+  static final List<Job> history = <Job>[]; // 終わったもの（新しい順・30件まで）
+
+  static List<Job> get queue => List<Job>.unmodifiable(_queue);
+  static bool get any => current != null || _queue.isNotEmpty || history.isNotEmpty;
+  static bool get hasFailed => history.any((j) => j.state == '失敗');
+
+  /// 失敗・中止したものを、続きから
+  static void retry(Job j) {
+    if (!history.remove(j)) return;
+    j.p.reset();
+    j.state = '待ち';
+    j.error = '';
+    add(j);
+  }
+
+  static void drop(Job j) {
+    if (_queue.remove(j)) {
+      j.state = '中止';
+      history.insert(0, j);
+      j.done(false, j.p);
+    } else {
+      history.remove(j);
+    }
+    tick.value++;
+  }
 
   static bool get running => current != null;
   static int get waiting => _queue.length;
@@ -80,6 +108,7 @@ class Jobs {
     while (_queue.isNotEmpty) {
       final j = _queue.removeAt(0);
       current = j;
+      j.state = '実行中';
       tick.value++;
       final p = j.p;
       await _notify('jobStart', {'title': j.title});
@@ -107,6 +136,10 @@ class Jobs {
       final result = failed ? '失敗しました' : (p.cancel ? '中止しました' : '終わりました');
       final away = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
       current = null;
+      j.state = failed ? '失敗' : (p.cancel ? '中止' : '完了');
+      j.error = failed ? err! : '';
+      history.insert(0, j);
+      if (history.length > 30) history.removeLast();
       tick.value++;
       j.done(err == null && !p.cancel, p);
       await _notify('jobEnd', {
@@ -118,12 +151,95 @@ class Jobs {
       final c = navKey.currentContext;
       if (c != null && c.mounted) {
         if (failed) {
-          unawaited(pcAlert(c, '失敗しました', err!));
+          unawaited(pcConfirm(c, '失敗しました', '$err\n\n続きからやり直しますか？（あとでも一覧からできます）', ok: 'やり直す')
+              .then((yes) {
+            if (yes) retry(j);
+          }));
         } else {
           pcToast(c, '${j.title}: $result');
         }
       }
     }
+  }
+}
+
+bool _jobsOpen = false;
+
+/// 転送の一覧を開く
+Future<void> openJobs() async {
+  final nav = navKey.currentState;
+  if (nav == null || _jobsOpen) return;
+  _jobsOpen = true;
+  await nav.push(MaterialPageRoute<void>(builder: (_) => const JobsPage()));
+  _jobsOpen = false;
+}
+
+/// 実行中・待ち・終わったものの一覧
+class JobsPage extends StatelessWidget {
+  const JobsPage({super.key});
+
+  Widget _row(Job j) {
+    final color = switch (j.state) {
+      '失敗' => kRed,
+      '完了' => kPrompt,
+      '実行中' => kCyan,
+      _ => kYellow,
+    };
+    final names = j.srcPaths.length == 1
+        ? j.srcFs.basename(j.srcPaths.first)
+        : '${j.srcFs.basename(j.srcPaths.first)} ほか${j.srcPaths.length - 1}件';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kRule, width: 1))),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('[${j.state}] ${j.title}（${j.srcFs.label}から）', style: TextStyle(color: color, fontSize: 13)),
+                Text(names, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTxt, fontSize: 15)),
+                if (j.error.isNotEmpty) Text(j.error, style: const TextStyle(color: kRed, fontSize: 12)),
+                if (j.state == '実行中') ...[
+                  Text(Jobs.line(j.p), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMut, fontSize: 12)),
+                  const SizedBox(height: 4),
+                  BlockBar(Jobs.fraction(j.p) ?? 0.0, color: kCyan, height: 8),
+                ],
+              ],
+            ),
+          ),
+          if (j.state == '失敗' || j.state == '中止') PcBtn('やり直す', bg: kYellow, onTap: () => Jobs.retry(j), fontSize: 12),
+          if (j.state == '実行中') PcBtn('中止', bg: kRed, onTap: Jobs.cancel, fontSize: 12),
+          if (j.state != '実行中') PcBtn('消す', onTap: () => Jobs.drop(j), fontSize: 12),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            PcBar(leading: BarIcon('arrow_back', onTap: () => Navigator.pop(context)), title: const Text('jobs')),
+            Expanded(
+              child: ValueListenableBuilder<int>(
+                valueListenable: Jobs.tick,
+                builder: (c, v, w) {
+                  final l = [if (Jobs.current != null) Jobs.current!, ...Jobs.queue, ...Jobs.history];
+                  if (l.isEmpty) {
+                    return const Center(child: Text('ありません', style: TextStyle(color: kMut)));
+                  }
+                  return ListView(children: [for (final j in l) _row(j)]);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -194,11 +310,11 @@ class JobBar extends StatelessWidget {
         top: false,
         child: Container(
           padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
-          decoration: const BoxDecoration(border: Border(top: BorderSide(color: kCyan, width: 2))),
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: kCyan, width: 1))),
           child: Row(
             children: [
               Expanded(
-                child: Column(
+                child: InkWell(onTap: openJobs, child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -207,7 +323,7 @@ class JobBar extends StatelessWidget {
                     const SizedBox(height: 4),
                     BlockBar(Jobs.fraction(j.p) ?? 0.0, color: kCyan, height: 8),
                   ],
-                ),
+                )),
               ),
               const SizedBox(width: 8),
               PcBtn(j.p.cancel ? '中止中' : '中止', onTap: Jobs.cancel),

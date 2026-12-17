@@ -10,6 +10,7 @@ import 'hot.dart';
 import 'jobs.dart';
 import 'launch.dart';
 import 'ops.dart';
+import 'thumbs.dart';
 import 'ui.dart';
 import 'viewers.dart';
 
@@ -65,6 +66,10 @@ class BrowserPage extends StatefulWidget {
     this.onPin,
     this.onPath,
     this.onOpenDir,
+    this.compact = false,
+    this.mark,
+    this.markSerial = 0,
+    this.target,
   });
   final Fs fs;
   final String title;
@@ -79,12 +84,24 @@ class BrowserPage extends StatefulWidget {
   final VoidCallback? onPin;
   final void Function(String path)? onPath;
   final void Function(FEntry dir)? onOpenDir; // 検索結果のフォルダは別のタブで開く
+  final bool compact; // 上下分割の片側（バーを低く、プレビューは出さない）
+  final String? mark; // 開いたら色を付けて見せるもののパス
+  final int markSerial; // 同じタブでもう一度見せるときに増える
+  final SendTarget? Function()? target; // 分割の反対側のフォルダ
   @override
   State<BrowserPage> createState() => _BrowserPageState();
 }
 
+/// 「反対側へ送る」の行き先
+class SendTarget {
+  final Fs fs;
+  final String dir;
+  const SendTarget(this.fs, this.dir);
+}
+
 class _BrowserPageState extends State<BrowserPage> {
   late String _cur = widget.startPath;
+  FEntry? _peek; // プレビュー欄に出しているもの
   List<FEntry> _all = <FEntry>[];
   bool _loading = true;
   String? _err;
@@ -116,7 +133,36 @@ class _BrowserPageState extends State<BrowserPage> {
     }
     Clip.tick.addListener(_onClip);
     Changes.tick.addListener(_onChange);
-    _load();
+    _start();
+  }
+
+  Future<void> _start() async {
+    final m = widget.mark;
+    if (m != null) _hit.add(m);
+    // サーバーは場所の一覧がないと、パンくずと「戻る」が正しく出ない
+    final f = widget.fs;
+    if (f is ServerFs && f.roots.isEmpty && widget.startPath.isNotEmpty) {
+      try {
+        await f.loadRoots();
+      } catch (_) {}
+    }
+    await _load();
+    if (m != null) await _reveal();
+  }
+
+  @override
+  void didUpdateWidget(BrowserPage old) {
+    super.didUpdateWidget(old);
+    final m = widget.mark;
+    if (m != null && widget.markSerial != old.markSerial) {
+      // 画面を組み立てている途中なので、終わってから移動する
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _go(fs.parent(m));
+        _hit.add(m);
+        unawaited(_load().then((_) => _reveal()));
+      });
+    }
   }
 
   void _onClip() {
@@ -155,6 +201,7 @@ class _BrowserPageState extends State<BrowserPage> {
         _all = l;
         _loading = false;
         _sel.removeWhere((p) => !l.any((e) => e.path == p));
+        if (_peek != null && !l.any((e) => e.path == _peek!.path)) _peek = null;
         // 中身が全部なくなったら、フォルダの一覧に戻る
         if (_folder != null && !l.any((e) => fs.parent(e.path) == _folder)) _folder = null;
       });
@@ -170,6 +217,7 @@ class _BrowserPageState extends State<BrowserPage> {
   void _go(String path) {
     setState(() {
       _cur = path;
+      _peek = null;
       _sel.clear();
       _hit.clear();
       _query = '';
@@ -300,6 +348,11 @@ class _BrowserPageState extends State<BrowserPage> {
       return;
     }
     final k = kindOf(e.name);
+    // 画像・動画は、1回目でプレビュー欄に出し、2回目で開く
+    if (Cfg.preview && !widget.compact && hasThumb(e) && _peek?.path != e.path) {
+      setState(() => _peek = e);
+      return;
+    }
     if (k == 'image') {
       final imgs = shown.where((x) => !x.isDir && kindOf(x.name) == 'image').toList();
       final i = imgs.indexWhere((x) => x.path == e.path);
@@ -714,6 +767,9 @@ class _BrowserPageState extends State<BrowserPage> {
     final picked = _selected();
     if (canExtractOn(fs) && picked.isNotEmpty && picked.every(canExtract)) items.add(const MapEntry('解凍する', 'extract'));
     if (fs.id == 'S' && _cur == kHotAiIn) items.add(const MapEntry('解析の指示を出し直す', 'memo'));
+    if (canExtractOn(fs) && picked.isNotEmpty && !_flat && !(fs.isServer && _cur.isEmpty)) {
+      items.add(const MapEntry('zip に圧縮する', 'zip'));
+    }
     items.add(const MapEntry('詳細', 'info'));
     final r = await pcPick<String>(context, 'その他', items);
     if (r == 'share') await _share();
@@ -739,6 +795,49 @@ class _BrowserPageState extends State<BrowserPage> {
       setState(_sel.clear);
       _extract(picked);
     }
+    if (r == 'zip' && mounted) await _zip(picked);
+  }
+
+  Future<void> _zip(List<FEntry> items) async {
+    final first = items.first;
+    var stem = first.name;
+    if (!first.isDir && stem.lastIndexOf('.') > 0) stem = stem.substring(0, stem.lastIndexOf('.'));
+    if (items.length > 1) stem = _cur == widget.rootPath || _cur.isEmpty ? 'まとめ' : fs.basename(_cur);
+    final n = await pcPrompt(context, 'zip の名前', initial: '$stem.zip', ok: '圧縮');
+    if (n == null || !mounted) return;
+    var name = n.trim();
+    if (name.isEmpty || name.contains('/')) return;
+    if (!name.toLowerCase().endsWith('.zip')) name = '$name.zip';
+    setState(_sel.clear);
+    if (Jobs.running) pcToast(context, '今の処理が終わったら圧縮します');
+    compressTo(fs, items, _cur, name);
+  }
+
+  /// 分割の反対側のフォルダへ送る
+  Future<void> _send(bool cut) async {
+    final t = widget.target?.call();
+    final items = _selected();
+    if (t == null || items.isEmpty) {
+      pcToast(context, '反対側は、フォルダを開いてください');
+      return;
+    }
+    Future<void> Function(String)? before;
+    final d = t.fs;
+    if (d is ServerFs && d.id == 'S' && t.dir == kHotAiIn) {
+      final memo = await pickHotMemo(context, items);
+      if (memo == null || !mounted) return;
+      before = (name) => writeHotMemo(d, name, memo);
+    }
+    setState(_sel.clear);
+    if (Jobs.running) pcToast(context, '今の転送が終わったら始めます');
+    final src = fs;
+    Jobs.add(Job(
+      title: cut ? '移動' : 'コピー',
+      srcFs: src,
+      srcPaths: [for (final e in items) e.path],
+      run: (p) => transfer(src, t.fs, items, t.dir, cut, p, ask: (n, can) => askClashAnywhere(t.fs, t.dir, n, can), before: before),
+      done: (ok, p) => Changes.bump(Object()),
+    ));
   }
 
   Future<void> _sortMenu() async {
@@ -765,6 +864,7 @@ class _BrowserPageState extends State<BrowserPage> {
     items.add(const MapEntry('並び替え', 'sort'));
     items.add(MapEntry(_grid ? 'リスト表示にする' : 'サムネイル表示にする', 'view'));
     items.add(MapEntry(Cfg.showHidden ? '隠しファイルを隠す' : '隠しファイルを表示', 'hidden'));
+    items.add(MapEntry(Cfg.preview ? 'プレビュー欄を使わない' : 'プレビュー欄を使う', 'preview'));
     items.add(const MapEntry('更新', 'reload'));
     if (fs.id == 'S') items.add(const MapEntry('サーバーのゴミ箱を空にする', 'trash'));
     final r = await pcPick<String>(context, 'メニュー', items);
@@ -789,6 +889,13 @@ class _BrowserPageState extends State<BrowserPage> {
         setState(() => Cfg.showHidden = !Cfg.showHidden);
         await Cfg.save();
         break;
+      case 'preview':
+        setState(() {
+          Cfg.preview = !Cfg.preview;
+          _peek = null;
+        });
+        await Cfg.save();
+        break;
       case 'reload':
         await _load();
         break;
@@ -807,24 +914,11 @@ class _BrowserPageState extends State<BrowserPage> {
   // ---------- 見た目 ----------
   Widget _thumb(FEntry e, double size, {bool big = false}) {
     final ic = iconFor(e);
-    Widget inner = Px(ic.icon, color: ic.color, size: big ? size * 0.55 : size * 0.6);
-    if (!fs.isServer && !e.isDir && kindOf(e.name) == 'image') {
-      inner = Image.file(
-        File(e.path),
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        cacheWidth: big ? 260 : 120,
-        gaplessPlayback: true,
-        errorBuilder: (c, err, st) => Px(ic.icon, color: ic.color, size: size * 0.6),
-      );
-    }
-    return Container(
+    final icon = Px(ic.icon, color: ic.color, size: size * 0.55);
+    return SizedBox(
       width: size,
       height: size,
-      alignment: Alignment.center,
-      decoration: bevel(color: const Color(0xFF555555)),
-      child: inner,
+      child: thumbImage(fs, e, cache: big ? 260 : 120, fallback: Center(child: icon)),
     );
   }
 
@@ -851,37 +945,31 @@ class _BrowserPageState extends State<BrowserPage> {
     return p.startsWith(Cfg.root) ? p.substring(Cfg.root.length).replaceFirst('/', '') : p;
   }
 
+  /// ls -l 風の行。絵はプレビュー欄とサムネイル表示に任せて、文字だけ
   Widget _row(FEntry e, List<FEntry> shown) {
     final on = _sel.contains(e.path);
-    var sub = e.isDir ? fmtDate(e.mtime) : '${fmtSize(e.size)}   ${fmtDate(e.mtime)}';
+    var sub = '${e.isDir ? 'drwx' : '-rw-'}  ${e.isDir ? '' : '${fmtSize(e.size)}  '}${fmtDate(e.mtime)}';
     if (_flat && _folder == null) sub = '$sub\n${_where(e)}';
+    final ic = iconFor(e);
+    final color = e.isDir ? kDirBlue : (ic.color == kMut ? kTxt : ic.color);
     return Material(
-      color: on || _hit.contains(e.path) ? kSel : kBg,
+      color: on || _hit.contains(e.path) || _peek?.path == e.path ? kSel : kBg,
       child: InkWell(
         onTap: () => _tap(e, shown),
         onLongPress: () => _toggle(e),
         child: Container(
-          constraints: const BoxConstraints(minHeight: 66),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF262626)))),
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           child: Row(
             children: [
-              _thumb(e, 50),
-              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(e.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: e.isDir ? kYellow : kTxt, fontSize: 16)),
-                    if (sub.trim().isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMut, fontSize: 12)),
-                      ),
+                    Text(e.isDir ? '${e.name}/' : e.name,
+                        maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: 16)),
+                    Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMut, fontSize: 11)),
                   ],
                 ),
               ),
@@ -901,7 +989,7 @@ class _BrowserPageState extends State<BrowserPage> {
       child: Container(
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: on || _hit.contains(e.path) ? kSel : kBg,
+          color: on || _hit.contains(e.path) || _peek?.path == e.path ? kSel : kBg,
           border: Border.all(color: on ? kCyan : const Color(0xFF262626), width: on ? 2 : 1),
         ),
         child: Column(
@@ -916,7 +1004,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: e.isDir ? kYellow : kTxt, fontSize: 12)),
+                style: TextStyle(color: e.isDir ? kDirBlue : kTxt, fontSize: 12)),
           ],
         ),
       ),
@@ -957,7 +1045,7 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   Widget _folderRow(String dir, List<FEntry> files, int size) {
-    final sample = files.firstWhere((e) => kindOf(e.name) == 'image', orElse: () => files.first);
+    final sample = files.firstWhere(hasThumb, orElse: () => files.first);
     final name = dir == Cfg.root ? '（直下）' : fs.basename(dir);
     return InkWell(
       onTap: () => setState(() => _folder = dir),
@@ -967,7 +1055,7 @@ class _BrowserPageState extends State<BrowserPage> {
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF262626)))),
         child: Row(
           children: [
-            kindOf(sample.name) == 'image'
+            hasThumb(sample)
                 ? _thumb(sample, 50)
                 : const SizedBox(width: 50, height: 50, child: Center(child: Px('folder', color: kYellow, size: 32))),
             const SizedBox(width: 10),
@@ -1088,15 +1176,25 @@ class _BrowserPageState extends State<BrowserPage> {
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: PcBtn(t, onTap: f, bg: bg, fontSize: 13)),
         );
     return Container(
-      padding: const EdgeInsets.all(6),
-      decoration: const BoxDecoration(color: kBg, border: Border(top: BorderSide(color: kLine, width: 2))),
-      child: Row(
+      padding: const EdgeInsets.all(4),
+      decoration: const BoxDecoration(color: kBg, border: Border(top: BorderSide(color: kRule, width: 1))),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          b('コピー', () => _copy(false)),
-          b('移動', () => _copy(true)),
-          b('削除', _delete, bg: kRed),
-          b('名前', _rename),
-          b('その他', _more),
+          if (widget.target != null)
+            Row(children: [
+              b('反対側へコピー', () => _send(false), bg: kYellow),
+              b('反対側へ移動', () => _send(true), bg: kYellow),
+            ]),
+          Row(
+            children: [
+              b('コピー', () => _copy(false)),
+              b('移動', () => _copy(true)),
+              b('削除', _delete, bg: kRed),
+              b('名前', _rename),
+              b('その他', _more),
+            ],
+          ),
         ],
       ),
     );
@@ -1142,6 +1240,7 @@ class _BrowserPageState extends State<BrowserPage> {
           child: Column(
             children: [
               PcBar(
+                height: widget.compact ? 40 : 52,
                 leading: BarIcon(selecting ? 'close' : 'arrow_back', onTap: _back),
                 title: Text(selecting ? '${_sel.length}件 選択中' : _titleText()),
                 actions: selecting
@@ -1150,9 +1249,9 @@ class _BrowserPageState extends State<BrowserPage> {
                       ]
                     : [
                         BarIcon('search', onTap: () => setState(() => _searching = !_searching)),
-                        if (widget.onPin != null)
+                        if (widget.onPin != null && !widget.compact)
                           BarIcon(widget.pinned ? 'push_pin' : 'push_pin_outlined',
-                              color: widget.pinned ? const Color(0xFFC00018) : Colors.black, onTap: widget.onPin),
+                              color: widget.pinned ? kYellow : kTxt, onTap: widget.onPin),
                         BarIcon('more_vert', onTap: _menu),
                       ],
               ),
@@ -1183,6 +1282,14 @@ class _BrowserPageState extends State<BrowserPage> {
                       focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kCyan, width: 2)),
                     ),
                   ),
+                ),
+              if (_peek != null && Cfg.preview && !widget.compact && !selecting)
+                PreviewPane(
+                  fs: fs,
+                  entry: _peek!,
+                  height: MediaQuery.of(context).size.height * 0.3,
+                  onOpen: () => _tap(_peek!, shown),
+                  onClose: () => setState(() => _peek = null),
                 ),
               Expanded(child: _body(shown)),
               if (selecting)

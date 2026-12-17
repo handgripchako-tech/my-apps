@@ -136,6 +136,7 @@ import java.io.File
 class MainActivity : FlutterActivity() {
 
     private var startedJob = false
+    private val thumbPool = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     override fun onDestroy() {
         // この画面で始めた転送は、画面が閉じると続けられない
@@ -392,6 +393,13 @@ class MainActivity : FlutterActivity() {
                     result.success(false)
                 }
                 "background" -> result.success(moveTaskToBack(true))
+                "thumb" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    thumbPool.execute {
+                        val b = Thumbs.make(File(path))
+                        runOnUiThread { result.success(b) }
+                    }
+                }
                 "shareInfo" -> result.success(ShareService.info(this))
                 "shareStart" -> {
                     if (Build.VERSION.SDK_INT >= 33 &&
@@ -429,7 +437,7 @@ def patch_sources():
     # 共有サーバー（Java）は native/ にあるものを入れる
     java_dir = "android/app/src/main/java/com/chako/filer_app"
     os.makedirs(java_dir, exist_ok=True)
-    for name in ("FmServer.java", "ShareService.java", "TransferService.java"):
+    for name in ("FmServer.java", "ShareService.java", "TransferService.java", "Thumbs.java"):
         shutil.copy(os.path.join("native", name), os.path.join(java_dir, name))
     print("kotlin / java / xml: 作成しました")
 

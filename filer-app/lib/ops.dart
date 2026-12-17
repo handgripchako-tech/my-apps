@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'fs.dart';
@@ -13,6 +16,19 @@ class Progress {
   String info = ''; // 入っていれば「件数」の代わりに出す
   int skipped = 0;
   final List<String> placed = <String>[]; // 置き終わったものの名前
+  // やり直し用。元の場所 → 置き先で使った名前 / 置き終わった元の場所
+  final Map<String, String> chosen = <String, String>{};
+  final Set<String> finished = <String>{};
+  /// もう一度やる前に、数え直す（どこまで済んだかは残す）
+  void reset() {
+    done = 0;
+    part = 0;
+    skipped = 0;
+    cancel = false;
+    info = '';
+    text = '';
+    placed.clear();
+  }
   final ValueNotifier<int> tick = ValueNotifier<int>(0);
   void update() => tick.value++;
 }
@@ -102,6 +118,11 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
     p.top = it.path;
     p.part = 0;
     p.update();
+    if (p.finished.contains(it.path)) {
+      p.done++;
+      p.placed.add(p.chosen[it.path] ?? it.name);
+      continue;
+    }
     if (sameKind) {
       if (it.isDir && (destDir == it.path || destDir.startsWith('${it.path}/'))) {
         throw FsError('フォルダを自分の中には置けません');
@@ -113,7 +134,12 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
     }
     var name = it.name;
     FEntry? old;
-    if (used.contains(_key(name))) {
+    // 前の回に自分で作りかけたものは、聞かずに続きから
+    final again = !sameKind ? p.chosen[it.path] : null;
+    final resume = again != null;
+    if (again != null) {
+      name = again;
+    } else if (used.contains(_key(name))) {
       final hit = found[_key(name)];
       // 自分自身や、今回入れたばかりのものは上書きの相手にしない
       final self = hit != null && sameKind && _key(hit.path) == _key(it.path);
@@ -158,11 +184,16 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
           await dst.copyOne(it.path, to);
         }
       } else {
-        await _across(src, dst, it, to, p);
+        p.chosen[it.path] = name;
+        await _across(src, dst, it, to, p, resume);
         if (move && !p.cancel) await src.delete([it.path]);
       }
     }
-    if (!p.cancel) p.placed.add(old != null ? it.name : name);
+    if (!p.cancel) {
+      p.placed.add(old != null ? it.name : name);
+      p.chosen[it.path] = old != null ? it.name : name;
+      p.finished.add(it.path);
+    }
     p.part = 0;
     p.done++;
     p.update();
@@ -208,25 +239,74 @@ Future<void> _replace(Fs src, Fs dst, FEntry it, String destDir, FEntry old, boo
   if (!sameKind && move) await src.delete([it.path]);
 }
 
-Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
+/// 続きから送るための目印（元のファイルが変われば別の目印になる）
+String _tag(Fs src, FEntry e) =>
+    sha1.convert(utf8.encode('${src.id}|${e.path}|${e.size}|${e.mtime}')).toString().substring(0, 16);
+
+/// resume は「前の回の続き」。置き先に同じ名前・同じ大きさがあれば送り直さない
+Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p, [bool resume = false]) async {
   if (p.cancel) return;
   p.text = e.name;
   p.update();
   if (e.isDir) {
-    await dst.mkdir(to);
+    final have = <String, FEntry>{};
+    var made = false;
+    if (resume) {
+      try {
+        for (final x in await dst.list(to)) {
+          have[x.name] = x;
+        }
+        made = true;
+      } catch (_) {} // まだ無い
+    }
+    if (!made) await dst.mkdir(to);
     final used = <String>{};
-    for (final k in await src.list(e.path)) {
+    final kids = await src.list(e.path)
+      ..sort((a, b) => a.name.compareTo(b.name)); // やり直しでも同じ名前になるように
+    for (final k in kids) {
       // 大文字・小文字だけ違う名前が並んでいても、上書きし合わないように
       final n = _unique(k.name, used, k.isDir);
       used.add(_key(n));
-      await _across(src, dst, k, dst.join(to, n), p);
+      final old = have[n];
+      if (old != null && !k.isDir && !old.isDir && old.size == k.size) continue;
+      await _across(src, dst, k, dst.join(to, n), p, resume);
     }
     return;
   }
+  if (resume) {
+    // 送り終わった直後に切れた場合
+    try {
+      final name = dst.basename(to);
+      final dir = to.substring(0, to.length - name.length - 1);
+      if ((await dst.list(dir)).any((x) => x.name == name && !x.isDir && x.size == e.size)) return;
+    } catch (_) {}
+  }
+  // 通信が切れたら、少し待って続きから（4回まで）
+  const waits = [3, 10, 30];
+  for (var n = 0;; n++) {
+    try {
+      await _send(src, dst, e, to, p);
+      return;
+    } on FsError catch (err) {
+      if (!err.net || p.cancel || n >= waits.length) rethrow;
+      for (var s = waits[n]; s > 0 && !p.cancel; s--) {
+        p.text = '${e.name}\n通信が切れました。$s秒後に続きから（${n + 1}/${waits.length}）';
+        p.update();
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      if (p.cancel) return;
+    }
+  }
+}
+
+Future<void> _send(Fs src, Fs dst, FEntry e, String to, Progress p) async {
+  final tag = _tag(src, e);
   if (!src.isServer && dst is ServerFs) {
-    await dst.upload(e.path, to);
+    await dst.upload(e.path, to, tag: tag, cancelled: () => p.cancel, onBytes: (sent, want) {
+      _bytes(p, e, '送信中', sent, want);
+    });
   } else if (src is ServerFs && !dst.isServer) {
-    await src.download(e.path, to, cancelled: () => p.cancel, onBytes: (got, want) {
+    await src.download(e.path, to, tag: tag, cancelled: () => p.cancel, onBytes: (got, want) {
       _bytes(p, e, '取得中', got, want ?? e.size);
     });
   } else if (src is ServerFs && dst is ServerFs) {
@@ -235,7 +315,7 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p) async {
     final push = dst is ShareFs && src is! ShareFs;
     if (pull || push) {
       final server = pull ? dst : src;
-      final done = await server.direct(pull ? 'pull' : 'push', e.path, to, () => p.cancel, (b, t) {
+      final done = await server.direct(pull ? 'pull' : 'push', e.path, to, tag, () => p.cancel, (b, t) {
         _bytes(p, e, '直接転送', b, t);
       });
       if (done) return;

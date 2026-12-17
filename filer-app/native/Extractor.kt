@@ -52,6 +52,15 @@ object Extractor {
                 Thread { work(job, src, password) }.start()
                 result.success(id)
             }
+            "zipStart" -> {
+                val srcs = (call.argument<List<String>>("srcs") ?: listOf()).map { File(it) }
+                val dst = File(call.argument<String>("dst") ?: "")
+                val id = UUID.randomUUID().toString()
+                val job = Job()
+                jobs[id] = job
+                Thread { zip(job, srcs, dst) }.start()
+                result.success(id)
+            }
             "extractStatus" -> {
                 val j = jobs[call.argument<String>("id") ?: ""]
                 result.success(if (j == null) null else mapOf("bytes" to j.bytes, "total" to j.total, "done" to j.done,
@@ -107,6 +116,69 @@ object Extractor {
             job.error = "解凍できませんでした: " + (e.message ?: e.javaClass.simpleName)
         } finally {
             tmp?.deleteRecursively()
+            job.done = true
+        }
+    }
+
+    // 縮まない形式は、そのまま入れる（速い）
+    private val STORED = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "mp4", "mkv", "mov", "webm",
+        "mp3", "m4a", "aac", "flac", "ogg", "opus", "zip", "7z", "rar", "gz", "xz", "apk")
+
+    private fun isLink(f: File): Boolean = java.nio.file.Files.isSymbolicLink(f.toPath())
+
+    /** 複数のファイル・フォルダを1つの zip にする */
+    private fun zip(job: Job, srcs: List<File>, dst: File) {
+        val parent = dst.parentFile
+        var tmp: File? = null
+        try {
+            if (parent == null || srcs.isEmpty()) throw Fail("圧縮するものがありません")
+            val t = File(parent, ".fmpart_" + UUID.randomUUID().toString().take(12))
+            tmp = t
+            val items = ArrayList<Pair<File, String>>()
+            for (s in srcs) {
+                val base = s.parentFile ?: continue
+                for (f in s.walkTopDown().onEnter { !isLink(it) }) {
+                    if (job.cancel) throw Cancel()
+                    if (isLink(f) || f == t) continue
+                    val name = f.toRelativeString(base)
+                    if (f.isDirectory) items.add(f to "$name/") else if (f.isFile) items.add(f to name)
+                }
+            }
+            job.total = items.sumOf { if (it.first.isFile) it.first.length() else 0L }
+            checkSpace(job, parent, job.total)
+            java.util.zip.ZipOutputStream(t.outputStream().buffered(256 * 1024)).use { z ->
+                val buf = ByteArray(256 * 1024)
+                for ((f, name) in items) {
+                    if (job.cancel) throw Cancel()
+                    val e = java.util.zip.ZipEntry(name)
+                    e.time = f.lastModified()
+                    z.setLevel(if (f.extension.lowercase() in STORED) 0 else 6)
+                    z.putNextEntry(e)
+                    if (f.isFile) f.inputStream().use { i ->
+                        while (true) {
+                            if (job.cancel) throw Cancel()
+                            val n = i.read(buf)
+                            if (n < 0) break
+                            z.write(buf, 0, n)
+                            job.bytes += n
+                        }
+                    }
+                    z.closeEntry()
+                }
+            }
+            var out = dst
+            var i = 2
+            while (out.exists()) out = File(parent, "${dst.nameWithoutExtension} (${i++}).zip")
+            if (!t.renameTo(out)) throw Fail("zip の名前を付けられませんでした")
+            job.dst = out.absolutePath
+        } catch (e: Cancel) {
+            job.cancelled = true
+        } catch (e: Fail) {
+            job.error = e.message ?: "失敗しました"
+        } catch (e: Throwable) {
+            job.error = "圧縮できませんでした: " + (e.message ?: e.javaClass.simpleName)
+        } finally {
+            tmp?.delete()
             job.done = true
         }
     }

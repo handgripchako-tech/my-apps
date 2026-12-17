@@ -1,30 +1,39 @@
-import 'dart:io';
-
 import 'fs.dart';
 
-const int kMaxFound = 500;
+const int kMaxFound = 300;
 
-/// メインストレージの下を、名前の一部で探す（大文字小文字は区別しない）。
-/// 読めないフォルダは飛ばし、$kMaxFound件で打ち切る
-Future<List<FEntry>> findByName(String query) async {
+/// 打ち切る時間（長く待たせない）
+const Duration kFindTime = Duration(seconds: 30);
+
+bool _match(FEntry e, String q, String kind) =>
+    e.name.toLowerCase().contains(q) && (kind.isEmpty || (!e.isDir && kindOf(e.name) == kind));
+
+/// fs の roots の下を、名前の一部と種類で順に探す（端末・サブ機）。
+/// onFound には見つかるたびに、そこまでの結果を渡す。戻り値は途中で打ち切ったか。
+/// いちばん上のフォルダが読めないときは例外
+Future<bool> walkFind(Fs fs, List<String> roots, String query, String kind,
+    {required void Function(List<FEntry> found) onFound, required bool Function() stop}) async {
   final q = query.toLowerCase();
   final out = <FEntry>[];
-  final queue = <String>[Cfg.root];
-  for (var i = 0; i < queue.length && out.length < kMaxFound; i++) {
+  final queue = <String>[...roots];
+  final clock = Stopwatch()..start();
+  var shown = 0;
+  for (var i = 0; i < queue.length; i++) {
+    if (stop()) return true;
+    if (out.length >= kMaxFound || clock.elapsed > kFindTime) return true;
     try {
-      await for (final e in Directory(queue[i]).list(followLinks: false)) {
-        final name = e.path.substring(e.path.lastIndexOf('/') + 1);
-        if (!Cfg.showHidden && name.startsWith('.')) continue;
-        final isDir = e is Directory;
-        if (isDir) queue.add(e.path);
-        if (!name.toLowerCase().contains(q)) continue;
-        try {
-          final s = await e.stat();
-          out.add(FEntry(name, e.path, isDir, isDir ? 0 : s.size, s.modified.millisecondsSinceEpoch));
-        } catch (_) {}
-        if (out.length >= kMaxFound) break;
+      for (final e in await fs.list(queue[i])) {
+        if (!Cfg.showHidden && e.name.startsWith('.')) continue;
+        if (e.isDir) queue.add(e.path);
+        if (_match(e, q, kind) && out.length < kMaxFound) out.add(e);
       }
-    } catch (_) {}
+    } catch (_) {
+      if (i < roots.length) rethrow;
+    }
+    if (out.length != shown) {
+      shown = out.length;
+      onFound(List<FEntry>.of(out));
+    }
   }
-  return out;
+  return false;
 }

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-// ---- PC-98 風の配色（ストア・音楽プレーヤーと同じ） ----
+// ---- ターミナル風の配色（音楽プレーヤーと同じ） ----
 const String kMono = 'DotGothic16';
 const Color kBg = Color(0xFF000000);
 const Color kLine = Color(0xFFC8C8C8);
@@ -14,18 +14,21 @@ const Color kBtn = Color(0xFFB4B4B4);
 const Color kTxt = Color(0xFFF2F2F2);
 const Color kMut = Color(0xFF9A9A9A);
 const Color kSel = Color(0xFF16305A);
+const Color kRule = Color(0xFF4A4A4A); // 細い区切り線
+const Color kDirBlue = Color(0xFF5FA8FF); // ls のディレクトリ色
+const Color kPrompt = Color(0xFF2FBF2F); // プロンプトの緑
 
-/// 平らな枠（PC-98 の画面のように、立体にしない）
-BoxDecoration bevel({Color? fill, bool pressed = false, Color color = kLine}) {
+/// 細い枠
+BoxDecoration bevel({Color? fill, bool pressed = false, Color color = kRule}) {
   return BoxDecoration(
     color: fill,
-    border: Border.all(color: pressed ? kCyan : color, width: 2),
+    border: Border.all(color: pressed ? kPrompt : color, width: 1),
   );
 }
 
-/// 二重線の枠（PC-98 のウィンドウ風）
+/// 細い1本線の枠
 class Frame98 extends StatelessWidget {
-  const Frame98({super.key, required this.child, this.color = kLine, this.fill, this.padding = const EdgeInsets.all(8)});
+  const Frame98({super.key, required this.child, this.color = kRule, this.fill, this.padding = const EdgeInsets.all(8)});
   final Widget child;
   final Color color;
   final Color? fill;
@@ -33,18 +36,14 @@ class Frame98 extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(color: fill, border: Border.all(color: color, width: 2)),
-      child: Container(
-        padding: padding,
-        decoration: BoxDecoration(border: Border.all(color: color, width: 1)),
-        child: child,
-      ),
+      padding: padding,
+      decoration: BoxDecoration(color: fill, border: Border.all(color: color, width: 1)),
+      child: child,
     );
   }
 }
 
-/// PC-98 風のボタン。枠と文字は色つき、押している間は色を反転する。高さは 44 以上
+/// ターミナル風の [ ボタン ]。押している間は反転する。高さは 44 以上
 /// bg は「色の指定」（kBtn のままなら白）
 class PcBtn extends StatefulWidget {
   const PcBtn(this.label,
@@ -74,14 +73,15 @@ class _PcBtnState extends State<PcBtn> {
       child: Container(
         width: widget.width,
         constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: _down ? accent : kBg, border: Border.all(color: accent, width: 2)),
-        child: Text(widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-                color: _down ? kBg : accent, fontSize: widget.fontSize, fontWeight: FontWeight.bold, fontFamily: kMono)),
+        color: _down ? accent : kBg,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(widget.label.length <= 2 && widget.width != null ? widget.label : '[${widget.label}]',
+              maxLines: 1,
+              style: TextStyle(color: _down ? kBg : accent, fontSize: widget.fontSize + 1, fontFamily: kMono)),
+        ),
       ),
     );
   }
@@ -112,31 +112,32 @@ class BlockBar extends StatelessWidget {
   }
 }
 
-/// 画面上のタイトルバー（シアン地に黒文字）
+/// 画面上のタイトルバー（ターミナルのプロンプト風）
 class PcBar extends StatelessWidget {
-  const PcBar({super.key, required this.title, this.leading, this.actions = const <Widget>[], this.sub});
+  const PcBar({super.key, required this.title, this.leading, this.actions = const <Widget>[], this.sub, this.height = 52});
   final Widget title;
   final Widget? leading;
   final List<Widget> actions;
   final Widget? sub;
+  final double height;
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: kCyan,
+      decoration: const BoxDecoration(color: kBg, border: Border(bottom: BorderSide(color: kRule, width: 1))),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            height: 52,
+            height: height,
             child: Row(
               children: [
                 leading ?? const SizedBox(width: 12),
-                Expanded(child: DefaultTextStyle(
-                  style: const TextStyle(
-                      color: Colors.black, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: kMono),
+                Expanded(
+                    child: DefaultTextStyle(
+                  style: const TextStyle(color: kPrompt, fontSize: 17, fontFamily: kMono),
                   overflow: TextOverflow.ellipsis,
                   maxLines: 1,
-                  child: title,
+                  child: Row(children: [const Text('\$ '), Flexible(child: title)]),
                 )),
                 ...actions,
               ],
@@ -150,7 +151,7 @@ class PcBar extends StatelessWidget {
 }
 
 class BarIcon extends StatelessWidget {
-  const BarIcon(this.icon, {super.key, this.onTap, this.color = Colors.black});
+  const BarIcon(this.icon, {super.key, this.onTap, this.color = kTxt});
   final String icon;
   final VoidCallback? onTap;
   final Color color;
@@ -175,7 +176,7 @@ class BarLabel extends StatelessWidget {
       child: SizedBox(
         width: 48,
         height: 52,
-        child: Center(child: Text(label, style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.bold))),
+        child: Center(child: Text(label, style: const TextStyle(color: kTxt, fontSize: 20))),
       ),
     );
   }
@@ -389,9 +390,9 @@ Widget pcDialog(BuildContext c, String title, Widget body, List<Widget> actions)
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            color: kCyan,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Text(title, style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kRule, width: 1))),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Text('\$ $title', style: const TextStyle(color: kPrompt, fontSize: 16)),
           ),
           const SizedBox(height: 12),
           Flexible(child: SingleChildScrollView(child: body)),

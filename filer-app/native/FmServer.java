@@ -2,6 +2,7 @@ package com.chako.filer_app;
 
 import java.io.*;
 import java.net.*;
+import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
@@ -32,6 +33,17 @@ public class FmServer {
         void busy();
 
         void idle();
+    }
+
+    /** 画像・動画の小さな絵（JPEG）。作れないものは null */
+    public interface Thumbs {
+        byte[] make(File f);
+    }
+
+    private Thumbs thumbs;
+
+    public void setThumbs(Thumbs t) {
+        thumbs = t;
     }
 
     public void setPower(Power p) {
@@ -178,12 +190,16 @@ public class FmServer {
         checkKey(head.get("x-fm-key"));
         int qm = target.indexOf('?');
         String route = qm < 0 ? target : target.substring(0, qm);
-        String path = "";
+        String path = "", tag = "";
+        long offset = 0;
         if (qm >= 0) {
             for (String kv : target.substring(qm + 1).split("&")) {
                 if (kv.startsWith("path=")) path = URLDecoder.decode(kv.substring(5), "UTF-8");
+                else if (kv.startsWith("tag=")) tag = kv.substring(4);
+                else if (kv.startsWith("offset=")) offset = Long.parseLong(kv.substring(7));
             }
         }
+        if (!tag.isEmpty() && !tag.matches("[0-9a-f]{8,40}")) throw new Fail(400, "リクエストが正しくありません");
         long len = head.containsKey("content-length") ? Long.parseLong(head.get("content-length")) : -1;
 
         if (method.equals("GET") && route.equals("/fm/roots")) {
@@ -206,23 +222,52 @@ public class FmServer {
             File f = check(path, true);
             if (!f.isFile()) throw new Fail(404, "ファイルではありません");
             long size = f.length();
-            try (InputStream src = new FileInputStream(f)) {
-                head(out, 200, "application/octet-stream", size);
-                copy(src, out, size);
+            long from = 0;
+            String range = head.get("range");
+            if (range != null && range.matches("bytes=\\d{1,18}-")) {
+                from = Long.parseLong(range.substring(6, range.length() - 1));
+                if (from >= size) throw new Fail(416, "続きがありません");
             }
+            try (RandomAccessFile src = new RandomAccessFile(f, "r")) {
+                src.seek(from);
+                head(out, from > 0 ? 206 : 200, "application/octet-stream", size - from);
+                copy(Channels.newInputStream(src.getChannel()), out, size - from);
+            }
+        } else if (method.equals("GET") && route.equals("/fm/thumb")) {
+            File f = check(path, true);
+            byte[] pic = thumbs != null && f.isFile() ? thumbs.make(f) : null;
+            if (pic == null) throw new Fail(404, "サムネイルはありません");
+            head(out, 200, "image/jpeg", pic.length);
+            out.write(pic);
+        } else if (method.equals("GET") && route.equals("/fm/part")) {
+            File f = check(path, false);
+            if (tag.isEmpty()) throw new Fail(400, "リクエストが正しくありません");
+            File part = new File(f.getParentFile(), ".fm_" + tag + ".fmpart");
+            json(out, 200, "{\"size\":" + part.length() + "}");
         } else if (method.equals("PUT") && route.equals("/fm/upload")) {
             File f = check(path, false);
             if (f.exists()) throw new Fail(409, "同じ名前がすでにあります");
             if (!f.getParentFile().isDirectory()) throw new Fail(404, "置き先のフォルダがありません");
             if (len < 0) throw new Fail(411, "大きさが分かりません");
-            File tmp = File.createTempFile(".fm", ".fmpart", f.getParentFile());
-            try {
-                try (OutputStream w = new FileOutputStream(tmp)) {
+            if (!tag.isEmpty()) {
+                // 切れても残しておき、次は続き（offset）から受け取る
+                File part = new File(f.getParentFile(), ".fm_" + tag + ".fmpart");
+                if (offset < 0 || (offset > 0 && offset != part.length())) throw new Fail(409, "途中から続けられませんでした。もう一度試してください");
+                try (OutputStream w = new FileOutputStream(part, offset > 0)) {
                     copy(in, w, len);
                 }
-                if (!tmp.renameTo(f)) throw new IOException("保存できません");
-            } finally {
-                if (tmp.exists()) tmp.delete();
+                if (f.exists()) throw new Fail(409, "同じ名前がすでにあります");
+                if (!part.renameTo(f)) throw new IOException("保存できません");
+            } else {
+                File tmp = File.createTempFile(".fm", ".fmpart", f.getParentFile());
+                try {
+                    try (OutputStream w = new FileOutputStream(tmp)) {
+                        copy(in, w, len);
+                    }
+                    if (!tmp.renameTo(f)) throw new IOException("保存できません");
+                } finally {
+                    if (tmp.exists()) tmp.delete();
+                }
             }
             ok(out);
         } else if (method.equals("POST")) {
@@ -278,6 +323,12 @@ public class FmServer {
                 List<File> files = new ArrayList<>();
                 for (Object p : (List<?>) o) files.add(notRoot(check(String.valueOf(p), true))); // 先に全部検査する
                 for (File f : files) deleteTree(f);
+                break;
+            }
+            case "/fm/part_drop": {
+                File f = check(str(j, "path"), false);
+                String tag = str(j, "tag");
+                if (tag.matches("[0-9a-f]{8,40}")) new File(f.getParentFile(), ".fm_" + tag + ".fmpart").delete();
                 break;
             }
             default:
