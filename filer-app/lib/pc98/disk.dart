@@ -401,6 +401,12 @@ class DirEntry {
       {this.entryOff = -1, this.parent = 0});
 }
 
+class _Own {
+  final int prev; // 前のクラスタ（-1 なら、エントリが直接指す先頭）
+  final DirEntry entry;
+  const _Own(this.prev, this.entry);
+}
+
 class Fat {
   final ByteSource src;
   final int start;
@@ -890,9 +896,54 @@ class Fat {
 
   static const List<String> systemNames = ['IO.SYS', 'MSDOS.SYS', 'COMMAND.COM'];
 
+  /// 使用中のクラスタ → 持ち主（どのエントリの、前のクラスタはどれか）
+  Map<int, _Own> _owners() {
+    final map = <int, _Own>{};
+    final seenDirs = <int>{};
+    void walk(int dir, int depth) {
+      if (depth > 40) return;
+      for (final e in list(dir)) {
+        if (e.cluster < 2) continue;
+        final ch = chain(e.cluster);
+        for (var i = 0; i < ch.length; i++) {
+          map[ch[i]] = _Own(i == 0 ? -1 : ch[i - 1], e);
+        }
+        if (e.isDir && seenDirs.add(e.cluster)) walk(e.cluster, depth + 1);
+      }
+    }
+
+    walk(0, 0);
+    return map;
+  }
+
+  static Uint8List _w16(int v) => Uint8List.fromList([v & 0xFF, (v >> 8) & 0xFF]);
+
+  /// クラスタ c の中身を空きクラスタ f へ移し、持ち主の指す先も直す
+  void _moveCluster(int c, int f, _Own own) {
+    src.write(dataOffset + (f - 2) * clusterBytes, readCluster(c));
+    _setNext(f, next(c));
+    if (own.prev >= 0) {
+      _setNext(own.prev, f);
+    } else {
+      src.write(own.entry.entryOff + 26, _w16(f));
+    }
+    _setNext(c, 0);
+    if (own.prev < 0 && own.entry.isDir) {
+      // フォルダの先頭が動いたので、自分の「.」と、中のフォルダの「..」を直す
+      final base = dataOffset + (f - 2) * clusterBytes;
+      if (src.read(base, 1)[0] == 0x2E) src.write(base + 26, _w16(f));
+      for (final k in list(f)) {
+        if (!k.isDir || k.cluster < 2) continue;
+        final kb = dataOffset + (k.cluster - 2) * clusterBytes + 32;
+        final dd = src.read(kb, 2);
+        if (dd[0] == 0x2E && dd[1] == 0x2E) src.write(kb + 26, _w16(f));
+      }
+    }
+  }
+
   /// [from]（システムの入ったディスク）の起動セクタとシステムファイルを、このディスクへ移す。
-  /// IO.SYS・MSDOS.SYS はルートの先頭2つ・連続した場所に置く（もとの先頭2つは後ろへ退避）。
-  /// 戻り値は、移したものの説明。
+  /// IO.SYS・MSDOS.SYS は、ルートの先頭2つ・データ領域の先頭から続けて置く
+  /// （先頭にあったファイルは、空きへ引っ越す）。戻り値は、移したものの説明。
   String installSystem(Fat from) {
     if (from.bps != bps) throw const FormatException('セクタの大きさが違うディスクには移せません');
     final names = [for (final n in systemNames) make83(n)!];
@@ -944,12 +995,16 @@ class Fat {
     }
 
     final oldOffs = <int>[];
-    final oldClusters = <int>[];
+    final oldSet = <int>{};
+    final oldHeads = <int>[];
     for (var i = 0; i < rootEntries; i++) {
       if (!isOldSys(i)) continue;
       oldOffs.add(rootOffset + i * 32);
       final c = _u16(root, i * 32 + 26);
-      if (c >= 2) oldClusters.add(c);
+      if (c >= 2) {
+        oldHeads.add(c);
+        oldSet.addAll(chain(c));
+      }
     }
     var otherIn01 = 0;
     for (var i = 0; i < 2 && i < rootEntries; i++) {
@@ -963,34 +1018,70 @@ class Fat {
       throw const FormatException('ルートディレクトリに空きがありません（ファイル数の上限）');
     }
 
-    _tx(() {
-      // --- FAT の上で場所を決める（ここで失敗しても、ディスクの中身は変わらない）
-      for (final c in oldClusters) {
-        _freeChain(c);
-      }
-      int count(Uint8List d) => (d.length + clusterBytes - 1) ~/ clusterBytes;
-      final cl = <List<int>>[];
-      for (var i = 0; i < 2; i++) {
-        final n = count(data[i]);
-        final first = n == 0 ? 0 : _allocRun(n);
-        final run = <int>[for (var k = 0; k < n; k++) first + k];
-        _link(run);
-        cl.add(run);
-      }
-      final nc = count(data[2]);
-      final rest = nc == 0 ? <int>[] : _alloc(nc);
-      _link(rest);
-      cl.add(rest);
+    int count(Uint8List d) => (d.length + clusterBytes - 1) ~/ clusterBytes;
+    final nIO = count(data[0]), nMS = count(data[1]), nCmd = count(data[2]);
+    final rEnd = 2 + nIO + nMS; // データ領域の先頭 [2, rEnd) をシステムに使う
+    if (rEnd > clusters + 2) throw const FormatException('ディスクが小さくて、システムが入りません');
+    // 空きの見込み: 先頭の領域に居座っているものの引っ越し先と COMMAND.COM の分が、外側に要る
+    var blockers = 0;
+    for (var c = 2; c < rEnd; c++) {
+      if (next(c) != 0 && !oldSet.contains(c)) blockers++;
+    }
+    var outsideFree = 0;
+    for (var c = rEnd; c < clusters + 2; c++) {
+      if (next(c) == 0 || oldSet.contains(c)) outsideFree++;
+    }
+    if (outsideFree < blockers + nCmd) {
+      throw const FormatException('ディスクの空きが足りません（システムと、引っ越すファイルの分が要ります）');
+    }
+    final bad = bits == 12 ? 0xFF7 : 0xFFF7;
 
-      // --- ここから書き込み
+    try {
+      // --- 古いシステムを消す
       for (final o in oldOffs) {
         src.write(o, Uint8List.fromList([0xE5]));
       }
+      for (final c in oldHeads) {
+        _freeChain(c);
+      }
+      // --- 先頭の領域を空ける（居座っているものを、後ろの空きへ引っ越す）
+      for (var guard = 0; guard < rEnd + 8; guard++) {
+        int hit = -1;
+        for (var c = 2; c < rEnd; c++) {
+          if (next(c) != 0) {
+            hit = c;
+            break;
+          }
+        }
+        if (hit < 0) break;
+        if (next(hit) == bad) throw const FormatException('先頭の領域に不良クラスタがあります');
+        final own = _owners()[hit];
+        if (own == null) throw const FormatException('先頭の領域に、持ち主の分からないデータがあり移せません');
+        var f = -1;
+        for (var x = rEnd; x < clusters + 2; x++) {
+          if (next(x) == 0) {
+            f = x;
+            break;
+          }
+        }
+        if (f < 0) throw const FormatException('ディスクの空きが足りません');
+        _moveCluster(hit, f, own);
+      }
+      for (var c = 2; c < rEnd; c++) {
+        if (next(c) != 0) throw const FormatException('先頭の領域を空けられませんでした');
+      }
+      // --- 置く場所を FAT につなぐ
+      final ioCl = <int>[for (var k = 0; k < nIO; k++) 2 + k];
+      final msCl = <int>[for (var k = 0; k < nMS; k++) 2 + nIO + k];
+      _link(ioCl);
+      _link(msCl);
+      final cmdCl = nCmd == 0 ? <int>[] : _alloc(nCmd);
+      _link(cmdCl);
+      // --- ルートの先頭2つを空ける（居たファイルは後ろへ）
       for (var i = 0; i < 2; i++) {
         final o = rootOffset + i * 32;
         final b = src.read(o, 1)[0];
         if (b == 0x00 || b == 0xE5) continue;
-        // 先頭2つにいたほかのファイルは、後ろの空きへ移す
         var j = 2;
         for (; j < rootEntries; j++) {
           final bj = src.read(rootOffset + j * 32, 1)[0];
@@ -1000,17 +1091,23 @@ class Fat {
         src.write(rootOffset + j * 32, src.read(o, 32));
         src.write(o, Uint8List.fromList([0xE5]));
       }
-      for (var i = 0; i < 2; i++) {
-        _fill(cl[i], data[i]);
-        src.write(rootOffset + i * 32,
-            _mkEntry(names[i], srcEnt[i].attr, cl[i].isEmpty ? 0 : cl[i].first, data[i].length));
-      }
-      _fill(cl[2], data[2]);
+      // --- 書く
+      _fill(ioCl, data[0]);
+      _fill(msCl, data[1]);
+      _fill(cmdCl, data[2]);
+      src.write(rootOffset, _mkEntry(names[0], srcEnt[0].attr, ioCl.first, data[0].length));
+      src.write(rootOffset + 32, _mkEntry(names[1], srcEnt[1].attr, msCl.first, data[1].length));
       src.write(_freeSlot(0),
-          _mkEntry(names[2], srcEnt[2].attr, cl[2].isEmpty ? 0 : cl[2].first, data[2].length));
+          _mkEntry(names[2], srcEnt[2].attr, cmdCl.isEmpty ? 0 : cmdCl.first, data[2].length));
       src.write(start, boot);
-    });
-    return 'IO.SYS ${data[0].length} B / MSDOS.SYS ${data[1].length} B / COMMAND.COM ${data[2].length} B と、起動セクタ';
+      _flushFat();
+    } catch (_) {
+      // 途中でも、ディスクの中身と FAT がちぐはぐにならないようにそろえておく
+      _flushFat();
+      rethrow;
+    }
+    return 'IO.SYS ${data[0].length} B / MSDOS.SYS ${data[1].length} B / COMMAND.COM ${data[2].length} B と、起動セクタ'
+        '（IO.SYS はデータ領域の先頭 クラスタ2 から）';
   }
 
   int freeClusters() {

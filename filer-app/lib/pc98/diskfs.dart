@@ -183,6 +183,8 @@ class DiskFs extends Fs {
       if (vols.length > 1) b.writeln('【${_volNames[i]}】');
       b.writeln('FAT${f.bits} / ${fmtSize(f.totalBytes)} / 空き ${fmtSize(f.freeClusters() * f.clusterBytes)}');
       if (f.label.isNotEmpty) b.writeln('ラベル: ${f.label}');
+      final head = f.list(0).take(3).map((e) => '${e.name}(cl ${e.cluster})').join(' ');
+      if (head.isNotEmpty) b.writeln('ルート先頭: $head');
     }
     if (!editable) b.writeln('\n取り出し専用（編集できない種類か、サーバー上のイメージです）');
     return b.toString().trimRight();
