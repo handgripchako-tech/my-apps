@@ -210,6 +210,7 @@ String mimeOf(String name) {
 
 // ---------- 場所（端末 / サーバー）の共通の形 ----------
 abstract class Fs {
+  bool get isDisk => false; // PC-98 ディスクイメージの中
   bool get isServer; // 通信ごしの場所（サーバー・サブ機）
   String get id; // L=この端末 S=サーバー B=サブ機
   String get label;

@@ -21,7 +21,7 @@ Future<Object?> _native(FEntry e) {
 /// 画像・動画の中身の絵。作れないときは fallback
 Widget thumbImage(Fs fs, FEntry e, {required Widget fallback, BoxFit fit = BoxFit.cover, int cache = 260}) {
   Widget fail(BuildContext c, Object err, StackTrace? st) => fallback;
-  if (!hasThumb(e)) return fallback;
+  if (!hasThumb(e) || fs.isDisk) return fallback;
   if (fs is ServerFs) {
     return Image.network(fs.thumbUrl(e),
         headers: fs.headers, fit: fit, cacheWidth: cache, gaplessPlayback: true, errorBuilder: fail);

@@ -10,6 +10,11 @@ import 'hot.dart';
 import 'jobs.dart';
 import 'launch.dart';
 import 'ops.dart';
+import 'pc98/archive.dart' show openArchive;
+import 'pc98/archive_page.dart' show ArchivePage;
+import 'pc98/diskfs.dart';
+import 'pc98/pmd_page.dart' show PmdPage;
+import 'pc98/preview.dart' show PreviewPage;
 import 'thumbs.dart';
 import 'ui.dart';
 import 'viewers.dart';
@@ -22,6 +27,7 @@ class _Ic {
 
 _Ic iconFor(FEntry e) {
   if (e.isDir) return const _Ic('folder', kYellow);
+  if (isDiskName(e.name)) return const _Ic('sd_storage', kCyan);
   switch (kindOf(e.name)) {
     case 'image':
       return const _Ic('image', kMagenta);
@@ -70,6 +76,7 @@ class BrowserPage extends StatefulWidget {
     this.mark,
     this.markSerial = 0,
     this.target,
+    this.onOpenDisk,
   });
   final Fs fs;
   final String title;
@@ -88,6 +95,7 @@ class BrowserPage extends StatefulWidget {
   final String? mark; // 開いたら色を付けて見せるもののパス
   final int markSerial; // 同じタブでもう一度見せるときに増える
   final SendTarget? Function()? target; // 分割の反対側のフォルダ
+  final void Function(Fs fs, String title)? onOpenDisk; // ディスクイメージの中を新しいタブで開く
   @override
   State<BrowserPage> createState() => _BrowserPageState();
 }
@@ -347,9 +355,18 @@ class _BrowserPageState extends State<BrowserPage> {
       await _give([e]);
       return;
     }
+    final here = fs;
+    if (here is DiskFs) {
+      await _openInDisk(here, e, shown);
+      return;
+    }
+    if (isDiskName(e.name)) {
+      await _openDisk(e);
+      return;
+    }
     final k = kindOf(e.name);
     // 画像・動画は、1回目でプレビュー欄に出し、2回目で開く
-    if (Cfg.preview && !widget.compact && hasThumb(e) && _peek?.path != e.path) {
+    if (Cfg.preview && !widget.compact && hasThumb(e) && !fs.isDisk && _peek?.path != e.path) {
       setState(() => _peek = e);
       return;
     }
@@ -382,6 +399,101 @@ class _BrowserPageState extends State<BrowserPage> {
     }
     if (f is ServerFs && f is! ShareFs && k == 'video' && await _stream(f, e)) return;
     await _openExternal(e);
+  }
+
+  /// ディスクイメージの中のファイルを開く（圧縮ファイルは中身の一覧、画像は表示、そのほかはテキスト/HEX）
+  Future<void> _openInDisk(DiskFs d, FEntry e, List<FEntry> shown) async {
+    try {
+      if (kindOf(e.name) == 'image') {
+        final imgs = shown.where((x) => !x.isDir && kindOf(x.name) == 'image').toList();
+        final i = imgs.indexWhere((x) => x.path == e.path);
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => ImageViewerPage(fs: d, items: imgs, index: i < 0 ? 0 : i)),
+        );
+        return;
+      }
+      final data = d.readFile(e.path);
+      final arc = openArchive(data);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+            builder: (_) => arc != null ? ArchivePage(name: e.name, bytes: data, arc: arc) : PreviewPage(name: e.name, bytes: data)),
+      );
+    } catch (err) {
+      if (mounted) pcToast(context, '開けませんでした: ${_msg(err)}');
+    }
+  }
+
+  /// ディスクイメージ（hdi・fdi など）を、フォルダのように新しいタブで開く
+  Future<void> _openDisk(FEntry e) async {
+    final f = fs;
+    var path = e.path;
+    var editable = true;
+    if (f is ServerFs) {
+      // サーバーのものは、端末に落としてから開く（編集はできない）
+      if (e.size >= 100 * 1024 * 1024) {
+        final ok = await pcConfirm(context, '大きなファイル', '${e.name}\n${fmtSize(e.size)} あります。端末に落としてから開きます。続けますか？', ok: '続ける');
+        if (!ok || !mounted) return;
+      }
+      final tmp = '${Directory.systemTemp.path}/fm_open_disk_${DateTime.now().microsecondsSinceEpoch}_${e.name}';
+      final got = await _busy('${f.label}から取得中', (p) async {
+        p.text = e.name;
+        p.update();
+        await _fetch(f, p, e, tmp);
+        if (p.cancel) throw FsError('中止しました');
+      }, cancelable: true);
+      if (!got || !mounted) return;
+      path = tmp;
+      editable = false;
+    }
+    DiskFs? opened;
+    final ok = await _busy('ディスクを開いています', (p) async {
+      p.text = e.name;
+      p.update();
+      opened = await DiskFs.open(path, title: e.name, editable: editable);
+    });
+    final d = opened;
+    if (!ok || d == null || !mounted) return;
+    final cb = widget.onOpenDisk;
+    if (cb != null) {
+      cb(d, e.name);
+    } else {
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (_) => BrowserPage(fs: d, title: e.name, startPath: '/', rootPath: '/')),
+      );
+    }
+  }
+
+  Future<void> _saveDisk() async {
+    final d = fs;
+    if (d is! DiskFs) return;
+    final ok = await _busy('ディスクを保存中', (p) async {
+      p.text = d.title;
+      p.update();
+      await d.save();
+    });
+    if (ok && mounted) {
+      pcToast(context, '保存しました: ${d.title}');
+      _markChanged();
+      setState(() {});
+    }
+  }
+
+  Future<void> _diskInfo() async {
+    final d = fs;
+    if (d is DiskFs) await pcAlert(context, 'ディスクの情報', d.info());
+  }
+
+  void _diskPmd() {
+    final d = fs;
+    if (d is! DiskFs) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => PmdPage(disk: d.disk, vols: d.vols, baseName: d.baseName)),
+    );
   }
 
   /// サーバーの動画は、落とさずにそのまま再生する。渡せなければ false
@@ -472,6 +584,16 @@ class _BrowserPageState extends State<BrowserPage> {
     }
     var paths = [for (final e in items) e.path];
     final f = fs;
+    if (f is DiskFs) {
+      final dir = Directory.systemTemp.createTempSync('fm_pick');
+      paths = [];
+      for (var i = 0; i < items.length; i++) {
+        Directory('${dir.path}/$i').createSync();
+        final out = '${dir.path}/$i/${items[i].name}';
+        File(out).writeAsBytesSync(f.readFile(items[i].path), flush: true);
+        paths.add(out);
+      }
+    }
     if (f is ServerFs) {
       final dir = Directory.systemTemp.createTempSync('fm_pick');
       paths = [for (var i = 0; i < items.length; i++) '${dir.path}/$i/${items[i].name}'];
@@ -685,6 +807,19 @@ class _BrowserPageState extends State<BrowserPage> {
       return;
     }
     try {
+      final d = fs;
+      if (d is DiskFs) {
+        final dir = Directory.systemTemp.createTempSync('fm_open_share');
+        final out = <String>[];
+        for (final e in _selected()) {
+          if (e.isDir) continue;
+          final f = '${dir.path}/${e.name}';
+          File(f).writeAsBytesSync(d.readFile(e.path), flush: true);
+          out.add(f);
+        }
+        await channel.invokeMethod('share', {'paths': out});
+        return;
+      }
       await channel.invokeMethod('share', {'paths': files});
     } catch (err) {
       if (mounted) pcToast(context, '共有できませんでした: $err');
@@ -762,9 +897,12 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _more() async {
     final items = <MapEntry<String, String>>[];
-    if (!fs.isServer) items.add(const MapEntry('共有', 'share'));
-    if (fs.isServer) items.add(const MapEntry('端末の Download へ保存', 'save'));
     final picked = _selected();
+    if (!fs.isServer) items.add(const MapEntry('共有', 'share'));
+    if (fs.isServer || fs.isDisk) items.add(const MapEntry('端末の Download へ保存', 'save'));
+    if (!fs.isDisk && picked.length == 1 && !picked.first.isDir && (isDiskName(picked.first.name) || maybeDiskName(picked.first.name))) {
+      items.add(const MapEntry('ディスクとして開く', 'disk'));
+    }
     if (canExtractOn(fs) && picked.isNotEmpty && picked.every(canExtract)) items.add(const MapEntry('解凍する', 'extract'));
     if (fs.id == 'S' && _cur == kHotAiIn) items.add(const MapEntry('解析の指示を出し直す', 'memo'));
     if (canExtractOn(fs) && picked.isNotEmpty && !_flat && !(fs.isServer && _cur.isEmpty)) {
@@ -775,6 +913,10 @@ class _BrowserPageState extends State<BrowserPage> {
     if (r == 'share') await _share();
     if (r == 'save') await _saveToDevice();
     if (r == 'info') await _info();
+    if (r == 'disk' && picked.length == 1) {
+      setState(_sel.clear);
+      await _openDisk(picked.first);
+    }
     final f = fs;
     if (r == 'memo' && f is ServerFs && mounted) {
       final targets = [for (final e in picked) if (!e.name.endsWith('.memo')) e];
@@ -859,7 +1001,15 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _menu() async {
     final items = <MapEntry<String, String>>[];
-    if (!_flat && !(fs.isServer && _cur.isEmpty)) items.add(const MapEntry('新しいフォルダ', 'mkdir'));
+    final dk = fs;
+    if (dk is DiskFs) {
+      if (dk.editable && dk.modified) items.add(const MapEntry('ディスクを保存（未保存の変更あり）', 'dsave'));
+      items.add(const MapEntry('ディスクの情報', 'dinfo'));
+      items.add(const MapEntry('PMDの曲データを探す', 'dpmd'));
+    }
+    if (!_flat && !(fs.isServer && _cur.isEmpty) && !(dk is DiskFs && !dk.editable)) {
+      items.add(const MapEntry('新しいフォルダ', 'mkdir'));
+    }
     if (widget.folders) items.add(MapEntry(_group ? 'フォルダ分けせず全部表示' : 'フォルダごとに表示', 'group'));
     items.add(const MapEntry('並び替え', 'sort'));
     items.add(MapEntry(_grid ? 'リスト表示にする' : 'サムネイル表示にする', 'view'));
@@ -870,6 +1020,15 @@ class _BrowserPageState extends State<BrowserPage> {
     final r = await pcPick<String>(context, 'メニュー', items);
     if (r == null) return;
     switch (r) {
+      case 'dsave':
+        await _saveDisk();
+        break;
+      case 'dinfo':
+        await _diskInfo();
+        break;
+      case 'dpmd':
+        _diskPmd();
+        break;
       case 'mkdir':
         await _mkdir();
         break;
@@ -1175,6 +1334,8 @@ class _BrowserPageState extends State<BrowserPage> {
     Widget b(String t, VoidCallback f, {Color bg = kBtn}) => Expanded(
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: PcBtn(t, onTap: f, bg: bg, fontSize: 13)),
         );
+    final dk = fs;
+    final ro = dk is DiskFs && !dk.editable; // 取り出し専用のディスク
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: const BoxDecoration(color: kBg, border: Border(top: BorderSide(color: kRule, width: 1))),
@@ -1184,14 +1345,14 @@ class _BrowserPageState extends State<BrowserPage> {
           if (widget.target != null)
             Row(children: [
               b('反対側へコピー', () => _send(false), bg: kYellow),
-              b('反対側へ移動', () => _send(true), bg: kYellow),
+              if (!ro) b('反対側へ移動', () => _send(true), bg: kYellow),
             ]),
           Row(
             children: [
               b('コピー', () => _copy(false)),
-              b('移動', () => _copy(true)),
-              b('削除', _delete, bg: kRed),
-              b('名前', _rename),
+              if (!ro) b('移動', () => _copy(true)),
+              if (!ro) b('削除', _delete, bg: kRed),
+              if (!ro) b('名前', _rename),
               b('その他', _more),
             ],
           ),

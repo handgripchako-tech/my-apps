@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'fs.dart';
+import 'pc98/diskfs.dart';
 import 'sjis.dart';
 import 'ui.dart';
 
@@ -56,7 +58,21 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   Widget _img(FEntry e) {
     Widget w;
     final fs = widget.fs;
-    if (fs is ServerFs) {
+    if (fs is DiskFs) {
+      Uint8List? b;
+      try {
+        b = fs.readFile(e.path);
+      } catch (_) {}
+      w = b == null
+          ? const Center(child: Text('表示できません', style: TextStyle(color: kRed, fontSize: 16)))
+          : Image.memory(
+              b,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.none,
+              errorBuilder: (c, err, st) =>
+                  const Center(child: Text('この形式は画像として表示できません', style: TextStyle(color: kRed, fontSize: 16))),
+            );
+    } else if (fs is ServerFs) {
       w = Image.network(
         fs.urlFor(e.path),
         headers: fs.headers,
@@ -141,7 +157,9 @@ class _TextViewerPageState extends State<TextViewerPage> {
     try {
       List<int> bytes;
       final fs = widget.fs;
-      if (fs is ServerFs) {
+      if (fs is DiskFs) {
+        bytes = fs.readFile(widget.entry.path);
+      } else if (fs is ServerFs) {
         final r = await http.get(Uri.parse(fs.urlFor(widget.entry.path)), headers: fs.headers).timeout(const Duration(seconds: 20));
         if (r.statusCode != 200) throw FsError('読み込めません (${r.statusCode})');
         bytes = r.bodyBytes;

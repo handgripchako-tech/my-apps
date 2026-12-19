@@ -11,7 +11,7 @@ const _suffixes = ['.zip', '.cbz', '.rar', '.cbr', '.7z', '.cb7', '.tar', '.tar.
 bool canExtract(FEntry e) => !e.isDir && _suffixes.any((s) => e.name.toLowerCase().endsWith(s));
 
 /// 解凍できる場所か（サブ機の中は非対応）
-bool canExtractOn(Fs fs) => fs is! ShareFs;
+bool canExtractOn(Fs fs) => fs is! ShareFs && !fs.isDisk;
 
 /// 裏の転送の列に入れる。解凍先は、圧縮ファイルと同じ場所の同じ名前のフォルダ
 void extractAll(Fs fs, List<FEntry> items) {

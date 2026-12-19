@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'browser.dart';
 import 'fs.dart';
 import 'ops.dart';
+import 'pc98/diskfs.dart';
 import 'scan.dart';
 import 'ui.dart';
 
@@ -45,6 +46,10 @@ class TabSpec {
   // ピン留めのタブは、中で移動しても固定したフォルダの名前のまま
   String get label {
     if (flat) return title;
+    final disk = fs;
+    if (disk is DiskFs) {
+      return path == '/' || path.isEmpty ? '${disk.modified ? '＊' : ''}${disk.title}' : disk.basename(path);
+    }
     final p = pinned ? pinPath : path;
     if (fs.isServer && p.isEmpty) return fs.label;
     final f = fs;
@@ -59,6 +64,7 @@ class TabSpec {
 
   String get icon {
     if (pinned) return 'push_pin';
+    if (fs.isDisk) return 'sd_storage';
     if (fs.isServer) return fs.id == 'B' ? 'phone' : 'dns';
     return flat ? 'view_list' : 'folder';
   }
@@ -232,7 +238,10 @@ class TabsModel extends ChangeNotifier {
 
   void close(int n) {
     if (n < 0 || n >= tabs.length) return;
-    tabs.removeAt(n);
+    final gone = tabs.removeAt(n);
+    // ディスクイメージは、ほかのタブでも使っていなければメモリから外す
+    final f = gone.fs;
+    if (f is DiskFs && !tabs.any((x) => identical(x.fs, f))) f.release();
     if (n < active) active--;
     if (active >= tabs.length) active = tabs.length - 1;
     if (active < 0) active = 0;
@@ -362,7 +371,7 @@ class _TabsPageState extends State<TabsPage> {
                 ),
                 if (!t.pinned)
                   InkWell(
-                    onTap: () => m.close(i),
+                    onTap: () => _closeTab(i),
                     child: SizedBox(width: 36, height: 40, child: Px('close', size: 18, color: fg)),
                   ),
               ],
@@ -401,6 +410,17 @@ class _TabsPageState extends State<TabsPage> {
     );
   }
 
+  /// タブを閉じる。ディスクイメージに未保存の変更があれば先に聞く
+  Future<void> _closeTab(int i) async {
+    if (i < 0 || i >= m.tabs.length) return;
+    final f = m.tabs[i].fs;
+    if (f is DiskFs && f.modified && !m.tabs.asMap().entries.any((x) => x.key != i && identical(x.value.fs, f))) {
+      final ok = await pcConfirm(context, '保存していません', '「${f.title}」の変更を保存せずに閉じますか？', ok: '捨てて閉じる', danger: true);
+      if (!ok || !mounted) return;
+    }
+    if (i < m.tabs.length) m.close(i);
+  }
+
   /// 分割の反対側にあるフォルダ
   SendTarget? _targetOf(int id) {
     for (final t in m.tabs) {
@@ -428,7 +448,14 @@ class _TabsPageState extends State<TabsPage> {
       embedded: true,
       active: act,
       pinned: t.pinned,
-      onPin: t.flat ? null : () => m.togglePin(t),
+      onPin: t.flat || t.fs.isDisk ? null : () => m.togglePin(t),
+      onOpenDisk: (d, title) {
+        if (m.tabs.length >= kMaxTabs) {
+          pcToast(context, 'タブは$kMaxTabs個までです。どれか閉じてください');
+          return;
+        }
+        m.openPath(d, title, '/', '/');
+      },
       onOpenDir: (e) {
         if (m.tabs.length >= kMaxTabs) {
           pcToast(context, 'タブは$kMaxTabs個までです。どれか閉じてください');

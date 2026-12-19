@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'fs.dart';
+import 'pc98/diskfs.dart';
 
 /// コピー・移動の進み具合（ダイアログが見る）
 class Progress {
@@ -173,6 +176,11 @@ Future<void> transfer(Fs src, Fs dst, List<FEntry> items, String destDir, bool m
     used.add(_key(name));
     // 置く直前の下準備（ホットフォルダの指示など）。上書きのときは元の名前
     await before?.call(old != null ? it.name : name);
+    if (old != null && dst is DiskFs) {
+      // ディスクの中は名前が 8.3 形式に限られるので、仮の名前は使わず、消してから置く
+      await dst.delete([old.path]);
+      old = null;
+    }
     if (old != null) {
       await _replace(src, dst, it, destDir, old, move, p);
     } else {
@@ -299,7 +307,54 @@ Future<void> _across(Fs src, Fs dst, FEntry e, String to, Progress p, [bool resu
   }
 }
 
+/// ディスクイメージ（PC-98）の中身が出入りするときは、いったん全部読んで、置き先へ書く
+Future<void> _sendDisk(Fs src, Fs dst, FEntry e, String to, Progress p) async {
+  final Uint8List data;
+  if (src is DiskFs) {
+    data = src.readFile(e.path);
+  } else if (src is ServerFs) {
+    final tmp = File('${Directory.systemTemp.path}/fm_open_in_${DateTime.now().microsecondsSinceEpoch}');
+    try {
+      await src.download(e.path, tmp.path,
+          cancelled: () => p.cancel, onBytes: (got, want) => _bytes(p, e, '取得中', got, want ?? e.size));
+      if (p.cancel) return;
+      data = await tmp.readAsBytes();
+    } finally {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } catch (_) {}
+    }
+  } else {
+    data = await File(e.path).readAsBytes();
+  }
+  if (dst is DiskFs) {
+    await dst.putFile(to, data);
+  } else if (dst is ServerFs) {
+    final tmp = File('${Directory.systemTemp.path}/fm_open_out_${DateTime.now().microsecondsSinceEpoch}');
+    try {
+      await tmp.writeAsBytes(data, flush: true);
+      await dst.upload(tmp.path, to, cancelled: () => p.cancel, onBytes: (sent, want) => _bytes(p, e, '送信中', sent, want));
+    } finally {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } catch (_) {}
+    }
+  } else {
+    await File(to).writeAsBytes(data, flush: true);
+    // ディスクの中に付いていた日付を残す
+    if (e.mtime > 0) {
+      try {
+        File(to).setLastModifiedSync(DateTime.fromMillisecondsSinceEpoch(e.mtime));
+      } catch (_) {}
+    }
+  }
+}
+
 Future<void> _send(Fs src, Fs dst, FEntry e, String to, Progress p) async {
+  if (src is DiskFs || dst is DiskFs) {
+    await _sendDisk(src, dst, e, to, p);
+    return;
+  }
   final tag = _tag(src, e);
   if (!src.isServer && dst is ServerFs) {
     await dst.upload(e.path, to, tag: tag, cancelled: () => p.cancel, onBytes: (sent, want) {
