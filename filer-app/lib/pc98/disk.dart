@@ -415,6 +415,8 @@ class Fat {
   final int rootOffset, dataOffset;
   final Uint8List fat;
   String label = '';
+  // 起動セクタに BPB が無く、FAT の並びから推測して開いたとき true
+  bool guessed = false;
 
   Fat._(
       this.src,
@@ -470,6 +472,49 @@ class Fat {
     final fatBytes = src.read(start + res * bps, spf * bps);
     return Fat._(src, start, bps, spc, res, nf, rootEnt, spf, total, media,
         rootSectors, clusters, bits, rootOffset, dataOffset, fatBytes);
+  }
+
+  /// 起動セクタに BPB が無いフロッピー（ゲームディスクなど）を、FAT の並びから推測して開く。
+  /// 想定: 予約1セクタ・FAT2本・1セクタ/クラスタ。FAT の大きさと並びが合うものだけ採用。
+  static Fat? tryGuess(ByteSource src, int start, int bps, int totalSectors) {
+    if (!_secSizes.contains(bps)) return null;
+    if (totalSectors < 16 || start + totalSectors * bps > src.length) return null;
+    const res = 1;
+    final f0 = src.read(start + res * bps, bps);
+    final media = f0[0];
+    if ((media & 0xF0) != 0xF0 || f0[1] != 0xFF || f0[2] != 0xFF) return null;
+    for (final spc in [1, 2, 4]) {
+      for (var spf = 1; spf <= 16; spf++) {
+        // 2本目の FAT が1本目と同じ内容か
+        if (res + 2 * spf >= totalSectors) break;
+        final a = src.read(start + res * bps, spf * bps);
+        final b = src.read(start + (res + spf) * bps, spf * bps);
+        var same = true;
+        for (var i = 0; i < a.length; i++) {
+          if (a[i] != b[i]) {
+            same = false;
+            break;
+          }
+        }
+        if (!same) continue;
+        for (final rootEnt in [192, 224, 256, 128, 112, 64, 512]) {
+          final rootSectors = (rootEnt * 32 + bps - 1) ~/ bps;
+          final dataSectors = totalSectors - res - 2 * spf - rootSectors;
+          if (dataSectors < spc) continue;
+          final clusters = dataSectors ~/ spc;
+          if (clusters >= 4085) continue;
+          final need = ((clusters + 2) * 3 + 1) ~/ 2;
+          if ((need + bps - 1) ~/ bps != spf) continue;
+          final rootOffset = start + (res + 2 * spf) * bps;
+          final fat = Fat._(src, start, bps, spc, res, 2, rootEnt, spf,
+              totalSectors, media, rootSectors, clusters, 12, rootOffset,
+              rootOffset + rootSectors * bps, a);
+          fat.guessed = true;
+          return fat;
+        }
+      }
+    }
+    return null;
   }
 
   int next(int c) {
@@ -945,6 +990,9 @@ class Fat {
   /// IO.SYS・MSDOS.SYS は、ルートの先頭2つ・データ領域の先頭から続けて置く
   /// （先頭にあったファイルは、空きへ引っ越す）。戻り値は、移したものの説明。
   String installSystem(Fat from) {
+    if (guessed) {
+      throw const FormatException('このディスクは起動セクタに BPB が無いため、システムは移せません');
+    }
     if (from.bps != bps) throw const FormatException('セクタの大きさが違うディスクには移せません');
     final names = [for (final n in systemNames) make83(n)!];
     final srcEnt = <DirEntry>[];
@@ -1152,7 +1200,8 @@ List<Volume> findVolumes(Disk disk) {
     }
     return out;
   }
-  final fat = Fat.tryParse(disk.src, 0);
+  var fat = Fat.tryParse(disk.src, 0);
+  fat ??= Fat.tryGuess(disk.src, 0, ss, disk.src.length ~/ ss);
   if (fat != null) out.add(Volume('ボリューム', fat));
   return out;
 }
