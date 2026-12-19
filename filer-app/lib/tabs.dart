@@ -345,7 +345,7 @@ class _TabsPageState extends State<TabsPage> {
     final on = i == m.active;
     final fg = on ? kPrompt : kMut;
     return Padding(
-      padding: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.only(right: 8),
       child: Material(
         color: kBg,
         child: InkWell(
@@ -354,8 +354,8 @@ class _TabsPageState extends State<TabsPage> {
             m.touch();
           },
           child: Container(
-            constraints: const BoxConstraints(maxWidth: 170, minWidth: 64),
-            padding: EdgeInsets.only(left: 8, right: t.pinned ? 8 : 0),
+            constraints: BoxConstraints(maxWidth: on ? 340 : 220, minWidth: 96),
+            padding: EdgeInsets.only(left: 12, right: t.pinned ? 12 : 0),
             decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: on ? kPrompt : Colors.transparent, width: 3))),
             child: Row(
@@ -367,12 +367,12 @@ class _TabsPageState extends State<TabsPage> {
                   child: Text(t.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: fg, fontSize: 14, fontWeight: FontWeight.bold)),
+                      style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.bold)),
                 ),
                 if (!t.pinned)
                   InkWell(
                     onTap: () => _closeTab(i),
-                    child: SizedBox(width: 36, height: 40, child: Px('close', size: 18, color: fg)),
+                    child: SizedBox(width: 44, height: 48, child: Px('close', size: 18, color: fg)),
                   ),
               ],
             ),
@@ -384,7 +384,7 @@ class _TabsPageState extends State<TabsPage> {
 
   Widget _strip() {
     return Container(
-      height: 52,
+      height: 60,
       decoration: const BoxDecoration(color: kBg, border: Border(bottom: BorderSide(color: kLine, width: 2))),
       padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
       child: Row(
