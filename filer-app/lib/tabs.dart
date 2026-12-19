@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -39,6 +40,7 @@ class TabSpec {
   bool pinned;
   String pinPath;
   String? mark; // 色を付けて見せるもの
+  int parent = 0; // このタブを開いたタブの id（ツリー表示用。0 は親なし）
   int markSerial = 0;
 
   bool get flat => loader != null;
@@ -182,14 +184,14 @@ class TabsModel extends ChangeNotifier {
   }
 
   /// フォルダを開く（同じ場所のタブがあればそれに切り替える）
-  void openPath(Fs fs, String title, String path, String root) {
+  void openPath(Fs fs, String title, String path, String root, {int parent = 0}) {
     final k = '${fs.id}:$path';
     var n = _indexOf((t) => !t.flat && identical(t.fs, fs) && (t.key == k || (t.pinned && t.pinPath == path)));
     if (n < 0) {
       if (tabs.length >= kMaxTabs) {
         n = active.clamp(0, tabs.length - 1);
       } else {
-        tabs.add(TabSpec(id: _nid++, fs: fs, title: title, path: path, root: root, key: k));
+        tabs.add(TabSpec(id: _nid++, fs: fs, title: title, path: path, root: root, key: k)..parent = parent);
         n = tabs.length - 1;
       }
     }
@@ -231,7 +233,7 @@ class TabsModel extends ChangeNotifier {
   void duplicate(TabSpec t) {
     if (tabs.length >= kMaxTabs) return;
     final id = _nid++;
-    tabs.add(TabSpec(id: id, fs: t.fs, title: t.title, path: t.path, root: t.root, key: 'dup$id'));
+    tabs.add(TabSpec(id: id, fs: t.fs, title: t.title, path: t.path, root: t.root, key: 'dup$id')..parent = t.id);
     active = tabs.length - 1;
     notifyListeners();
   }
@@ -277,6 +279,7 @@ class TabsPage extends StatefulWidget {
 
 class _TabsPageState extends State<TabsPage> {
   final TabsModel m = TabsModel.i;
+  final GlobalKey<ScaffoldState> _sk = GlobalKey<ScaffoldState>();
 
   @override
   void initState() {
@@ -402,10 +405,128 @@ class _TabsPageState extends State<TabsPage> {
             ),
           ),
           SizedBox(
+              width: 52,
+              child: PcBtn('☰${m.tabs.length}', width: 52, onTap: () => _sk.currentState?.openDrawer(), fontSize: 16)),
+          SizedBox(
               width: 44,
               child: PcBtn(m.split ? '▣' : '⊟', width: 44, bg: m.split ? kYellow : kBtn, onTap: m.toggleSplit, fontSize: 19)),
           SizedBox(width: 40, child: PcBtn('＋', width: 40, onTap: _newTab, fontSize: 19)),
         ],
+      ),
+    );
+  }
+
+  /// 親子の順（親のすぐ下に子）に並べた (タブ番号, 深さ)
+  List<MapEntry<int, int>> _treeOrder() {
+    final ids = {for (final t in m.tabs) t.id};
+    final out = <MapEntry<int, int>>[];
+    final seen = <int>{};
+    void walk(int idx, int depth) {
+      if (!seen.add(idx)) return;
+      out.add(MapEntry(idx, depth));
+      final id = m.tabs[idx].id;
+      for (var i = 0; i < m.tabs.length; i++) {
+        if (m.tabs[i].parent == id) walk(i, math.min(depth + 1, 5));
+      }
+    }
+
+    for (var i = 0; i < m.tabs.length; i++) {
+      final pr = m.tabs[i].parent;
+      if (pr == 0 || !ids.contains(pr)) walk(i, 0);
+    }
+    for (var i = 0; i < m.tabs.length; i++) {
+      walk(i, 0); // 親子が輪になっていても取りこぼさない
+    }
+    return out;
+  }
+
+  /// 横から引き出すタブ一覧（ツリー）
+  Widget _drawer() {
+    final w = math.min(MediaQuery.of(context).size.width * 0.86, 420.0);
+    final order = _treeOrder();
+    return Drawer(
+      width: w,
+      backgroundColor: kBg,
+      shape: const RoundedRectangleBorder(),
+      child: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              height: 52,
+              padding: const EdgeInsets.only(left: 14),
+              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kLine, width: 2))),
+              child: Row(
+                children: [
+                  Expanded(
+                      child: Text('タブ ${m.tabs.length}/$kMaxTabs',
+                          style: const TextStyle(color: kYellow, fontSize: 16, fontWeight: FontWeight.bold))),
+                  SizedBox(width: 44, child: PcBtn(m.split ? '▣' : '⊟', width: 44, bg: m.split ? kYellow : kBtn, onTap: m.toggleSplit, fontSize: 19)),
+                  SizedBox(
+                      width: 44,
+                      child: PcBtn('＋', width: 44, onTap: () {
+                        Navigator.pop(context);
+                        _newTab();
+                      }, fontSize: 19)),
+                  const SizedBox(width: 6),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final e in order) _row(e.key, e.value),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(int i, int depth) {
+    final t = m.tabs[i];
+    final on = i == m.active;
+    final fg = on ? kPrompt : kMut;
+    final sub = t.flat ? '' : (t.fs.isDisk ? '' : t.path);
+    return InkWell(
+      onTap: () {
+        m.active = i;
+        m.touch();
+        Navigator.pop(context);
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 56),
+        padding: EdgeInsets.only(left: 10.0 + depth * 18),
+        decoration: BoxDecoration(
+            color: on ? kBtn : null,
+            border: Border(left: BorderSide(color: on ? kPrompt : Colors.transparent, width: 4))),
+        child: Row(
+          children: [
+            if (depth > 0) Padding(padding: const EdgeInsets.only(right: 4), child: Text('└', style: TextStyle(color: kMut, fontSize: 14))),
+            Px(t.icon, size: 20, color: t.pinned ? kYellow : fg),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(t.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: fg, fontSize: 16, fontWeight: FontWeight.bold)),
+                  if (sub.isNotEmpty)
+                    Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMut, fontSize: 11)),
+                ],
+              ),
+            ),
+            if (!t.pinned)
+              InkWell(
+                onTap: () => _closeTab(i),
+                child: SizedBox(width: 52, height: 56, child: Px('close', size: 18, color: fg)),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -454,14 +575,14 @@ class _TabsPageState extends State<TabsPage> {
           pcToast(context, 'タブは$kMaxTabs個までです。どれか閉じてください');
           return;
         }
-        m.openPath(d, title, '/', '/');
+        m.openPath(d, title, '/', '/', parent: t.id);
       },
       onOpenDir: (e) {
         if (m.tabs.length >= kMaxTabs) {
           pcToast(context, 'タブは$kMaxTabs個までです。どれか閉じてください');
           return;
         }
-        m.openPath(t.fs, e.name, e.path, Cfg.rootOf(e.path));
+        m.openPath(t.fs, e.name, e.path, Cfg.rootOf(e.path), parent: t.id);
       },
       onPath: (p) {
         t.path = p;
@@ -512,7 +633,11 @@ class _TabsPageState extends State<TabsPage> {
     if (m.tabs.isEmpty) return const Scaffold(backgroundColor: kBg);
     m.syncPanes();
     return Scaffold(
+      key: _sk,
       backgroundColor: kBg,
+      drawer: _drawer(),
+      endDrawer: _drawer(),
+      drawerEdgeDragWidth: 28,
       body: SafeArea(
         child: Column(
           children: [
