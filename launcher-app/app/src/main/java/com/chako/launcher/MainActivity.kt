@@ -104,7 +104,7 @@ class MainActivity : Activity() {
         const val C_GREEN = 0xFF00FF00.toInt()
         const val C_BLUE = 0xFF0000FF.toInt()
         const val C_RED = 0xFFFF3030.toInt()
-        const val VER = "1.85"
+        const val VER = "1.86"
     }
 
     private var all: List<App> = emptyList()
@@ -456,6 +456,7 @@ class MainActivity : Activity() {
             NotifService.onChange = { ui.post { refreshNotif() } }
             refreshNotif()
             npStart()
+            termStatus?.refresh()
         }
         if (cur == GAMES) buildRows() // ファイルの許可から戻ったときなど
     }
@@ -1122,6 +1123,7 @@ class MainActivity : Activity() {
 
     private var taskbarH = 0
     private var termLs: TextView? = null
+    private var termStatus: TermStatus? = null
     private var notifBox: LinearLayout? = null
     private var npBox: LinearLayout? = null
     private val npCtrls = ArrayList<android.media.session.MediaController>()
@@ -2283,6 +2285,11 @@ class MainActivity : Activity() {
             setTextColor(T_GREEN)
         }, LinearLayout.LayoutParams(wrap, wrap))
         root.addView(clockRow, LinearLayout.LayoutParams(match, wrap))
+        root.addView(termLabel("status"), LinearLayout.LayoutParams(match, wrap))
+        val ts = TermStatus(this, prefs)
+        termStatus = ts
+        root.addView(ts.view, LinearLayout.LayoutParams(match, wrap))
+        ts.refresh()
         root.addView(termLabel("tail notify"), LinearLayout.LayoutParams(match, wrap))
         val nb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         notifBox = nb
