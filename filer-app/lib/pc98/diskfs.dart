@@ -290,6 +290,40 @@ class DiskFs extends Fs {
     }
   }
 
+  /// パーティション（ボリューム）の名前の一覧
+  List<String> get volumeNames => List<String>.unmodifiable(_volNames);
+
+  /// システムの入ったディスクイメージ [srcImage] から、起動セクタと IO.SYS・MSDOS.SYS・COMMAND.COM を
+  /// このディスクのボリューム [vol] へ移す。戻り値は移したものの説明。
+  Future<String> installSystem(String srcImage, {int vol = 0}) async {
+    _need();
+    if (vol < 0 || vol >= vols.length) throw FsError('移し先のパーティションが選べません');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final Disk other;
+    try {
+      other = openDisk(srcImage);
+    } on FormatException catch (e) {
+      throw FsError('元のディスクを開けません: ${e.message}');
+    }
+    try {
+      Fat? from;
+      for (final v in findVolumes(other)) {
+        final have = {for (final e in v.fat.list(0)) if (!e.isDir) e.name.toUpperCase()};
+        if (Fat.systemNames.every(have.contains)) {
+          from = v.fat;
+          break;
+        }
+      }
+      if (from == null) {
+        throw FsError('元のディスクに IO.SYS・MSDOS.SYS・COMMAND.COM がそろっていません');
+      }
+      final f = from;
+      return _guard(() => vols[vol].fat.installSystem(f));
+    } finally {
+      other.close();
+    }
+  }
+
   /// 編集を元のイメージのファイルへ書き戻す
   Future<void> save() async {
     _need();

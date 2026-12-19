@@ -856,6 +856,163 @@ class Fat {
     });
   }
 
+  // ------------------------------------------------------------ システム転送
+
+  /// 連続した空きクラスタ n 個の先頭を返す（IO.SYS などは連続している必要がある）
+  int _allocRun(int n) {
+    var run = 0;
+    for (var c = 2; c < clusters + 2; c++) {
+      if (next(c) == 0) {
+        run++;
+        if (run == n) return c - n + 1;
+      } else {
+        run = 0;
+      }
+    }
+    throw const FormatException('連続した空きが足りません（先に不要なファイルを消してください）');
+  }
+
+  /// クラスタ列 cl を FAT の上でつなぐ（中身はまだ書かない）
+  void _link(List<int> cl) {
+    for (var i = 0; i < cl.length; i++) {
+      _setNext(cl[i], i + 1 < cl.length ? cl[i + 1] : _eocValue);
+    }
+  }
+
+  void _fill(List<int> cl, Uint8List data) {
+    for (var i = 0; i < cl.length; i++) {
+      final chunk = Uint8List(clusterBytes);
+      final from = i * clusterBytes;
+      chunk.setRange(0, math.min(clusterBytes, data.length - from), data, from);
+      src.write(dataOffset + (cl[i] - 2) * clusterBytes, chunk);
+    }
+  }
+
+  static const List<String> systemNames = ['IO.SYS', 'MSDOS.SYS', 'COMMAND.COM'];
+
+  /// [from]（システムの入ったディスク）の起動セクタとシステムファイルを、このディスクへ移す。
+  /// IO.SYS・MSDOS.SYS はルートの先頭2つ・連続した場所に置く（もとの先頭2つは後ろへ退避）。
+  /// 戻り値は、移したものの説明。
+  String installSystem(Fat from) {
+    if (from.bps != bps) throw const FormatException('セクタの大きさが違うディスクには移せません');
+    final names = [for (final n in systemNames) make83(n)!];
+    final srcEnt = <DirEntry>[];
+    final data = <Uint8List>[];
+    for (final n in systemNames) {
+      DirEntry? hit;
+      for (final e in from.list(0)) {
+        if (!e.isDir && e.name.toUpperCase() == n) {
+          hit = e;
+          break;
+        }
+      }
+      if (hit == null) throw FormatException('元のディスクに $n がありません');
+      srcEnt.add(hit);
+      data.add(from.readFile(hit));
+    }
+    // 起動セクタ: 元のコードに、このディスクの BPB（ジャンプ先まで）を残して差し替える
+    final sb = from.src.read(from.start, from.bps);
+    final tb = src.read(start, bps);
+    int end;
+    if (sb[0] == 0xEB) {
+      end = 2 + sb[1];
+    } else if (sb[0] == 0xE9) {
+      end = 3 + _u16(sb, 1);
+    } else {
+      throw const FormatException('元の起動セクタの形式が想定外です（先頭が JMP ではありません）');
+    }
+    if (end < 0x24 || end > bps) throw const FormatException('元の起動セクタの形式が想定外です');
+    final boot = Uint8List.fromList(sb);
+    boot.setRange(0x0B, end, tb.sublist(0x0B, end));
+
+    // ルートの状態を調べる
+    final root = src.read(rootOffset, rootEntries * 32);
+    bool isFree(int i) => root[i * 32] == 0x00 || root[i * 32] == 0xE5;
+    bool isOldSys(int i) {
+      if (isFree(i)) return false;
+      for (final n in names) {
+        var same = true;
+        for (var k = 0; k < 11; k++) {
+          if (root[i * 32 + k] != n[k]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return true;
+      }
+      return false;
+    }
+
+    final oldOffs = <int>[];
+    final oldClusters = <int>[];
+    for (var i = 0; i < rootEntries; i++) {
+      if (!isOldSys(i)) continue;
+      oldOffs.add(rootOffset + i * 32);
+      final c = _u16(root, i * 32 + 26);
+      if (c >= 2) oldClusters.add(c);
+    }
+    var otherIn01 = 0;
+    for (var i = 0; i < 2 && i < rootEntries; i++) {
+      if (!isFree(i) && !isOldSys(i)) otherIn01++;
+    }
+    var avail = 0;
+    for (var i = 2; i < rootEntries; i++) {
+      if (isFree(i) || isOldSys(i)) avail++;
+    }
+    if (rootEntries < 3 || avail < otherIn01 + 1) {
+      throw const FormatException('ルートディレクトリに空きがありません（ファイル数の上限）');
+    }
+
+    _tx(() {
+      // --- FAT の上で場所を決める（ここで失敗しても、ディスクの中身は変わらない）
+      for (final c in oldClusters) {
+        _freeChain(c);
+      }
+      int count(Uint8List d) => (d.length + clusterBytes - 1) ~/ clusterBytes;
+      final cl = <List<int>>[];
+      for (var i = 0; i < 2; i++) {
+        final n = count(data[i]);
+        final first = n == 0 ? 0 : _allocRun(n);
+        final run = <int>[for (var k = 0; k < n; k++) first + k];
+        _link(run);
+        cl.add(run);
+      }
+      final nc = count(data[2]);
+      final rest = nc == 0 ? <int>[] : _alloc(nc);
+      _link(rest);
+      cl.add(rest);
+
+      // --- ここから書き込み
+      for (final o in oldOffs) {
+        src.write(o, Uint8List.fromList([0xE5]));
+      }
+      for (var i = 0; i < 2; i++) {
+        final o = rootOffset + i * 32;
+        final b = src.read(o, 1)[0];
+        if (b == 0x00 || b == 0xE5) continue;
+        // 先頭2つにいたほかのファイルは、後ろの空きへ移す
+        var j = 2;
+        for (; j < rootEntries; j++) {
+          final bj = src.read(rootOffset + j * 32, 1)[0];
+          if (bj == 0x00 || bj == 0xE5) break;
+        }
+        if (j >= rootEntries) throw const FormatException('ルートディレクトリに空きがありません');
+        src.write(rootOffset + j * 32, src.read(o, 32));
+        src.write(o, Uint8List.fromList([0xE5]));
+      }
+      for (var i = 0; i < 2; i++) {
+        _fill(cl[i], data[i]);
+        src.write(rootOffset + i * 32,
+            _mkEntry(names[i], srcEnt[i].attr, cl[i].isEmpty ? 0 : cl[i].first, data[i].length));
+      }
+      _fill(cl[2], data[2]);
+      src.write(_freeSlot(0),
+          _mkEntry(names[2], srcEnt[2].attr, cl[2].isEmpty ? 0 : cl[2].first, data[2].length));
+      src.write(start, boot);
+    });
+    return 'IO.SYS ${data[0].length} B / MSDOS.SYS ${data[1].length} B / COMMAND.COM ${data[2].length} B と、起動セクタ';
+  }
+
   int freeClusters() {
     var n = 0;
     for (var c = 2; c < clusters + 2; c++) {

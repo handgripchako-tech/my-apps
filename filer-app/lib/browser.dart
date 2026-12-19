@@ -482,6 +482,63 @@ class _BrowserPageState extends State<BrowserPage> {
     }
   }
 
+  /// コピーしておいたシステムディスクから、このディスクへ起動システムを移す
+  Future<void> _diskSystem() async {
+    final d = fs;
+    if (d is! DiskFs) return;
+    final clip = Clip.items;
+    if (!Clip.has || clip.length != 1 || clip.first.isDir || !(isDiskName(clip.first.name) || maybeDiskName(clip.first.name))) {
+      await pcAlert(context, 'システムを移す',
+          '先に、システムの入ったディスク（hdi・fdi など）を一覧で選んで「コピー」してください。\nそのあと、移したいディスクのタブで、もう一度このメニューを選びます。');
+      return;
+    }
+    var vol = 0;
+    if (d.vols.length > 1) {
+      final names = d.volumeNames;
+      final pick = await pcPick<int>(context, '移し先のパーティション', [for (var i = 0; i < names.length; i++) MapEntry(names[i], i)]);
+      if (pick == null || !mounted) return;
+      vol = pick;
+    }
+    final from = clip.first;
+    final src = Clip.fs!;
+    final go = await pcConfirm(
+        context,
+        'システムを移す',
+        '「${from.name}」の起動セクタと IO.SYS・MSDOS.SYS・COMMAND.COM を、「${d.title}」へ移します。\n'
+        '同名のシステムファイルは置き換わり、ルートの先頭にあるファイルは後ろへ動きます。\n'
+        '「ディスクを保存」するまで、元のイメージは変わりません。',
+        ok: '移す');
+    if (!go || !mounted) return;
+    var path = from.path;
+    if (src is DiskFs) {
+      pcToast(context, 'ディスクの中のディスクは使えません');
+      return;
+    }
+    if (src is ServerFs) {
+      final tmp = '${Directory.systemTemp.path}/fm_open_sys_${DateTime.now().microsecondsSinceEpoch}_${from.name}';
+      final got = await _busy('${src.label}から取得中', (p) async {
+        p.text = from.name;
+        p.update();
+        await _fetch(src, p, from, tmp);
+        if (p.cancel) throw FsError('中止しました');
+      }, cancelable: true);
+      if (!got || !mounted) return;
+      path = tmp;
+    }
+    var msg = '';
+    final ok = await _busy('システムを移しています', (p) async {
+      p.text = from.name;
+      p.update();
+      msg = await d.installSystem(path, vol: vol);
+    });
+    if (!ok || !mounted) return;
+    _markChanged();
+    setState(() {});
+    await _load();
+    if (!mounted) return;
+    await pcAlert(context, '移しました', '$msg\n\nまだ保存していません。メニューの「ディスクを保存」で書き込みます。');
+  }
+
   Future<void> _diskInfo() async {
     final d = fs;
     if (d is DiskFs) await pcAlert(context, 'ディスクの情報', d.info());
@@ -1004,6 +1061,7 @@ class _BrowserPageState extends State<BrowserPage> {
     final dk = fs;
     if (dk is DiskFs) {
       if (dk.editable && dk.modified) items.add(const MapEntry('ディスクを保存（未保存の変更あり）', 'dsave'));
+      if (dk.editable) items.add(const MapEntry('システムを移す（コピーしたディスクから）', 'dsys'));
       items.add(const MapEntry('ディスクの情報', 'dinfo'));
       items.add(const MapEntry('PMDの曲データを探す', 'dpmd'));
     }
@@ -1022,6 +1080,9 @@ class _BrowserPageState extends State<BrowserPage> {
     switch (r) {
       case 'dsave':
         await _saveDisk();
+        break;
+      case 'dsys':
+        await _diskSystem();
         break;
       case 'dinfo':
         await _diskInfo();
