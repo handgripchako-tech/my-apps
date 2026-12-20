@@ -437,8 +437,19 @@ List<Recipe> findRecipes(String text, List<Recipe> all) {
 
   // 鶏むねこまの雑炊は、その日の味のレシピと下茹でだけを出す
   final koma = text.contains('スープジャーの雑炊') && text.contains('鶏むねこま');
+  // 肉味噌の雑炊（12/21〜）は、その日の味のレシピだけを出す
+  final niku = text.contains('スープジャーの雑炊') && text.contains('肉味噌50g');
+  final nikuName = text.contains('インスタント味噌汁')
+      ? '肉味噌雑炊（味噌汁味）'
+      : text.contains('めんつゆ')
+          ? '肉味噌雑炊（めんつゆ味）'
+          : text.contains('焼肉のタレ')
+              ? '肉味噌雑炊（ピリ辛焼肉味）'
+              : '肉味噌雑炊（赤みそ味）';
   kAlias.forEach((k, list) {
-    final names = koma && k == 'スープジャーの雑炊'
+    final names = niku && k == 'スープジャーの雑炊'
+        ? [nikuName]
+        : koma && k == 'スープジャーの雑炊'
         ? [
             text.contains('豆乳') ? '鶏むねこまの豆乳みそ雑炊' : '鶏むねこまの赤みそ雑炊',
             '鶏むねこまの下茹で（5食分）',
