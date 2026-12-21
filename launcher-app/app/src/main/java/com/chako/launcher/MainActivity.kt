@@ -2301,7 +2301,6 @@ class MainActivity : Activity() {
         npBox = np
         root.addView(np, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
         refreshNow()
-        root.addView(termLabel("recent"), LinearLayout.LayoutParams(match, wrap))
         val rb = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         recentBox = rb
         root.addView(rb, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
@@ -2424,7 +2423,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             background = tPress()
             isSoundEffectsEnabled = false
-            setPadding(dp(2), dp(6), dp(2), dp(6))
+            setPadding(dp(2), dp(3), dp(2), dp(3))
             val bmp = app?.let { pixelIcon(it) }
             val sz = 16 * maxOf(1, dp(sizeDp) / 16)
             addView(ImageView(context).apply {
@@ -2443,7 +2442,7 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
-    /** ドック: Fキーに割り当てたアプリをドット絵アイコン付きで並べる */
+    /** ドック: F1〜F5はドット絵アイコン付き、F6〜F10は従来の文字だけ */
     private fun buildTermFkeys() {
         fbar.removeAllViews()
         for (line in 0..1) {
@@ -2451,12 +2450,29 @@ class MainActivity : Activity() {
             for (c in 0..4) {
                 val i = line * 5 + c
                 val v = fkey(i)
-                val app = if (v.isEmpty() || v == DIAL) null else all.firstOrNull { it.pkg == v }
                 val name = if (v.isEmpty()) "-" else fLabel(v)
-                row.addView(iconCell(app, "F${i + 1} $name", 11f, 28).apply {
-                    setOnClickListener { beep(); runF(i) }
-                    setOnLongClickListener { pickForF(i); true }
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (line == 0) {
+                    val app = if (v.isEmpty() || v == DIAL) null else all.firstOrNull { it.pkg == v }
+                    row.addView(iconCell(app, "F${i + 1} $name", 11f, 20).apply {
+                        setOnClickListener { beep(); runF(i) }
+                        setOnLongClickListener { pickForF(i); true }
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                } else {
+                    row.addView(TextView(this).apply {
+                        text = "F${i + 1} $name"
+                        dot(12f)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setTextColor(ColorStateList(
+                            arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                            intArrayOf(Color.BLACK, T_GREEN)))
+                        background = tPress()
+                        setPadding(dp(3), dp(8), dp(3), dp(8))
+                        setOnClickListener { beep(); runF(i) }
+                        setOnLongClickListener { pickForF(i); true }
+                        isSoundEffectsEnabled = false
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
             }
             fbar.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
@@ -2475,7 +2491,7 @@ class MainActivity : Activity() {
         val apps = pk.mapNotNull { p -> all.firstOrNull { it.pkg == p } }
         for (k in 0 until 5) {
             val a = apps.getOrNull(k)
-            val cell = iconCell(a, a?.label ?: "", 11f, 28)
+            val cell = iconCell(a, a?.label ?: "", 11f, 20)
             if (a != null) cell.setOnClickListener { beep(); launch(a) }
             else cell.setOnClickListener(null)
             box.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
