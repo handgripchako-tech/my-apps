@@ -457,6 +457,7 @@ class MainActivity : Activity() {
             refreshNotif()
             npStart()
             termStatus?.refresh()
+            refreshRecent()
         }
         if (cur == GAMES) buildRows() // ファイルの許可から戻ったときなど
     }
@@ -1126,6 +1127,7 @@ class MainActivity : Activity() {
     private var termStatus: TermStatus? = null
     private var notifBox: LinearLayout? = null
     private var npBox: LinearLayout? = null
+    private var recentBox: LinearLayout? = null
     private val npCtrls = ArrayList<android.media.session.MediaController>()
     private val npCb = object : android.media.session.MediaController.Callback() {
         override fun onPlaybackStateChanged(state: android.media.session.PlaybackState?) { refreshNow() }
@@ -2299,6 +2301,11 @@ class MainActivity : Activity() {
         npBox = np
         root.addView(np, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
         refreshNow()
+        root.addView(termLabel("recent"), LinearLayout.LayoutParams(match, wrap))
+        val rb = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        recentBox = rb
+        root.addView(rb, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(2) })
+        refreshRecent()
         val lsl = termLabel("ls -F")
         termLs = lsl
         root.addView(lsl, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
@@ -2410,6 +2417,33 @@ class MainActivity : Activity() {
     }
 
     /** ターミナル風のFキー: 枠なしの文字だけ。押すと緑地に黒文字へ反転 */
+    /** アイコン付きの1マス（上にドット絵、下に文字）。app が無ければ文字だけ */
+    private fun iconCell(app: App?, caption: String, sp: Float, sizeDp: Int): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = tPress()
+            isSoundEffectsEnabled = false
+            setPadding(dp(2), dp(6), dp(2), dp(6))
+            val bmp = app?.let { pixelIcon(it) }
+            val sz = 16 * maxOf(1, dp(sizeDp) / 16)
+            addView(ImageView(context).apply {
+                if (bmp != null) setImageDrawable(pixelDrawable(bmp))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LinearLayout.LayoutParams(sz, sz))
+            addView(TextView(context).apply {
+                text = caption
+                dot(sp)
+                maxLines = 1
+                gravity = Gravity.CENTER
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                    intArrayOf(Color.BLACK, T_GREEN)))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+    /** ドック: Fキーに割り当てたアプリをドット絵アイコン付きで並べる */
     private fun buildTermFkeys() {
         fbar.removeAllViews()
         for (line in 0..1) {
@@ -2417,25 +2451,34 @@ class MainActivity : Activity() {
             for (c in 0..4) {
                 val i = line * 5 + c
                 val v = fkey(i)
-                row.addView(TextView(this).apply {
-                    text = "F${i + 1} " + if (v.isEmpty()) "-" else fLabel(v)
-                    dot(12f)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(ColorStateList(
-                        arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
-                        intArrayOf(Color.BLACK, T_GREEN)))
-                    background = StateListDrawable().apply {
-                        addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(T_GREEN))
-                        addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
-                    }
-                    setPadding(dp(3), dp(11), dp(3), dp(11))
+                val app = if (v.isEmpty() || v == DIAL) null else all.firstOrNull { it.pkg == v }
+                val name = if (v.isEmpty()) "-" else fLabel(v)
+                row.addView(iconCell(app, "F${i + 1} $name", 11f, 28).apply {
                     setOnClickListener { beep(); runF(i) }
                     setOnLongClickListener { pickForF(i); true }
-                    isSoundEffectsEnabled = false
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
             fbar.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    /** 最近使ったアプリ（新しい順に最大5つ） */
+    private fun recordRecent(pkg: String) {
+        val l = (prefs.getString("recent", "") ?: "").split(",").filter { it.isNotEmpty() && it != pkg }
+        prefs.edit().putString("recent", (listOf(pkg) + l).take(5).joinToString(",")).apply()
+    }
+
+    private fun refreshRecent() {
+        val box = recentBox ?: return
+        box.removeAllViews()
+        val pk = (prefs.getString("recent", "") ?: "").split(",").filter { it.isNotEmpty() }
+        val apps = pk.mapNotNull { p -> all.firstOrNull { it.pkg == p } }
+        for (k in 0 until 5) {
+            val a = apps.getOrNull(k)
+            val cell = iconCell(a, a?.label ?: "", 11f, 28)
+            if (a != null) cell.setOnClickListener { beep(); launch(a) }
+            else cell.setOnClickListener(null)
+            box.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
 
@@ -2587,6 +2630,7 @@ class MainActivity : Activity() {
                 macCache.evictAll()
                 buildRows()
                 buildFkeys()
+                if (term) refreshRecent()
             }
         }.start()
     }
@@ -2863,6 +2907,7 @@ class MainActivity : Activity() {
         app.pin?.let { Pins.icon(this, it) } ?: packageManager.getActivityIcon(app.cn)
 
     private fun launch(app: App) {
+        recordRecent(app.pkg)
         app.pin?.let {
             Pins.start(this, it)
             return
