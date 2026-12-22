@@ -1,0 +1,167 @@
+package com.chako.rgss
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Bundle
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import java.io.ByteArrayInputStream
+import java.io.File
+import org.json.JSONObject
+
+/** ツクールMV/MZ。ゲームのフォルダを https://game.local/ として WebView に見せる */
+class MvActivity : Activity() {
+
+    private lateinit var web: WebView
+    private var logged = 0
+
+    companion object {
+        private const val HOST = "game.local"
+
+        fun isMvMz(d: File) = File(d, "index.html").isFile &&
+            (File(d, "js/rmmz_core.js").isFile || File(d, "js/rpg_core.js").isFile)
+
+        fun readTitle(d: File): String? = try {
+            JSONObject(File(d, "data/System.json").readText().removePrefix("\uFEFF"))
+                .optString("gameTitle").ifEmpty { null }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Paths.init(this)
+        Paths.ensure()
+        val dir = intent.getStringExtra("dir")?.let { File(it) }
+        if (dir == null || !isMvMz(dir)) {
+            finish()
+            return
+        }
+        log("=== MV/MZ 起動: ${dir.path}", reset = true)
+
+        web = WebView(this)
+        web.setBackgroundColor(0xFF000000.toInt())
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true   // セーブ
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val u = request.url
+                if (u.host != HOST) return null
+                return serve(dir, u.path ?: "/")
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                    log("${m.message()} (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
+                return true
+            }
+        }
+
+        val root = FrameLayout(this)
+        root.addView(web, FrameLayout.LayoutParams(-1, -1))
+        root.addView(PadView(this, passThrough = true) { id, down -> press(id, down) },
+            FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
+        hideBars()
+        web.loadUrl("https://$HOST/index.html")
+    }
+
+    private fun press(id: Int, down: Boolean) {
+        val name = when (id) {
+            Native.UP -> "up"
+            Native.DOWN -> "down"
+            Native.LEFT -> "left"
+            Native.RIGHT -> "right"
+            Native.A -> "ok"
+            Native.B -> "escape"
+            else -> "shift"
+        }
+        web.evaluateJavascript("window.Input&&(Input._currentState['$name']=$down)", null)
+    }
+
+
+    private fun serve(dir: File, path: String): WebResourceResponse {
+        val f = File(dir, path.trimStart('/')).canonicalFile
+        if (!f.path.startsWith(dir.canonicalPath + File.separator) || !f.isFile) {
+            log("無いファイル: $path")
+            return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
+        val mime = when (f.extension.lowercase()) {
+            "html" -> "text/html"
+            "js" -> "application/javascript"
+            "json" -> "application/json"
+            "css" -> "text/css"
+            "csv", "tsv", "txt" -> "text/plain"
+            "wasm" -> "application/wasm"
+            "png", "png_" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "ogg", "ogg_" -> "audio/ogg"
+            "m4a" -> "audio/mp4"
+            "webm" -> "video/webm"
+            "mp4" -> "video/mp4"
+            "ttf" -> "font/ttf"
+            "otf" -> "font/otf"
+            "woff" -> "font/woff"
+            else -> "application/octet-stream"
+        }
+        val text = mime.startsWith("text/") || mime.endsWith("json") || mime.endsWith("javascript")
+        return WebResourceResponse(mime, if (text) "utf-8" else null, 200, "OK",
+            mapOf("Content-Length" to f.length().toString()), f.inputStream())
+    }
+
+    @Synchronized
+    private fun log(s: String, reset: Boolean = false) {
+        try {
+            if (reset) Paths.log.writeText(s + "\n")
+            else if (logged++ < 200) Paths.log.appendText(s + "\n")
+        } catch (_: Exception) {}
+    }
+
+    private fun hideBars() {
+        window.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideBars()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::web.isInitialized) web.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::web.isInitialized) web.onResume()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        AlertDialog.Builder(this)
+            .setMessage("ゲームを終了しますか？（セーブしていない分は消えます）")
+            .setPositiveButton("終了") { _, _ -> finishAndRemoveTask() }
+            .setNegativeButton("続ける", null)
+            .show()
+    }
+}

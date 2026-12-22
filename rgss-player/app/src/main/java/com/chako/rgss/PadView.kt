@@ -9,7 +9,12 @@ import android.view.View
 import kotlin.math.hypot
 
 /** 画面に重ねるタッチ用の操作ボタン（左: 十字キー、右: 決定・キャンセル・ダッシュ） */
-class PadView(ctx: Context) : View(ctx) {
+class PadView(
+    ctx: Context,
+    /** ボタンの外のタッチを下の画面へ通す（MV/MZ はタップで操作できるため） */
+    private val passThrough: Boolean = false,
+    private val send: (Int, Boolean) -> Unit = { id, down -> Native.nJoy(id, down) },
+) : View(ctx) {
 
     private class Btn(val id: Int, val label: String) {
         var x = 0f
@@ -66,6 +71,7 @@ class PadView(ctx: Context) : View(ctx) {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (passThrough && e.actionMasked == MotionEvent.ACTION_DOWN && hit(e.x, e.y) == 0) return false
         var s = 0
         val up = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
         if (!up) {
@@ -77,7 +83,7 @@ class PadView(ctx: Context) : View(ctx) {
         if (s != state) {
             val changed = s xor state
             for (id in 0 until 16) {
-                if (changed and (1 shl id) != 0) Native.nJoy(id, s and (1 shl id) != 0)
+                if (changed and (1 shl id) != 0) send(id, s and (1 shl id) != 0)
             }
             state = s
             invalidate()

@@ -36,5 +36,14 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|navigation"
             android:launchMode="singleTask" />
+
+        <!-- ツクールMV/MZ は WebView で動かす。これも別プロセス -->
+        <activity
+            android:name=".MvActivity"
+            android:exported="false"
+            android:process=":mv"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|navigation"
+            android:launchMode="singleTask" />
     </application>
 </manifest>

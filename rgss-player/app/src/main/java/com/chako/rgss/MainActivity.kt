@@ -22,7 +22,7 @@ import java.nio.charset.Charset
 import java.util.zip.ZipInputStream
 import kotlin.concurrent.thread
 
-/** ゲーム一覧。Download などから Game.ini のあるフォルダを探して並べる */
+/** ゲーム一覧。Download などから Game.ini（XP/VX/VXA）か index.html（MV/MZ）のあるフォルダを探して並べる */
 class MainActivity : Activity() {
 
     data class Game(val dir: File, val ini: File, val title: String, val kind: String)
@@ -34,7 +34,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         // 他のアプリ（Tyranor など）から パス付きで呼ばれたら、そのまま起動する
         intent?.let { pathFromIntent(it) }?.let { p ->
-            startGame(File(p))
+            val f = File(p)
+            startGame(if (f.isDirectory && MvActivity.isMvMz(f)) File(f, "index.html") else f)
             finish()
             return
         }
@@ -131,7 +132,7 @@ class MainActivity : Activity() {
         }
         val games = findGames()
         if (games.isEmpty()) {
-            list.addView(text("ゲームが見つかりません。Game.ini のあるフォルダを Download か ${Paths.games.path} に置いてください。"))
+            list.addView(text("ゲームが見つかりません。Game.ini（MV/MZ は index.html）のあるフォルダを Download か ${Paths.games.path} に置いてください。"))
         }
         for (g in games) {
             list.addView(LinearLayout(this).apply {
@@ -221,6 +222,12 @@ class MainActivity : Activity() {
         val seen = HashSet<String>()
         fun walk(d: File, depth: Int) {
             val files = d.listFiles() ?: return
+            // ツクールMV/MZ（中身が Web）。index.html と js/ の本体があるフォルダ
+            if (MvActivity.isMvMz(d) && seen.add(d.canonicalPath)) {
+                val kind = if (File(d, "js/rmmz_core.js").isFile) "MZ" else "MV"
+                out += Game(d, File(d, "index.html"), MvActivity.readTitle(d) ?: d.name, kind)
+                return
+            }
             val ini = files.firstOrNull { it.isFile && it.name.equals("Game.ini", true) }
             if (ini != null && seen.add(d.canonicalPath)) {
                 out += Game(d, ini, readTitle(ini) ?: d.name, kindOf(files))
@@ -255,6 +262,10 @@ class MainActivity : Activity() {
     }
 
     private fun startGame(ini: File) {
+        if (ini.name.equals("index.html", true)) {
+            startActivity(Intent(this, MvActivity::class.java).putExtra("dir", ini.parent))
+            return
+        }
         startActivity(Intent(this, GameActivity::class.java).putExtra("ini", ini.path))
     }
 }
