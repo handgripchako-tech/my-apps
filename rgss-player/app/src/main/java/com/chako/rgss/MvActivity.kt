@@ -44,6 +44,26 @@ class MvActivity : Activity() {
                 requestAnimationFrame(f);
               }
               requestAnimationFrame(f);
+              function prof(){
+                if(!window.Profiler){console.log('[probe] 計測機能なし');return;}
+                var p;
+                try{p=new Profiler({sampleInterval:10,maxBufferSize:20000});}catch(e){console.log('[probe] 計測失敗 '+e);return;}
+                setTimeout(function(){p.stop().then(function(t){
+                  var self={},all={},total=t.samples.length,js=0;
+                  function key(i){var f=t.frames[i];return (f.name||'(無名)')+' '+(f.resourceId!=null?t.resources[f.resourceId].split('/').pop():'')+':'+(f.line||0);}
+                  t.samples.forEach(function(s){
+                    if(s.stackId==null)return; js++;
+                    var st=t.stacks[s.stackId],seen={};
+                    var k=key(st.frameId);self[k]=(self[k]||0)+1;
+                    while(st){k=key(st.frameId);if(!seen[k]){seen[k]=1;all[k]=(all[k]||0)+1;}st=st.parentId!=null?t.stacks[st.parentId]:null;}
+                  });
+                  function top(o){return Object.keys(o).sort(function(a,b){return o[b]-o[a];}).slice(0,12).map(function(k){return Math.round(o[k]*100/total)+'% '+k;}).join(' | ');}
+                  console.log('[probe] JS使用 '+Math.round(js*100/total)+'% ('+total+'回)');
+                  console.log('[probe] 自分: '+top(self));
+                  console.log('[probe] 合計: '+top(all));
+                });},6000);
+              }
+              setTimeout(prof,10000);
             })();
         """
 
@@ -147,8 +167,10 @@ class MvActivity : Activity() {
             else -> "application/octet-stream"
         }
         val text = mime.startsWith("text/") || mime.endsWith("json") || mime.endsWith("javascript")
-        return WebResourceResponse(mime, if (text) "utf-8" else null, 200, "OK",
-            mapOf("Content-Length" to f.length().toString()), f.inputStream())
+        val headers = mutableMapOf("Content-Length" to f.length().toString())
+        // どの処理が重いかを調べる（JS Self-Profiling）ための許可
+        if (mime == "text/html") headers["Document-Policy"] = "js-profiling"
+        return WebResourceResponse(mime, if (text) "utf-8" else null, 200, "OK", headers, f.inputStream())
     }
 
     @Synchronized
