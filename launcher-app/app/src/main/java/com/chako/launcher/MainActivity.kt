@@ -561,7 +561,7 @@ class MainActivity : Activity() {
                     thumbBusy.remove(g.path)
                     if (!thumbRefresh) {
                         thumbRefresh = true
-                        ui.postDelayed({ thumbRefresh = false; adapter.notifyDataSetChanged() }, 300)
+                        ui.postDelayed({ thumbRefresh = false; adapter.notifyDataSetChanged(); if (term) refreshRecent() }, 300)
                     }
                 }
             }
@@ -2417,14 +2417,14 @@ class MainActivity : Activity() {
 
     /** ターミナル風のFキー: 枠なしの文字だけ。押すと緑地に黒文字へ反転 */
     /** アイコン付きの1マス（上にドット絵、下に文字）。app が無ければ文字だけ */
-    private fun iconCell(app: App?, caption: String, sp: Float, sizeDp: Int): LinearLayout =
+    private fun iconCell(app: App?, caption: String, sp: Float, sizeDp: Int, direct: Bitmap? = null): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = tPress()
             isSoundEffectsEnabled = false
             setPadding(dp(2), dp(3), dp(2), dp(3))
-            val bmp = app?.let { pixelIcon(it) }
+            val bmp = direct ?: app?.let { pixelIcon(it) }
             val sz = 16 * maxOf(1, dp(sizeDp) / 16)
             addView(ImageView(context).apply {
                 if (bmp != null) setImageDrawable(pixelDrawable(bmp))
@@ -2484,16 +2484,32 @@ class MainActivity : Activity() {
         prefs.edit().putString("recent", (listOf(pkg) + l).take(5).joinToString(",")).apply()
     }
 
+    private val recentThumbTried = HashSet<String>()
+
     private fun refreshRecent() {
         val box = recentBox ?: return
         box.removeAllViews()
         val pk = (prefs.getString("recent", "") ?: "").split(",").filter { it.isNotEmpty() }
-        val apps = pk.mapNotNull { p -> all.firstOrNull { it.pkg == p } }
+        var games: List<Game>? = null
         for (k in 0 until 5) {
-            val a = apps.getOrNull(k)
-            val cell = iconCell(a, a?.label ?: "", 11f, 20)
-            if (a != null) cell.setOnClickListener { beep(); launch(a) }
-            else cell.setOnClickListener(null)
+            val key = pk.getOrNull(k)
+            var cell: LinearLayout
+            if (key != null && key.startsWith("g:")) {
+                val path = key.substring(2)
+                val g = (games ?: gameList().also { games = it }).firstOrNull { it.path == path }
+                if (g != null) {
+                    val bmp = thumbMem[path] ?: run {
+                        if (recentThumbTried.add(path)) thumbOf(g)
+                        null
+                    }
+                    cell = iconCell(null, g.title, 11f, 20, bmp)
+                    cell.setOnClickListener { beep(); playGame(g) }
+                } else cell = iconCell(null, "", 11f, 20)
+            } else {
+                val a = key?.let { p -> all.firstOrNull { it.pkg == p } }
+                cell = iconCell(a, a?.label ?: "", 11f, 20)
+                if (a != null) cell.setOnClickListener { beep(); launch(a) }
+            }
             box.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
@@ -3426,6 +3442,7 @@ class MainActivity : Activity() {
             android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show()
         } else {
             prefs.edit().putLong("glast:" + g.path, System.currentTimeMillis()).apply()
+            recordRecent("g:" + g.path)
             // Armbat のゲームは、ランチャーに戻った時に自動枠（枠0）へ今の状態を保存する
             if (gamePlayer(g) == Player.ARMBAT) {
                 Slots.pkg(this, g.path)?.let { prefs.edit().putString("armbat_pending", it).apply() }
