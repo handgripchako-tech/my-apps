@@ -39,11 +39,23 @@ class MvActivity : Activity() {
                 if(t-start>=5000){
                   var sc=window.SceneManager&&SceneManager._scene;
                   console.log('[probe] fps='+(n*1000/(t-start)).toFixed(1)+' 最長='+worst.toFixed(0)+'ms 場面='+(sc?sc.constructor.name:'?'));
-                  n=0;worst=0;start=t; if(++count>=24)return;
+                  var slow=n*1000/(t-start)<20&&sc&&sc.constructor.name==='Scene_Map';
+                  if(slow&&profs<2){profs++;fx(sc);prof();}
+                  n=0;worst=0;start=t; if(++count>=60)return;
                 }
                 requestAnimationFrame(f);
               }
               requestAnimationFrame(f);
+              var profs=0;
+              function fx(sc){
+                var c={},total=0;
+                (function walk(o,path){
+                  if(!o||!o.visible)return; total++;
+                  (o.filters||[]).forEach(function(q){if(q&&q.enabled!==false){var k=q.constructor.name+'@'+o.constructor.name;c[k]=(c[k]||0)+1;}});
+                  (o.children||[]).forEach(walk);
+                })(sc);
+                console.log('[probe] 部品 '+total+' 効果: '+Object.keys(c).map(function(k){return k+'x'+c[k];}).join(', '));
+              }
               function prof(){
                 if(!window.Profiler){console.log('[probe] 計測機能なし');return;}
                 var p;
@@ -63,7 +75,6 @@ class MvActivity : Activity() {
                   console.log('[probe] 合計: '+top(all));
                 });},6000);
               }
-              setTimeout(prof,10000);
             })();
         """
 
