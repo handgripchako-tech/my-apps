@@ -27,6 +27,26 @@ class MvActivity : Activity() {
     companion object {
         private const val HOST = "game.local"
 
+        // 重いときの原因調べ用。描画の方式と、5秒ごとの速さを2分間だけ記録する
+        private val PROBE = """
+            (function(){
+              var g=document.createElement('canvas').getContext('webgl'),r='webgl無し';
+              if(g){var x=g.getExtension('WEBGL_debug_renderer_info');r=x?g.getParameter(x.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER);}
+              console.log('[probe] 描画: '+r+' 画面 '+innerWidth+'x'+innerHeight+' 倍率 '+devicePixelRatio);
+              var n=0,worst=0,last=performance.now(),start=last,count=0;
+              function f(t){
+                n++; if(t-last>worst)worst=t-last; last=t;
+                if(t-start>=5000){
+                  var sc=window.SceneManager&&SceneManager._scene;
+                  console.log('[probe] fps='+(n*1000/(t-start)).toFixed(1)+' 最長='+worst.toFixed(0)+'ms 場面='+(sc?sc.constructor.name:'?'));
+                  n=0;worst=0;start=t; if(++count>=24)return;
+                }
+                requestAnimationFrame(f);
+              }
+              requestAnimationFrame(f);
+            })();
+        """
+
         fun isMvMz(d: File) = File(d, "index.html").isFile &&
             (File(d, "js/rmmz_core.js").isFile || File(d, "js/rpg_core.js").isFile)
 
@@ -65,10 +85,15 @@ class MvActivity : Activity() {
                 if (u.host != HOST) return null
                 return serve(dir, u.path ?: "/")
             }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript(PROBE, null)
+            }
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                if (m.message().startsWith("[probe]")) log(m.message())
+                else if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
                     log("${m.message()} (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
                 return true
             }
