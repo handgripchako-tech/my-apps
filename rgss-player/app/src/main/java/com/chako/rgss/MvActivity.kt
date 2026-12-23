@@ -39,14 +39,39 @@ class MvActivity : Activity() {
                 if(t-start>=5000){
                   var sc=window.SceneManager&&SceneManager._scene;
                   console.log('[probe] fps='+(n*1000/(t-start)).toFixed(1)+' 最長='+worst.toFixed(0)+'ms 場面='+(sc?sc.constructor.name:'?'));
-                  var slow=n*1000/(t-start)<20&&sc&&sc.constructor.name==='Scene_Map';
-                  if(slow&&profs<2){profs++;fx(sc);prof();}
+                  if(!tested&&n*1000/(t-start)<20&&sc&&sc.constructor.name==='Scene_Map'){tested=true;try{test(sc);}catch(e){console.log('[probe] 試験失敗 '+e);}}
                   n=0;worst=0;start=t; if(++count>=60)return;
                 }
                 requestAnimationFrame(f);
               }
               requestAnimationFrame(f);
-              var profs=0;
+              // 重いとき: そのまま→効果(フィルタ)無し→さらにマップの絵も無し、を6秒ずつ比べる
+              var tested=false;
+              function test(sc){
+                fx(sc);
+                var rd=Graphics._app.renderer,gl=rd.gl,up=0,calls=0,frames=0;
+                function px(a){var s=a[a.length-1];if(s&&s.width)return s.width*s.height;return typeof a[3]==='number'&&typeof a[4]==='number'&&a.length>7?a[3]*a[4]:0;}
+                var t2=gl.texImage2D,ts=gl.texSubImage2D;
+                gl.texImage2D=function(){up+=px(arguments);calls++;return t2.apply(this,arguments);};
+                gl.texSubImage2D=function(){up+=px(arguments);calls++;return ts.apply(this,arguments);};
+                var push=rd.filter.push,pop=rd.filter.pop;
+                function step(name,next){
+                  up=0;calls=0;frames=0;var t0=performance.now(),on=true;
+                  (function f(){if(on){frames++;requestAnimationFrame(f);}})();
+                  setTimeout(function(){on=false;var sec=(performance.now()-t0)/1000,n=Math.max(1,frames);
+                    console.log('[probe] 試験 '+name+': fps='+(frames/sec).toFixed(1)+' 画像転送 '+(calls/n).toFixed(1)+'回 '+(up*4/1048576/n).toFixed(1)+'MB/コマ');next();},6000);
+                }
+                step('そのまま',function(){
+                  rd.filter.push=function(){};rd.filter.pop=function(){};
+                  step('効果無し',function(){
+                    var sp=SceneManager._scene._spriteset;if(sp)sp.renderable=false;
+                    step('効果と絵無し',function(){
+                      if(sp)sp.renderable=true;rd.filter.push=push;rd.filter.pop=pop;gl.texImage2D=t2;gl.texSubImage2D=ts;
+                      console.log('[probe] 試験おわり');
+                    });
+                  });
+                });
+              }
               function fx(sc){
                 var c={},total=0;
                 (function walk(o,path){
@@ -55,25 +80,6 @@ class MvActivity : Activity() {
                   (o.children||[]).forEach(walk);
                 })(sc);
                 console.log('[probe] 部品 '+total+' 効果: '+Object.keys(c).map(function(k){return k+'x'+c[k];}).join(', '));
-              }
-              function prof(){
-                if(!window.Profiler){console.log('[probe] 計測機能なし');return;}
-                var p;
-                try{p=new Profiler({sampleInterval:10,maxBufferSize:20000});}catch(e){console.log('[probe] 計測失敗 '+e);return;}
-                setTimeout(function(){p.stop().then(function(t){
-                  var self={},all={},total=t.samples.length,js=0;
-                  function key(i){var f=t.frames[i];return (f.name||'(無名)')+' '+(f.resourceId!=null?t.resources[f.resourceId].split('/').pop():'')+':'+(f.line||0);}
-                  t.samples.forEach(function(s){
-                    if(s.stackId==null)return; js++;
-                    var st=t.stacks[s.stackId],seen={};
-                    var k=key(st.frameId);self[k]=(self[k]||0)+1;
-                    while(st){k=key(st.frameId);if(!seen[k]){seen[k]=1;all[k]=(all[k]||0)+1;}st=st.parentId!=null?t.stacks[st.parentId]:null;}
-                  });
-                  function top(o){return Object.keys(o).sort(function(a,b){return o[b]-o[a];}).slice(0,12).map(function(k){return Math.round(o[k]*100/total)+'% '+k;}).join(' | ');}
-                  console.log('[probe] JS使用 '+Math.round(js*100/total)+'% ('+total+'回)');
-                  console.log('[probe] 自分: '+top(self));
-                  console.log('[probe] 合計: '+top(all));
-                });},6000);
               }
             })();
         """
@@ -101,6 +107,7 @@ class MvActivity : Activity() {
             return
         }
         log("=== MV/MZ 起動: ${dir.path}", reset = true)
+        log("[probe] アプリ版 " + packageManager.getPackageInfo(packageName, 0).versionName)
 
         web = WebView(this)
         web.setBackgroundColor(0xFF000000.toInt())
