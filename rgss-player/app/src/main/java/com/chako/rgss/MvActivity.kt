@@ -46,6 +46,13 @@ class MvActivity : Activity() {
               }
               requestAnimationFrame(f);
               // 重いとき: そのまま→効果(フィルタ)無し→さらにマップの絵も無し、を6秒ずつ比べる
+              // 軽量化: 映り込み（キャラ1体ごとに効果が掛かり、WebView ではとても重い）は描かない
+              var lt=setInterval(function(){
+                var R=window.Sprite_ReflectionCharacter;if(!R)return;clearInterval(lt);
+                var u=R.prototype.update;
+                R.prototype.update=function(){u.apply(this,arguments);this.renderable=false;};
+                console.log('[probe] 映り込みを切った');
+              },200);
               var tested=false;
               function test(sc){
                 fx(sc);
