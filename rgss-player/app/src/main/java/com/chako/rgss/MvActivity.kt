@@ -3,7 +3,9 @@ package com.chako.rgss
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -14,6 +16,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.TextView
 import java.io.ByteArrayInputStream
 import java.io.File
 import org.json.JSONObject
@@ -99,6 +102,7 @@ class MvActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 view.evaluateJavascript(PROBE, null)
+                view.evaluateJavascript(assets.open("chako_cheat_mz.js").bufferedReader().use { it.readText() }, null)
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -114,6 +118,18 @@ class MvActivity : Activity() {
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         root.addView(PadView(this, passThrough = true) { id, down -> press(id, down) },
             FrameLayout.LayoutParams(-1, -1))
+        val dp = resources.displayMetrics.density
+        val cheat = TextView(this).apply {
+            text = "チート"
+            textSize = 13f
+            setTextColor(Color.argb(220, 255, 255, 255))
+            setBackgroundColor(Color.argb(90, 0, 0, 0))
+            setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+            setOnClickListener { web.evaluateJavascript("window.ChakoCheat&&ChakoCheat.toggle()", null) }
+        }
+        root.addView(cheat, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            setMargins(0, (8 * dp).toInt(), (8 * dp).toInt(), 0)
+        })
         setContentView(root)
         hideBars()
         web.loadUrl("https://$HOST/index.html")
