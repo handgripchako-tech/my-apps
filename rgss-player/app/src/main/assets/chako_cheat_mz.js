@@ -105,9 +105,10 @@
   function installAuto() {
     if (installed) return;
     installed = true;
-    var isAuto = Game_BattlerBase.prototype.isAutoBattle;
-    Game_BattlerBase.prototype.isAutoBattle = function () {
-      return (auto && !!this.isActor && this.isActor()) || isAuto.call(this);
+    // 戦闘プラグイン（VisuStella STB など）が Game_Actor 側で判定を上書きするので、そこを包む
+    var isAuto = Game_Actor.prototype.isAutoBattle;
+    Game_Actor.prototype.isAutoBattle = function () {
+      return auto || isAuto.call(this);
     };
     // オート中はスキルを使わず、通常攻撃だけ（相手はランダム）
     var make = Game_Actor.prototype.makeAutoBattleActions;
@@ -126,22 +127,18 @@
         if (party && party.active) {
           party.deactivate(); this.commandFight();
         } else if (actor && actor.active && BattleManager.actor()) {
-          BattleManager.actor().makeActions(); actor.deactivate(); this.selectNextCommand();
+          BattleManager.actor().makeAutoBattleActions(); actor.deactivate(); this.selectNextCommand();
         }
       }
       update.call(this);
     };
   }
-  // 戦闘の画面がすでに作られていても効くように、読み込まれしだい入れる
-  var wait = setInterval(function () {
-    if (typeof Scene_Battle === 'undefined' || typeof BattleManager === 'undefined') return;
-    clearInterval(wait);
-    installAuto();
-  }, 200);
 
   window.ChakoCheat = {
     auto: function () {
-      if (installed && inGame() && $gameParty.inBattle()) setAuto(!auto);
+      if (!inGame() || !$gameParty.inBattle()) return;
+      installAuto();   // 全部のプラグインが読み込まれた後（最初に押したとき）に入れる
+      setAuto(!auto);
     },
     toggle: function () {
       if (box) return close();
