@@ -3,7 +3,6 @@ package com.chako.rgss
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -104,15 +103,14 @@ class MvActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 view.evaluateJavascript(PROBE, null)
-                for (js in listOf("chako_cheat_mz.js", "chako_nav_mz.js", "chako_mobile_mz.js")) {
+                for (js in listOf("chako_cheat_mz.js", "chako_nav_mz.js")) {
                     view.evaluateJavascript(assets.open(js).bufferedReader().use { it.readText() }, null)
                 }
             }
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                if (m.message().startsWith("[orient]")) orient(m.message().endsWith("portrait"))
-                else if (m.message().startsWith("[probe]")) log(m.message())
+                if (m.message().startsWith("[probe]")) log(m.message())
                 else if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
                     log("${m.message()} (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
                 return true
@@ -135,7 +133,6 @@ class MvActivity : Activity() {
         val top = LinearLayout(this)
         for ((label, js) in listOf(
             "移動" to "window.ChakoCheat&&ChakoCheat.close();window.ChakoNav&&ChakoNav.toggle()",
-            "縦横" to "window.ChakoMobile&&ChakoMobile.flip()",
             "チート" to "window.ChakoNav&&ChakoNav.close();window.ChakoCheat&&ChakoCheat.toggle()",
         )) {
             top.addView(topButton(label, js), LinearLayout.LayoutParams(-2, -2).apply { marginStart = (6 * dp).toInt() })
@@ -146,11 +143,6 @@ class MvActivity : Activity() {
         setContentView(root)
         hideBars()
         web.loadUrl("https://$HOST/index.html")
-    }
-
-    private fun orient(portrait: Boolean) {
-        requestedOrientation = if (portrait) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
     private fun press(id: Int, down: Boolean) {

@@ -1,7 +1,7 @@
 // ツクールMV/MZ: 今のマップの出入口・人・調べる所を一覧にして、選ぶとそこまで移動する。右上の「移動」ボタン。
 (function () {
   if (window.ChakoNav) return;
-  var box = null, nav = null, hooked = false, warpMode = false, toastEl = null;
+  var box = null, nav = null, hooked = false, warpMode = true, toastEl = null;
 
   function onMap() {
     return typeof $gameMap !== 'undefined' && $gameMap && window.SceneManager &&
@@ -258,7 +258,6 @@
       hook();
       box = el(document.body, 'div', '', 'position:fixed;top:4%;bottom:4%;left:22%;right:22%;overflow-y:auto;' +
         'z-index:9999;padding:10px;background:rgba(10,10,30,.93);color:#fff;border-radius:10px;font:16px sans-serif;touch-action:pan-y');
-      if (window.innerHeight > window.innerWidth) box.style.left = box.style.right = '4%';
       // メニューを触った操作がゲームに伝わらないようにする
       ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'wheel']
         .forEach(function (t) { box.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true }); });
