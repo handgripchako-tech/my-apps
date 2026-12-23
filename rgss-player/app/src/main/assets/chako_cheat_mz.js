@@ -109,6 +109,13 @@
     Game_BattlerBase.prototype.isAutoBattle = function () {
       return (auto && !!this.isActor && this.isActor()) || isAuto.call(this);
     };
+    // オート中はスキルを使わず、通常攻撃だけ（相手はランダム）
+    var make = Game_Actor.prototype.makeAutoBattleActions;
+    Game_Actor.prototype.makeAutoBattleActions = function () {
+      if (!auto) return make.apply(this, arguments);
+      for (var i = 0; i < this.numActions(); i++) this.action(i).setAttack();
+      this.setActionState('waiting');
+    };
     var end = BattleManager.endBattle;
     BattleManager.endBattle = function () { setAuto(false); return end.apply(this, arguments); };
     var update = Scene_Battle.prototype.update;
