@@ -16,6 +16,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -119,15 +120,20 @@ class MvActivity : Activity() {
         root.addView(PadView(this, passThrough = true) { id, down -> press(id, down) },
             FrameLayout.LayoutParams(-1, -1))
         val dp = resources.displayMetrics.density
-        val cheat = TextView(this).apply {
-            text = "チート"
+        fun topButton(label: String, js: String) = TextView(this).apply {
+            text = label
             textSize = 13f
             setTextColor(Color.argb(220, 255, 255, 255))
             setBackgroundColor(Color.argb(90, 0, 0, 0))
             setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
-            setOnClickListener { web.evaluateJavascript("window.ChakoCheat&&ChakoCheat.toggle()", null) }
+            setOnClickListener { web.evaluateJavascript("window.ChakoCheat&&ChakoCheat.$js()", null) }
         }
-        root.addView(cheat, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(topButton("オート", "auto"), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
+            addView(topButton("チート", "toggle"))
+        }
+        root.addView(top, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
             setMargins(0, (8 * dp).toInt(), (8 * dp).toInt(), 0)
         })
         setContentView(root)

@@ -93,7 +93,49 @@
     toggle('noenc', '敵と遭遇しない');
     toggle('thru', '壁をすり抜ける');
   }
+  // ---------- 右上の「オート」ボタン: 戦闘を自動で進める。もう一度押すか戦闘終了で解除 ----------
+  var auto = false, mark = null, installed = false;
+  function setAuto(v) {
+    auto = v;
+    if (v && !mark) {
+      mark = el(document.body, 'div', 'オート中', 'position:fixed;top:8px;left:50%;transform:translateX(-50%);' +
+        'z-index:9998;padding:4px 12px;background:rgba(0,0,0,.6);color:#ff9;border-radius:6px;font:14px sans-serif;pointer-events:none');
+    } else if (!v && mark) { mark.remove(); mark = null; }
+  }
+  function installAuto() {
+    if (installed) return;
+    installed = true;
+    var isAuto = Game_BattlerBase.prototype.isAutoBattle;
+    Game_BattlerBase.prototype.isAutoBattle = function () {
+      return (auto && !!this.isActor && this.isActor()) || isAuto.call(this);
+    };
+    var end = BattleManager.endBattle;
+    BattleManager.endBattle = function () { setAuto(false); return end.apply(this, arguments); };
+    var update = Scene_Battle.prototype.update;
+    Scene_Battle.prototype.update = function () {
+      // コマンド入力の途中で押されたときは、残りの入力を1コマずつ自動で済ませる
+      var party = this._partyCommandWindow, actor = this._actorCommandWindow;
+      if (auto && BattleManager.isInputting()) {
+        if (party && party.active) {
+          party.deactivate(); this.commandFight();
+        } else if (actor && actor.active && BattleManager.actor()) {
+          BattleManager.actor().makeActions(); actor.deactivate(); this.selectNextCommand();
+        }
+      }
+      update.call(this);
+    };
+  }
+  // 戦闘の画面がすでに作られていても効くように、読み込まれしだい入れる
+  var wait = setInterval(function () {
+    if (typeof Scene_Battle === 'undefined' || typeof BattleManager === 'undefined') return;
+    clearInterval(wait);
+    installAuto();
+  }, 200);
+
   window.ChakoCheat = {
+    auto: function () {
+      if (installed && inGame() && $gameParty.inBattle()) setAuto(!auto);
+    },
     toggle: function () {
       if (box) return close();
       if (!inGame()) return;  // タイトル画面などでは開かない
