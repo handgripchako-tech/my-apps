@@ -39,41 +39,21 @@ class MvActivity : Activity() {
                 if(t-start>=5000){
                   var sc=window.SceneManager&&SceneManager._scene;
                   console.log('[probe] fps='+(n*1000/(t-start)).toFixed(1)+' 最長='+worst.toFixed(0)+'ms 場面='+(sc?sc.constructor.name:'?'));
-                  if(!tested&&n*1000/(t-start)<20&&sc&&sc.constructor.name==='Scene_Map'){tested=true;try{test();}catch(e){console.log('[probe] 試験失敗 '+e);}}
                   n=0;worst=0;start=t; if(++count>=60)return;
                 }
                 requestAnimationFrame(f);
               }
               requestAnimationFrame(f);
-              // 重いとき: そのまま→効果(フィルタ)無し→さらにマップの絵も無し、を6秒ずつ比べる
-              // 重いとき: 効果を1種類ずつ切って速さを比べる（4秒ずつ）
-              var tested=false;
-              function test(){
-                var fsys=Graphics._app.renderer.filter,push=fsys.push,pop=fsys.pop,stack=[],off=null,seen={},frames=0;
-                function key(t,fl){return t.constructor.name+':'+fl.map(function(f){var u=Object.keys(f.uniforms||{}).slice(0,3).join('/');return f.constructor.name.length>2?f.constructor.name:'['+u+']';}).join('+');}
+              // 軽量化: 1枚に5種類以上重ねた効果（色ずれ・ぼかし・にじみ等）は、WebView では極端に重いので掛けない
+              var lt=setInterval(function(){
+                var app=window.Graphics&&Graphics._app;if(!app||!app.renderer||!app.renderer.filter)return;clearInterval(lt);
+                var fsys=app.renderer.filter,push=fsys.push,pop=fsys.pop,stack=[],told=false;
                 fsys.push=function(t,fl){
-                  var k=key(t,fl);seen[k]=(seen[k]||0)+1;
-                  if(off==='*'||off===k){stack.push(false);return;}
+                  if(fl.length>=5){stack.push(false);if(!told){told=true;console.log('[probe] 重ね掛けの効果を切った '+fl.length+'種');}return;}
                   stack.push(true);return push.call(this,t,fl);
                 };
                 fsys.pop=function(){if(stack.pop()!==false)return pop.call(this);};
-                function measure(ms,done){
-                  seen={};frames=0;var t0=performance.now(),on=true;
-                  (function f(){if(on){frames++;requestAnimationFrame(f);}})();
-                  setTimeout(function(){on=false;done(frames*1000/(performance.now()-t0));},ms);
-                }
-                measure(4000,function(base){
-                  var n=Math.max(1,frames),cnt={};
-                  Object.keys(seen).forEach(function(k){cnt[k]=seen[k]/n;});
-                  var keys=Object.keys(cnt).sort(function(a,b){return cnt[b]-cnt[a];}).slice(0,12),i=0;
-                  console.log('[probe] 試験 そのまま fps='+base.toFixed(1)+' 効果'+keys.length+'種');
-                  (function next(){
-                    if(i>=keys.length){off=null;fsys.push=push;fsys.pop=pop;console.log('[probe] 試験おわり');return;}
-                    var k=keys[i++];off=k;
-                    measure(4000,function(v){console.log('[probe] 切 '+k+' '+cnt[k].toFixed(0)+'回 fps='+v.toFixed(1));next();});
-                  })();
-                });
-              }
+              },200);
             })();
         """
 
