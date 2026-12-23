@@ -16,6 +16,12 @@ class PadView(
     private val send: (Int, Boolean) -> Unit = { id, down -> Native.nJoy(id, down) },
 ) : View(ctx) {
 
+    companion object {
+        const val PAGE_UP = 10    // L（Q）
+        const val PAGE_DOWN = 11  // R（W）
+        const val AUTO = 15       // オート戦闘（ゲームのキーではない）
+    }
+
     private class Btn(val id: Int, val label: String) {
         var x = 0f
         var y = 0f
@@ -27,7 +33,9 @@ class PadView(
     private val margin = 28 * d
     private var padX = 0f
     private var padY = 0f
-    private val btns = listOf(Btn(Native.A, "決定"), Btn(Native.B, "キャンセル"), Btn(Native.X, "ダッシュ"))
+    // MV/MZ（passThrough）だけ、オートと L/R（Q/W）を足す
+    private val btns = listOf(Btn(Native.A, "決定"), Btn(Native.B, "キャンセル"), Btn(Native.X, "ダッシュ")) +
+        if (passThrough) listOf(Btn(AUTO, "オート"), Btn(PAGE_UP, "L (Q)"), Btn(PAGE_DOWN, "R (W)")) else emptyList()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 255, 255, 255) }
     private val press = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(140, 255, 255, 255) }
@@ -52,6 +60,12 @@ class PadView(
         btns[0].x = bx; btns[0].y = by - btnR * 1.4f                       // 決定（右）
         btns[1].x = bx - btnR * 2.5f; btns[1].y = by                       // キャンセル（左下）
         btns[2].x = bx - btnR * 2.5f; btns[2].y = by - btnR * 2.8f         // ダッシュ（左上）
+        if (passThrough) {
+            btns[3].x = bx; btns[3].y = by - btnR * 4.2f                   // オート（決定の上）
+            val sy = maxOf(btnR * 2.2f, h * 0.2f)                          // L/R は左右の上の方
+            btns[4].x = margin + btnR; btns[4].y = sy
+            btns[5].x = bx; btns[5].y = sy
+        }
     }
 
     override fun onDraw(c: Canvas) {

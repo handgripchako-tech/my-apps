@@ -16,7 +16,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -128,21 +127,8 @@ class MvActivity : Activity() {
             setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
             setOnClickListener { web.evaluateJavascript("window.ChakoCheat&&ChakoCheat.$js", null) }
         }
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(topButton("オート", "auto()"), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
-            addView(topButton("チート", "toggle()"))
-        }
-        root.addView(top, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+        root.addView(topButton("チート", "toggle()"), FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
             setMargins(0, (8 * dp).toInt(), (8 * dp).toInt(), 0)
-        })
-        val keys = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(topButton("  Q  ", "key('pageup')"), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
-            addView(topButton("  W  ", "key('pagedown')"))
-        }
-        root.addView(keys, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            setMargins((8 * dp).toInt(), (8 * dp).toInt(), 0, 0)
         })
         setContentView(root)
         hideBars()
@@ -150,6 +136,10 @@ class MvActivity : Activity() {
     }
 
     private fun press(id: Int, down: Boolean) {
+        if (id == PadView.AUTO) {
+            if (down) web.evaluateJavascript("window.ChakoCheat&&ChakoCheat.auto()", null)
+            return
+        }
         val name = when (id) {
             Native.UP -> "up"
             Native.DOWN -> "down"
@@ -157,6 +147,8 @@ class MvActivity : Activity() {
             Native.RIGHT -> "right"
             Native.A -> "ok"
             Native.B -> "escape"
+            PadView.PAGE_UP -> "pageup"
+            PadView.PAGE_DOWN -> "pagedown"
             else -> "shift"
         }
         web.evaluateJavascript("window.Input&&(Input._currentState['$name']=$down)", null)
