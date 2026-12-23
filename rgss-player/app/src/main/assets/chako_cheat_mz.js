@@ -102,6 +102,11 @@
         'z-index:9998;padding:4px 12px;background:rgba(0,0,0,.6);color:#ff9;border-radius:6px;font:14px sans-serif;pointer-events:none');
     } else if (!v && mark) { mark.remove(); mark = null; }
   }
+  function fill(a) {
+    if (!auto || !a || !a.isActor() || !a.canMove() || a.isConfused()) return;
+    var act = a.currentAction();
+    if (act && !act.item()) a.makeAutoBattleActions();
+  }
   function installAuto() {
     if (installed) return;
     installed = true;
@@ -117,6 +122,12 @@
       for (var i = 0; i < this.numActions(); i++) this.action(i).setAttack();
       this.setActionState('waiting');
     };
+    // 開始直後に押すと、行動の枠だけできて中身が空のまま順番が来る（何もしない）。空なら通常攻撃を入れる
+    var turn = BattleManager.processTurn;
+    BattleManager.processTurn = function () {
+      fill(this._subject);
+      return turn.apply(this, arguments);
+    };
     var end = BattleManager.endBattle;
     BattleManager.endBattle = function () { setAuto(false); return end.apply(this, arguments); };
     var update = Scene_Battle.prototype.update;
@@ -130,6 +141,7 @@
           BattleManager.actor().makeAutoBattleActions(); actor.deactivate(); this.selectNextCommand();
         }
       }
+      if (auto) $gameParty.battleMembers().forEach(fill);
       update.call(this);
     };
   }
