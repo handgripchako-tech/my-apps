@@ -189,6 +189,24 @@ class Pmd {
     return File('${pd.path}/pmdsrc/$stem.m');
   }
 
+  /// 全リストの絞り込みに使う曲の種類（元データが無い普通の音声は audio）
+  static String kindOf(Directory? pd, String path) {
+    var src = path;
+    if (path.startsWith('local:') && pd != null) {
+      final f = srcFile(pd, _stemOf(path.substring(6)));
+      if (f.existsSync()) src = f.path;
+    }
+    final p = src.toLowerCase();
+    if (_isMid(p) || _isMus(p)) return 'midi';
+    if (isNsf(p) || p.endsWith('.nes')) return 'nes';
+    if (isSpc(p)) return 'spc';
+    if (isAgb(p)) return 'gba';
+    if (isDew(p) || isBfm(p)) return 'ps';
+    if (p.endsWith('.m') || p.endsWith('.m2') || p.endsWith('.mz') || p.endsWith('.mp') ||
+        _isMdt(p) || _isWm(p) || _isPai(p) || _isFal(p)) return 'pc98';
+    return 'audio';
+  }
+
   /// PMD本体が保存されているか(同期で調べる)
   static bool hasSrc(Directory? pd, String fn) =>
       pd != null && srcFile(pd, _stemOf(fn)).existsSync();

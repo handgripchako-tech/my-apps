@@ -27,6 +27,16 @@ const String kMono = 'monospace';
 const double kRow = 46.0;
 /// 全リストをまとめた仮のリストのID（保存はしない）
 const String kAllId = '*all*';
+/// 全リストの絞り込みに出す曲の種類（この順に並べる）
+const Map<String, String> kKindNames = {
+  'audio': '音声',
+  'pc98': 'PC98',
+  'midi': 'MIDI',
+  'nes': 'ファミコン',
+  'spc': 'スーファミ',
+  'gba': 'GBA',
+  'ps': 'PS',
+};
 
 const Color kBg = Color(0xFF000000);
 const Color kLine = Color(0xFFC8C8C8);
@@ -146,6 +156,7 @@ class AppState {
   bool norm;
   bool viz; // スペアナ・鍵盤の表示 (OFFなら描画も解析データの取得もしない。電池節約)
   String dir;
+  Set<String> kinds = {}; // 全リストで再生する曲の種類（空なら全部）
 
   AppState({
     List<PList>? pls,
@@ -184,6 +195,7 @@ class AppState {
     s.norm = j['norm'] != false;
     s.viz = j['viz'] == true;
     s.dir = (j['dir'] ?? '').toString();
+    if (j['kinds'] is List) s.kinds = {for (final k in j['kinds'] as List) k.toString()};
     return s;
   }
 
@@ -203,6 +215,7 @@ class AppState {
         'norm': norm,
         'viz': viz,
         'dir': dir,
+        'kinds': kinds.toList(),
       };
 }
 
@@ -1044,7 +1057,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
       final i = pl == null ? -1 : pl.items.indexWhere((x) => x.u == u);
       if (i >= 0) {
         final vu = _allUOf(pl!.items[i]);
-        if (vu != null) {
+        if (vu != null && _allView().items.any((x) => x.u == vu)) {
           await playItem(kAllId, vu);
           return;
         }
@@ -1063,7 +1076,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
         if (vu != null) {
           playPl = kAllId;
           playU = vu;
-          order = _buildOrder(_allList(), vu);
+          order = _buildOrder(_allView(), vu);
         }
       } else if (!allMode && playPl == kAllId) {
         // 今の曲が入っているリストに戻る
@@ -1104,9 +1117,56 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     return _allCache = PList(id: kAllId, name: '全リスト', items: items);
   }
 
+  final Map<String, String> _kindCache = {};
+
+  String kindOf(Item it) {
+    final pd = off.phoneDir;
+    if (pd == null) return Pmd.kindOf(null, it.p);
+    return _kindCache[it.p] ??= Pmd.kindOf(pd, it.p);
+  }
+
+  /// 全リストにある種類ごとの曲数
+  Map<String, int> kindCounts() {
+    final n = <String, int>{};
+    for (final it in _allList().items) {
+      final k = kindOf(it);
+      n[k] = (n[k] ?? 0) + 1;
+    }
+    return n;
+  }
+
+  /// 選んでいる種類（もう曲が無い種類は数えない）
+  Set<String> get activeKinds =>
+      S.kinds.isEmpty ? <String>{} : S.kinds.intersection(kindCounts().keys.toSet());
+
+  /// 全リストのうち、選んでいる種類の曲だけ。表示と再生はこれを使う
+  PList _allView() {
+    final all = _allList();
+    final ks = activeKinds;
+    if (ks.isEmpty) return all;
+    return PList(id: kAllId, name: '全リスト', items: [
+      for (final it in all.items)
+        if (ks.contains(kindOf(it))) it
+    ]);
+  }
+
+  /// 種類を選ぶ／外す。null は「全部」
+  void toggleKind(String? k) {
+    if (k == null) {
+      S.kinds = {};
+    } else {
+      final ks = activeKinds;
+      if (!ks.remove(k)) ks.add(k);
+      S.kinds = ks;
+    }
+    if (playPl == kAllId) order = _buildOrder(_allView(), playU);
+    _save();
+    _notify();
+  }
+
   /// 全リストをシャッフルして再生する
   Future<void> playAllShuffle() async {
-    final pl = _allList();
+    final pl = _allView();
     if (pl.items.isEmpty) {
       toast('曲がありません');
       return;
@@ -1117,12 +1177,13 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     }
     allMode = true;
     final u = pl.items[_rnd.nextInt(pl.items.length)].u;
-    toast('全リスト（${pl.items.length}曲）をシャッフル再生');
+    final names = activeKinds.map((k) => kKindNames[k]).join('・');
+    toast('全リスト${names.isEmpty ? '' : ' [$names]'}（${pl.items.length}曲）をシャッフル再生');
     await playItem(kAllId, u);
   }
 
   PList? _pl(String? id) {
-    if (id == kAllId) return _allList();
+    if (id == kAllId) return _allView();
     for (final p in S.pls) {
       if (p.id == id) return p;
     }
@@ -1132,7 +1193,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
   PList get curPl => _pl(S.cur) ?? S.pls.first;
 
   Item? get nowItem {
-    final pl = _pl(playPl);
+    final pl = playPl == kAllId ? _allList() : _pl(playPl);
     final u = playU;
     if (pl == null || u == null) return null;
     for (final i in pl.items) {
@@ -1737,6 +1798,7 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
     }
     final it = S.shuffle ? pl.items[_rnd.nextInt(pl.items.length)] : pl.items.first;
     order = [];
+    if (pl.id == kAllId) allMode = true;
     await playItem(pl.id, it.u);
   }
 
@@ -3131,6 +3193,7 @@ class _HomePageState extends State<HomePage> {
                   _controls(),
                   const SizedBox(height: 8),
                   _tabs(pl),
+                  if (pl.id == kAllId) _kindBar(),
                   const SizedBox(height: 8),
                   Expanded(child: _list(pl)),
                 ],
@@ -3422,6 +3485,55 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(width: 6),
           RBtn('menu', bg: kBg, fg: kGreen, onTap: _menuPl),
         ],
+      ),
+    );
+  }
+
+  // 全リストの種類の絞り込み（複数選べる）と、そのまま再生するボタン
+  Widget _kindBar() {
+    final counts = h.kindCounts();
+    if (counts.isEmpty) return const SizedBox.shrink();
+    final on = h.activeKinds;
+    Widget chip(String label, bool sel, VoidCallback f) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: RBtn(label,
+              bg: kBg,
+              fg: sel ? kGreen : kMut,
+              border: sel ? kGreen : kLine,
+              fontSize: 13,
+              pad: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              onTap: () {
+                _sel.clear();
+                f();
+              }),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          children: [
+            RBtn('▶再生',
+                bg: kBg,
+                fg: kCyan,
+                border: kCyan,
+                fontSize: 13,
+                pad: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                onTap: h.startViewed),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  chip('全部', on.isEmpty, () => h.toggleKind(null)),
+                  for (final e in kKindNames.entries)
+                    if (counts.containsKey(e.key))
+                      chip('${e.value}:${counts[e.key]}', on.contains(e.key), () => h.toggleKind(e.key)),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
