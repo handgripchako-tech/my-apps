@@ -65,6 +65,10 @@ class PadView(
             val sy = maxOf(btnR * 2.2f, h * 0.2f)                          // L/R は左右の上の方
             btns[4].x = margin + btnR; btns[4].y = sy
             btns[5].x = bx; btns[5].y = sy
+            if (h > w) {   // 縦画面: 上はゲームと会話欄なので、L/R は下の操作欄にまとめる
+                btns[4].y = h - 250 * d
+                btns[5].x = bx - btnR * 2.5f; btns[5].y = h - 250 * d
+            }
         }
     }
 

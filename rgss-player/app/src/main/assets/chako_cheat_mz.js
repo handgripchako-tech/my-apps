@@ -135,6 +135,7 @@
   }
 
   window.ChakoCheat = {
+    close: close,
     auto: function () {
       if (!inGame() || !$gameParty.inBattle()) return;
       installAuto();   // 全部のプラグインが読み込まれた後（最初に押したとき）に入れる
@@ -147,6 +148,7 @@
       msg = ''; page = null;
       box = el(document.body, 'div', '', 'position:fixed;top:5%;bottom:5%;left:20%;right:20%;overflow-y:auto;' +
         'z-index:9999;padding:12px;background:rgba(10,10,30,.93);color:#fff;border-radius:10px;font:16px sans-serif;touch-action:pan-y');
+      if (window.innerHeight > window.innerWidth) box.style.left = box.style.right = '4%';
       // メニューを触った操作がゲームに伝わらないようにする
       ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'wheel']
         .forEach(function (t) { box.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true }); });
