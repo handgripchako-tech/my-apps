@@ -140,6 +140,12 @@
   }, 200);
 
   window.ChakoCheat = {
+    // 左上の Q / W ボタン（分類やキャラの切り替え）
+    key: function (name) {
+      if (!window.Input && typeof Input === 'undefined') return;
+      Input._currentState[name] = true;
+      setTimeout(function () { Input._currentState[name] = false; }, 100);
+    },
     auto: function () {
       if (installed && inGame() && $gameParty.inBattle()) setAuto(!auto);
     },

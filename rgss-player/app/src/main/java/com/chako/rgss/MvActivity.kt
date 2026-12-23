@@ -126,15 +126,23 @@ class MvActivity : Activity() {
             setTextColor(Color.argb(220, 255, 255, 255))
             setBackgroundColor(Color.argb(90, 0, 0, 0))
             setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
-            setOnClickListener { web.evaluateJavascript("window.ChakoCheat&&ChakoCheat.$js()", null) }
+            setOnClickListener { web.evaluateJavascript("window.ChakoCheat&&ChakoCheat.$js", null) }
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(topButton("オート", "auto"), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
-            addView(topButton("チート", "toggle"))
+            addView(topButton("オート", "auto()"), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
+            addView(topButton("チート", "toggle()"))
         }
         root.addView(top, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
             setMargins(0, (8 * dp).toInt(), (8 * dp).toInt(), 0)
+        })
+        val keys = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(topButton("  Q  ", "key('pageup')"), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
+            addView(topButton("  W  ", "key('pagedown')"))
+        }
+        root.addView(keys, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            setMargins((8 * dp).toInt(), (8 * dp).toInt(), 0, 0)
         })
         setContentView(root)
         hideBars()
