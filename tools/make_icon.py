@@ -196,8 +196,15 @@ def g_approve(d):  # 丸いボタン + チェック
     line(d, [(300, 440), (400, 540), (575, 335)], 62)
 
 
+def g_cmdbook(d):  # ターミナルの「>_」+ コピーの枠
+    rrect(d, (160, 200, 704, 664), 56, outline=WHITE, width=34)
+    line(d, [(270, 330), (380, 432), (270, 534)], 46)
+    line(d, [(450, 540), (590, 540)], 46)
+
+
 # キー: (絵, 背景の色1, 背景の色2)
 SPECS = {
+    "cmdbook":  (g_cmdbook,  "#2E7D5B", "#0B2A20"),
     "approve":  (g_approve,  "#2E9E4F", "#0E4D2A"),
     "gallery":  (g_gallery,  "#1F8A70", "#0B4F3F"),
     "filer":    (g_filer,    "#2B55C7", "#0A1A55"),
