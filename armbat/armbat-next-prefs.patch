@@ -1,0 +1,25 @@
+diff --git a/app/src/main/java/dev/armbat/GuestLauncher.kt b/app/src/main/java/dev/armbat/GuestLauncher.kt
+index 8282f21..18d45cf 100644
+--- a/app/src/main/java/dev/armbat/GuestLauncher.kt
++++ b/app/src/main/java/dev/armbat/GuestLauncher.kt
+@@ -1026,10 +1026,16 @@ class GuestLauncher(
+          * [guestPreferenceName] carries the reason the name is prefixed.
+          */
+         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+-            super.getSharedPreferences(
+-                guestPreferenceName(guestPackage, name),
+-                legacyMode(mode),
+-            )
++            // Kept as a file in the guest's tree (see FilePrefs), so a save the
++            // guest keeps in its preferences can be copied out and back.
++            FilePrefs.of(
++                File(File(GuestStorage.dataDir(guestPackage), "shared_prefs"), name.replace('/', '_') + ".xml"),
++            ) {
++                super.getSharedPreferences(
++                    guestPreferenceName(guestPackage, name),
++                    legacyMode(mode),
++                ).all
++            }
+ 
+         /**
+          * A service of another package that this phone does not have.
