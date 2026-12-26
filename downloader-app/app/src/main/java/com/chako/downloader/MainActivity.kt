@@ -8,14 +8,12 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Patterns
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.CookieManager
-import android.webkit.URLUtil
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -24,12 +22,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLDecoder
 import java.util.concurrent.Executors
 
-private const val DEFAULT_BASE = "https://test-server.tail71fb16.ts.net"
+internal const val DEFAULT_BASE = "https://test-server.tail71fb16.ts.net"
 
 /** 大きいファイルを「サーバー(NAS)」か「スマホ」に落とす。どちらもこの画面を閉じても続く。 */
 class MainActivity : Activity() {
@@ -68,6 +63,9 @@ class MainActivity : Activity() {
             button("サーバー(NAS)に保存") { toServer() },
             button("スマホに保存") { toPhone() },
         ))
+        root.addView(row(button("アプリ内ブラウザで開く（リンクが取れないとき）") {
+            startActivity(Intent(this, BrowserActivity::class.java).putExtra("url", input.text.toString().trim()))
+        }))
         root.addView(title("スマホ"))
         phoneList = column(); root.addView(phoneList)
         root.addView(title("サーバー"))
@@ -126,52 +124,13 @@ class MainActivity : Activity() {
         input.setText("")
         toast("ファイル名を確認しています…")
         net.execute {
-            val name = guessName(u)
+            val name = Net.guessName(u)
             ui.post { enqueue(u, name, CookieManager.getInstance().getCookie(u)) }
         }
     }
 
-    /** 配布元に聞いてファイル名を決める（聞けなければURLから） */
-    private fun guessName(u: String): String {
-        var finalUrl = u
-        var disposition: String? = null
-        var type: String? = null
-        try {
-            val c = URL(u).openConnection() as HttpURLConnection
-            c.requestMethod = "HEAD"; c.connectTimeout = 8000; c.readTimeout = 8000
-            if (c.responseCode in 200..299) {
-                finalUrl = c.url.toString()
-                disposition = c.getHeaderField("Content-Disposition")
-                type = c.contentType?.substringBefore(';')
-            }
-            c.disconnect()
-        } catch (_: Exception) {
-        }
-        // filename*=UTF-8''… の形（日本語名）は自分で読む
-        val star = disposition?.let { Regex("filename\\*=(?i:utf-8)''([^;]+)").find(it)?.groupValues?.get(1) }
-        val raw = if (star != null) URLDecoder.decode(star.replace("+", "%2B"), "UTF-8")
-        else URLUtil.guessFileName(finalUrl, disposition, type)
-        return safeName(raw)
-    }
-
-    private fun safeName(n: String) =
-        n.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trimStart('.').takeLast(120).ifEmpty { "download.bin" }
-
     private fun enqueue(u: String, name: String, cookie: String?) {
-        try {
-            val r = DownloadManager.Request(Uri.parse(u))
-                .setTitle(name)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(false)
-            if (cookie != null) r.addRequestHeader("Cookie", cookie)
-            dm.enqueue(r)
-            toast("スマホのダウンロードを始めました")
-            showPhone()
-        } catch (e: Exception) {
-            toast("始められませんでした: ${e.message}")
-        }
+        if (Net.enqueue(this, u, name, cookie, null, null)) showPhone()
     }
 
     private fun showPhone() {
@@ -228,7 +187,7 @@ class MainActivity : Activity() {
         loading = true
         val from = base
         net.execute {
-            val result = runCatching { request("$from/dl/api/list", null) }
+            val result = runCatching { Net.request("$from/dl/api/list", null) }
             ui.post {
                 loading = false
                 result.fold({ showServer(it) }, { e ->
@@ -279,7 +238,7 @@ class MainActivity : Activity() {
             serverList.addView(label("$name\n${size(f.getLong("size"))}"))
             serverList.addView(row(button("スマホに取り込む") {
                 val u = "$base/dl/api/file?name=" + Uri.encode(name)
-                enqueue(u, safeName(name), null)
+                enqueue(u, Net.safeName(name), null)
             }))
         }
         if (jobs.length() == 0 && files.length() == 0 && error.isEmpty()) serverList.addView(label("なし"))
@@ -289,32 +248,10 @@ class MainActivity : Activity() {
     private fun post(op: String, body: JSONObject, ok: () -> Unit) {
         val from = base
         net.execute {
-            val result = runCatching { request("$from/dl/api/$op", body) }
+            val result = runCatching { Net.request("$from/dl/api/$op", body) }
             ui.post {
                 result.fold({ ok(); lastServer = ""; loadServer() }, { toast(it.message ?: "失敗しました") })
             }
-        }
-    }
-
-    private fun request(u: String, body: JSONObject?): JSONObject {
-        val c = URL(u).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 20000
-        try {
-            if (body != null) {
-                c.requestMethod = "POST"; c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json")
-                c.setRequestProperty("X-Dl", "1")
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-            }
-            val code = c.responseCode
-            val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code >= 400) {
-                val msg = runCatching { JSONObject(text).getString("error") }.getOrDefault("エラー $code")
-                throw RuntimeException(msg)
-            }
-            return JSONObject(text)
-        } finally {
-            c.disconnect()
         }
     }
 
