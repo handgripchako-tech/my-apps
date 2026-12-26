@@ -22,7 +22,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.os.Vibrator
 import android.view.Gravity
 import android.view.MotionEvent
@@ -74,6 +76,22 @@ class FloatService : Service() {
     private val check = Runnable { checkCopy() }
     private var field: EditText? = null
     private var note: TextView? = null
+    // 質問への答え（"" = 答えない）と、やり直し用の直前のコマンド
+    private var answer = ""
+    private var lastRaw: String? = null
+    // Termux の返事を確認してから送るまでの間だけ持つ
+    private class Secret(val cmd: String, val password: String, val answer: String)
+    private var secret: Secret? = null
+    private val forget = Runnable {
+        if (secret != null) {
+            secret = null
+            running = false
+            refresh()
+            toast("Termux から返事がないので中止しました")
+        }
+    }
+    private var secretField: EditText? = null
+    private var countdown: Runnable? = null
 
     // Claude（と確認用にこのアプリ）が前面なら承認ボタン、それ以外ならカメラ
     private val watch = object : Runnable {
@@ -109,11 +127,14 @@ class FloatService : Service() {
             ui.post(watch)
         }
         if (intent?.action == "result") finished(intent)
+        if (intent?.action == "pre") sendSecret(intent)
         return START_STICKY
     }
 
     override fun onDestroy() {
         alive = false
+        secret = null
+        ui.removeCallbacks(forget)
         ui.removeCallbacks(check)
         endProbe()
         Shot.hide = null
@@ -349,14 +370,18 @@ class FloatService : Service() {
             controls.add(note!!)
             val go = button("実行") {}
             go.setOnClickListener {
-                if (isDanger(input.text.toString())) Toast.makeText(this, "消す・変える操作なので長押ししてください", Toast.LENGTH_SHORT).show()
-                else execute(input.text.toString())
+                // sudo は次の画面で確認するので、ここでは長押しにしない
+                val t = input.text.toString()
+                if (!needsSudo(t) && (isDanger(t) || answer == "y"))
+                    Toast.makeText(this, "消す・変える操作なので長押ししてください", Toast.LENGTH_SHORT).show()
+                else execute(t)
             }
             go.setOnLongClickListener { execute(input.text.toString()); true }
             controls.add(input)
             controls.add(LinearLayout(this).apply {
                 addView(button("消す") { input.setText("") }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(button("ログ") { pasteLog() }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(answerButton(), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(go, LinearLayout.LayoutParams(0, -2, 1f))
             })
             // 打ち直すときは、キーボードに隠れないよう上へ移す
@@ -367,7 +392,7 @@ class FloatService : Service() {
             val r = result
             when {
                 running -> {
-                    body.addView(text("実行中…（パスワード待ちなどで進まないときは中止）", 15f))
+                    body.addView(text("実行中…（進まないときは中止。サーバー側の処理は残ることがあります）", 15f))
                     body.addView(button("中止") { cancel() })
                 }
                 r != null -> body.addView(text(r.text, 11f, Color.LTGRAY, true))
@@ -375,6 +400,22 @@ class FloatService : Service() {
                 last != null -> body.addView(text(last!!.optString("cmd") + "\n" + last!!.optString("tail"), 11f, Color.LTGRAY, true))
             }
             unread = false
+            // 質問されて止まった場合は、答えを決めて最初からやり直せる
+            val again = lastRaw
+            if (!running && again != null && r != null && asksYesNo(r.text)) {
+                controls.add(LinearLayout(this).apply {
+                    listOf("y", "n").forEach { a ->
+                        val b = button("$a で実行し直す") {}
+                        val hold = !needsSudo(again) && (a == "y" || isDanger(again))
+                        b.setOnClickListener {
+                            if (hold) toast("長押ししてください")
+                            else { answer = a; execute(again) }
+                        }
+                        if (hold) b.setOnLongClickListener { answer = a; execute(again); true }
+                        addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                })
+            }
         } else {
             if (p!!.optBoolean("danger")) body.addView(text("⚠ 消す・変える操作を含みます", 15f, 0xFFFF8A80.toInt()))
             body.addView(text(p.optString("cmd"), 14f, mono = true))
@@ -494,23 +535,160 @@ class FloatService : Service() {
             return toast("承認ボタンのアプリを開いて「Termuxの実行を許可」を押してください")
         // 失敗したときは打った内容を残す
         prefs(this).edit().putString("draft", raw).apply()
-        runCatching { runInTermux(this, cmd, (System.currentTimeMillis() % 1000000000).toInt().also { job = it }) }
-            .onSuccess {
-                // 同じコピーを次に開いたときに入れ直さない
-                prefs(this).edit().putLong("usedAt", filledAt).remove("draft").apply()
-                running = true
-                result = null
-                unread = false
-                closePanel()
-                refresh()
+        if (!needsSudo(cmd)) return start(raw, cmd, answer, null)
+        if (!Regex("""\bssh\s""").containsMatchIn(cmd))
+            return toast("sudo はサーバーだけ対応です。ssh srv 'sudo …' の形にしてください")
+        closePanel()
+        openSudo(raw, cmd)
+    }
+
+    private fun newJob() = (System.currentTimeMillis() % 1000000000).toInt().also { job = it }
+
+    /** [password] があるときは、先に空のコマンドで Termux が動くことを確かめてから渡す。 */
+    private fun start(raw: String, cmd: String, yn: String, password: String?) {
+        runCatching {
+            if (password == null) runInTermux(this, cmd, newJob(), yn)
+            else {
+                secret = Secret(cmd, password, yn)
+                runInTermux(this, "true", newJob(), action = "pre")
+                ui.postDelayed(forget, 15000)
             }
-            .onFailure { toast("実行できません: ${it.message}") }
+        }.onSuccess {
+            // 同じコピーを次に開いたときに入れ直さない
+            prefs(this).edit().putLong("usedAt", filledAt).remove("draft").apply()
+            lastRaw = raw
+            answer = ""
+            running = true
+            result = null
+            unread = false
+            closePanel()
+            refresh()
+        }.onFailure {
+            secret = null
+            toast("実行できません: ${it.message}")
+        }
+    }
+
+    /**
+     * Termux はエラー画面やログに標準入力を載せることがあるので、
+     * 設定不足などで失敗しないと分かってから、パスワードを渡す。
+     */
+    private fun sendSecret(intent: Intent) {
+        val s = secret ?: return
+        if (intent.getIntExtra("job", 0) != job) return
+        secret = null
+        ui.removeCallbacks(forget)
+        val pre = readResult("true", intent.getBundleExtra("result"))
+        runCatching {
+            require(pre.ok) { pre.text }
+            runInTermux(this, s.cmd, newJob(), s.answer, s.password)
+        }.onFailure {
+            running = false
+            result = Result(false, "実行できません: ${it.message}")
+            unread = true
+            refresh()
+        }
+    }
+
+    private fun answerText() = if (answer.isEmpty()) "y/n:なし" else "y/n:$answer"
+
+    /** 押すたびに なし → y → n。質問されたときに何と答えるか。 */
+    private fun answerButton() = Button(this).apply {
+        isAllCaps = false
+        text = answerText()
+        setOnClickListener {
+            answer = when (answer) { "" -> "y"; "y" -> "n"; else -> "" }
+            text = answerText()
+            if (answer == "y") toast("すべての質問に y と答えます（設定ファイルの上書き確認なども）")
+        }
+    }
+
+    /** sudo の確認画面: 全文と伏せ字の入力欄。60秒さわらなければ閉じる。 */
+    private fun openSudo(raw: String, cmd: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = GradientDrawable().apply { setColor(0xF2202124.toInt()); cornerRadius = dp(16).toFloat() }
+        }
+        fun label(t: String, size: Float, color: Int = Color.WHITE) =
+            TextView(this).apply { text = t; textSize = size; setTextColor(color); setPadding(0, 0, 0, dp(8)) }
+        box.addView(label("sudo を使うコマンドです", 15f, 0xFFFF8A80.toInt()))
+        val body = label(cmd, 14f).apply { typeface = Typeface.MONOSPACE }
+        box.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val pass = EditText(this).apply {
+            hint = "sudo のパスワード"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            // 端末にも、パスワード管理アプリにも残さない
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        box.addView(pass)
+        val left = label("", 12f, Color.LTGRAY)
+        box.addView(left)
+        val go = Button(this).apply { isAllCaps = false }
+        fun hold() = isDanger(cmd) || answer == "y"
+        fun goText() { go.text = if (hold()) "長押しで実行" else "実行" }
+        fun send() {
+            val pw = pass.text.toString()
+            if (pw.isEmpty()) return toast("パスワードを入れてください")
+            pass.text.clear()
+            closePanel()
+            start(raw, cmd, answer, pw)
+        }
+        go.setOnClickListener { if (hold()) toast("長押ししてください") else send() }
+        go.setOnLongClickListener { send(); true }
+        goText()
+        val yn = answerButton()
+        yn.addTextChangedListener(changed { goText() })
+        box.addView(LinearLayout(this).apply {
+            addView(Button(context).apply { text = "中止"; setOnClickListener { closePanel(); refresh() } },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(yn, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(go, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+
+        var seconds = 60
+        val tock = object : Runnable {
+            override fun run() {
+                if (seconds <= 0) {
+                    closePanel()
+                    refresh()
+                    return toast("時間切れで閉じました")
+                }
+                left.text = "あと${seconds--}秒で閉じます"
+                ui.postDelayed(this, 1000)
+            }
+        }
+        pass.addTextChangedListener(changed { seconds = 60 })
+
+        val m = resources.displayMetrics
+        val params = windowParams((m.widthPixels * 0.94).toInt(), (m.heightPixels * 0.45).toInt())
+        // キーボードに隠れないよう上に出す。画面の撮影や録画には写さない
+        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        params.y = dp(48)
+        params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_SECURE
+        wm.addView(box, params)
+        panel = box
+        secretField = pass
+        countdown = tock
+        tock.run()
+        pass.requestFocus()
+    }
+
+    private fun changed(f: () -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) = f()
     }
 
     /** 止めて、すぐ次を実行できるようにする。後から届く返事は捨てる。 */
     private fun cancel() {
         runCatching { stopInTermux(this) }.onFailure { toast("中止できません: ${it.message}") }
         job = -1
+        secret = null
+        ui.removeCallbacks(forget)
         running = false
         closePanel()
         refresh()
@@ -563,6 +741,10 @@ class FloatService : Service() {
     }
 
     private fun closePanel() {
+        countdown?.let { ui.removeCallbacks(it) }
+        countdown = null
+        secretField?.text?.clear()
+        secretField = null
         panel?.let { wm.removeView(it) }
         panel = null
         field = null
