@@ -40,6 +40,7 @@ jobs:
         run: |
           cp ../armbat/GuestPrefs.kt app/src/main/java/dev/armbat/GuestPrefs.kt
           git apply ../armbat/armbat-prefs.patch
+          git apply ../armbat/armbat-exit.patch
 
       - uses: actions/setup-java@v4
         with:
@@ -72,7 +73,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../armbat-v${{ github.run_number }}.apk
 
       - name: 更新内容を作成
-        run: echo "- Armbat（本家 $ARMBAT_COMMIT）を自分でビルド。自己更新なし。ゲームの設定保存を /sdcard/armbat 内に置く改造あり" > release-notes.md
+        run: echo "- Armbat（本家 $ARMBAT_COMMIT）を自分でビルド。自己更新なし。ゲームの設定保存を /sdcard/armbat 内に置く改造あり。最近使ったアプリから閉じるとゲームも終了" > release-notes.md
 
       - uses: ./.github/actions/publish-release
         with:

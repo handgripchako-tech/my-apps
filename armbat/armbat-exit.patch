@@ -1,0 +1,46 @@
+diff --git a/app/src/main/java/dev/armbat/GuestService.kt b/app/src/main/java/dev/armbat/GuestService.kt
+index e81c9d9..9f719be 100644
+--- a/app/src/main/java/dev/armbat/GuestService.kt
++++ b/app/src/main/java/dev/armbat/GuestService.kt
+@@ -44,6 +44,25 @@ open class GuestService : Service() {
+         return false
+     }
+ 
++    /**
++     * The player swiped the game's task out of the recents list. Without this
++     * the foreground service keeps the process, and the game in it, running.
++     * Only the task that hosts the guest counts: swiping the library away must
++     * not end a game that runs in a task of its own.
++     */
++    override fun onTaskRemoved(rootIntent: Intent?) {
++        super.onTaskRemoved(rootIntent)
++        val removed = rootIntent?.component?.className ?: return
++        if (removed != hostName) {
++            return
++        }
++        ArmbatLog.i("Armbat", "guest task removed: ending the process")
++        ArmbatLog.flush()
++        stopForeground(STOP_FOREGROUND_REMOVE)
++        stopSelf()
++        android.os.Process.killProcess(android.os.Process.myPid())
++    }
++
+     override fun onCreate() {
+         super.onCreate()
+         val manager = getSystemService(NotificationManager::class.java)
+@@ -58,6 +77,7 @@ open class GuestService : Service() {
+     }
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        hostName = intent?.getStringExtra(EXTRA_HOST)
+         val notification = Notification.Builder(this, CHANNEL)
+             .setSmallIcon(R.drawable.ic_guest)
+             .setContentTitle("Armbat")
+@@ -133,6 +153,7 @@ open class GuestService : Service() {
+     }
+ 
+     private var multicast: WifiManager.MulticastLock? = null
++    private var hostName: String? = null
+ 
+     companion object {
+         private const val CHANNEL = "guest"
