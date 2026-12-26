@@ -2790,6 +2790,9 @@ class MainActivity : Activity() {
 
     private var dragPos = -1   // 持ち上げた行
     private var dragOver = -1  // 指の下の行（光らせる）
+    private var dragFromX = -1f // ドラッグの始点（-1 はまだ不明）
+    private var dragFromY = -1f
+    private var dragMoved = false // 指の遊びを超えて動かしたか
     private var scrollDir = 0  // 画面の端で自動スクロール（-1:上 1:下）
     private val scroller = object : Runnable {
         override fun run() {
@@ -2809,6 +2812,8 @@ class MainActivity : Activity() {
         }
         dragPos = pos
         dragOver = -1
+        dragFromX = -1f
+        dragMoved = false
         v.startDragAndDrop(ClipData.newPlainText("row", r.text), View.DragShadowBuilder(v), null, 0)
     }
 
@@ -2823,6 +2828,13 @@ class MainActivity : Activity() {
         when (e.action) {
             DragEvent.ACTION_DRAG_STARTED -> return dragPos >= 0 // 自分が始めたドラッグだけ受ける
             DragEvent.ACTION_DRAG_LOCATION -> {
+                // 長押し直後の指のわずかなずれは移動とみなさない
+                if (dragFromX < 0) {
+                    dragFromX = e.x
+                    dragFromY = e.y
+                }
+                if (!dragMoved && Math.hypot((e.x - dragFromX).toDouble(), (e.y - dragFromY).toDouble()) <= dp(24)) return true
+                dragMoved = true
                 val pos = list.pointToPosition(e.x.toInt(), e.y.toInt())
                 setOver(if (pos != dragPos && pos >= 0 && canDropOn(rows[dragPos], rows[pos])) pos else -1)
                 val edge = dp(72)
@@ -2840,9 +2852,10 @@ class MainActivity : Activity() {
             DragEvent.ACTION_DROP -> {
                 val pos = list.pointToPosition(e.x.toInt(), e.y.toInt())
                 val from = dragPos
+                val moved = dragMoved
                 endDrag()
                 if (from in rows.indices) {
-                    if (pos == from) onRowLong(rows[from]) // 動かさず離した → メニュー
+                    if (!moved || pos == from) onRowLong(rows[from]) // ほぼ動かさず離した → メニュー
                     else if (pos >= 0) dropOn(rows[from], rows[pos])
                 }
             }
