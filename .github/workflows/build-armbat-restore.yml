@@ -1,0 +1,108 @@
+name: armbat-restore
+
+# Armbat の復元実験版。アプリIDを戦国乙女と同じにして、本物の Play に購入済みかを聞けるか試す。
+# 今の Armbat / Armbat Next とは別アプリ。
+on:
+  push:
+    paths:
+      - ".github/workflows/build-armbat-restore.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  ARMBAT_COMMIT: 59b308c
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_DEBUG }}
+          path: armbat-key/debug.keystore
+
+      - name: Armbat のソースを取得（コミット固定）
+        run: |
+          git clone https://github.com/dima-xd/armbat.git src
+          cd src
+          git checkout -q "$ARMBAT_COMMIT"
+          git submodule update --init --recursive
+
+      - name: 保存の置き場を共有フォルダに移す改造を当てる
+        working-directory: src
+        run: |
+          cp ../armbat/GuestPrefs.kt app/src/main/java/dev/armbat/GuestPrefs.kt
+          git apply ../armbat/armbat-next-prefs.patch
+          git apply ../armbat/armbat-exit.patch
+          cp ../armbat/BillingProbe.kt app/src/main/java/dev/armbat/BillingProbe.kt
+          git apply ../armbat/armbat-restore.patch
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: SDK 部品
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
+
+      - name: 32bit システム部品を公式イメージから取り出す
+        working-directory: src
+        run: bash runtime/sysroot/tools/fetch-sysroot.sh
+
+      - name: ビルド
+        working-directory: src
+        env:
+          ANDROID_KEYSTORE: ${{ github.workspace }}/armbat-key/debug.keystore
+          KEYSTORE_PASSWORD: android
+          KEYSTORE_ALIAS: androiddebugkey
+          KEY_PASSWORD: android
+        run: |
+          sed -i 's/applicationId = "dev.armbat"/applicationId = "net.commseed.saigokuotome"/' app/build.gradle.kts
+          sed -i 's|<string name="app_name">Armbat</string>|<string name="app_name">Armbat 復元実験</string>|' app/src/main/res/values/strings.xml
+          sed -i 's|<uses-permission android:name="com.android.vending.CHECK_LICENSE" />|&\n    <uses-permission android:name="com.android.vending.BILLING" />|' app/src/main/AndroidManifest.xml
+          grep -q 'net.commseed.saigokuotome' app/build.gradle.kts && grep -q 'Armbat 復元実験' app/src/main/res/values/strings.xml
+          grep -q 'com.android.vending.BILLING' app/src/main/AndroidManifest.xml
+          sed -i "s/versionCode = [0-9]*/versionCode = ${{ github.run_number }}/; s/versionName = \"[^\"]*\"/versionName = \"1.0.${{ github.run_number }}\"/" app/build.gradle.kts
+          ./gradlew --no-daemon :app:assembleRelease -ParmbatFdroid=true
+          cp app/build/outputs/apk/release/app-release.apk ../armbat-restore-v${{ github.run_number }}.apk
+
+      - name: 更新内容を作成
+        run: echo "- 戦国乙女の追加コンテンツ復元の実験版。このゲーム専用" > release-notes.md
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: armbat-restore-latest
+          apk: armbat-restore-v${{ github.run_number }}.apk
+          title: Armbat復元実験APK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: Armbat 復元実験
+          tag: armbat-restore-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: Armbat 復元実験
+          tag: armbat-restore-latest
+          status: failure

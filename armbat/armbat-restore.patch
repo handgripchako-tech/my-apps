@@ -1,0 +1,20 @@
+diff --git a/app/src/main/java/dev/armbat/GuestLauncher.kt b/app/src/main/java/dev/armbat/GuestLauncher.kt
+index 18d45cf..f6a54ba 100644
+--- a/app/src/main/java/dev/armbat/GuestLauncher.kt
++++ b/app/src/main/java/dev/armbat/GuestLauncher.kt
+@@ -1115,6 +1115,7 @@ class GuestLauncher(
+             private val guest: ServiceConnection,
+         ) : ServiceConnection {
+             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
++                BillingProbe.onConnected(name, service)
+                 guest.onServiceConnected(name, service)
+             }
+ 
+@@ -1156,6 +1157,7 @@ class GuestLauncher(
+                 val bound = runCatching {
+                     super.bindService(service, adapter, flags)
+                 }.getOrDefault(false)
++                ArmbatLog.i(TAG, "PROBE host bindService ${service.action} -> $bound")
+                 if (!bound && created) {
+                     synchronized(hostServiceConnections) {
+                         if (hostServiceConnections[conn] === adapter) {
