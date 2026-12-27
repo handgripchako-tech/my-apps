@@ -103,3 +103,34 @@ subj("renderer/GLRenderer.java", "        boolean on = candW > 0 && candH > 0;\n
 subj("renderer/GLRenderer.java", "    private int candX, candY, candW, candH;\n", "    private int candX, candY, candW, candH;\n    private String zoomLast = \"\";\n    private int zoomSeq = 0;\n")
 subj("renderer/GLRenderer.java", "            viewportNeedsUpdate = false;\n        }\n\n        GLES20.glClear",
      "            com.winlator.xserver.XDebug.log(\"viewport off=\" + viewTransformation.viewOffsetX + \",\" + viewTransformation.viewOffsetY + \" size=\" + viewTransformation.viewWidth + \"x\" + viewTransformation.viewHeight + \" focusOn=\" + ViewTransformation.focusOn + \" fullscreen=\" + fullscreen);\n            viewportNeedsUpdate = false;\n        }\n\n        GLES20.glClear")
+
+# ---- セーブ倉庫: 起動前に書き戻し、終了・画面を離れた時に控えを作る ----
+import shutil
+shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VaultSaves.java"), base + "core/")
+X = "XServerDisplayActivity.java"
+sub2(X, "    private void setupWineSystemFiles() {",
+     "    private com.winlator.core.VaultSaves vaultSaves() {\n"
+     "        if (container == null || isGenerateWineprefix()) return null;\n"
+     "        String path = null;\n"
+     "        if (shortcut != null) {\n"
+     "            if (!shortcut.isLinkPath() && shortcut.path != null) path = WineUtils.dosToUnixPath(shortcut.path, container);\n"
+     "        }\n"
+     "        else path = getIntent().getStringExtra(\"exec_path\");\n"
+     "        java.io.File game = null;\n"
+     "        if (path != null && !path.isEmpty()) {\n"
+     "            game = new java.io.File(path);\n"
+     "            if (!game.isDirectory()) game = game.getParentFile();\n"
+     "        }\n"
+     "        return com.winlator.core.VaultSaves.of(getFilesDir(), container.id, container.getUserDir(), game);\n"
+     "    }\n\n"
+     "    private void setupWineSystemFiles() {")
+# 起動前（日本語フォントの確認の前）
+sub2(X, "        WineUtils.installJapaneseFonts(this);",
+     "        WineUtils.installJapaneseFonts(this);\n        com.winlator.core.VaultSaves vault = vaultSaves();\n        if (vault != null) vault.beforeRun();")
+# 終了時（アプリを再起動する前に書き終える）
+sub2(X, "    private void exit() {\n        winHandler.stop();\n        if (environment != null) environment.stopEnvironmentComponents();",
+     "    private void exit() {\n        winHandler.stop();\n        if (environment != null) environment.stopEnvironmentComponents();\n        com.winlator.core.VaultSaves vault = vaultSaves();\n        if (vault != null) vault.mirror();")
+# 画面を離れた時（終了せずにアプリを消された場合に備える）
+sub2(X, "        ForegroundService.onPauseSession(this);",
+     "        ForegroundService.onPauseSession(this);\n        com.winlator.core.VaultSaves vault = vaultSaves();\n        if (vault != null) new Thread(vault::mirror).start();")
+print("vault ok")

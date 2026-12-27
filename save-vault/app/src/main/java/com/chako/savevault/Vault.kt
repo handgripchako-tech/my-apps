@@ -16,13 +16,14 @@ object Vault {
     const val DEFAULT_URL = "http://100.102.7.80:5000"
     private val sd: File get() = Environment.getExternalStorageDirectory()
 
-    val labels = mapOf("rgss" to "ツクール", "np2" to "98", "psp" to "PSP")
+    val labels = mapOf("rgss" to "ツクール", "np2" to "98", "psp" to "PSP", "winlator" to "Winlator")
 
     // 各ゲームアプリが控えを書く場所
     private fun sources() = mapOf(
         "rgss" to File(sd, "RPGPlayer/saves"),
         "np2" to File(sd, "ChakoSaves/np2"),
         "psp" to pspRoot(),
+        "winlator" to File(sd, "ChakoSaves/winlator"),
     )
 
     // PSP は控えを作らず、本体が使っているメモリースティックを直接読み書きする
@@ -96,11 +97,12 @@ object Vault {
         }
     }
 
-    /** PSP のセーブは1フォルダで1組なので、同じフォルダのファイルも選んだ時点にそろえる */
+    /** PSP と Winlator のセーブは1フォルダで1組のことが多いので、同じフォルダのファイルも選んだ時点にそろえる */
     private fun group(c: Context, e: Entry, v: Version): List<Pair<Entry, Version>> {
-        if (e.app != "psp" || !e.path.startsWith("SAVEDATA/")) return listOf(e to v)
+        val grouped = e.app == "winlator" || (e.app == "psp" && e.path.startsWith("SAVEDATA/"))
+        if (!grouped) return listOf(e to v)
         val folder = e.path.substringBeforeLast('/') + "/"
-        return list(c).filter { it.app == "psp" && it.path.startsWith(folder) }.map { x ->
+        return list(c).filter { it.app == e.app && it.path.startsWith(folder) && !it.path.removePrefix(folder).contains('/') }.map { x ->
             // 選んだ時刻（同時に書かれる分の余裕1分）以前で一番新しい物。無ければ一番古い物
             val pick = if (x.path == e.path) v else
                 x.versions.filter { it.mtime <= v.mtime + 60_000 }.maxByOrNull { it.mtime }
@@ -116,6 +118,7 @@ object Vault {
             "rgss" -> File(sd, "RPGPlayer/saves")          // 次の起動で新しい方として取り込まれる
             "np2" -> File(sd, "ChakoSaves/_restore/np2")   // 次の起動で 98 側が取り込む
             "psp" -> pspRoot()
+            "winlator" -> File(sd, "ChakoSaves/_restore/winlator")   // 次の起動で Winlator 側が取り込む
             else -> throw Exception("このアプリは書き戻せません")
         }
         // 全部落とせてから置き換える（途中で切れて新旧が混ざらないように）
