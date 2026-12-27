@@ -16,13 +16,24 @@ object Vault {
     const val DEFAULT_URL = "http://100.102.7.80:5000"
     private val sd: File get() = Environment.getExternalStorageDirectory()
 
-    val labels = mapOf("rgss" to "ツクール", "np2" to "98")
+    val labels = mapOf("rgss" to "ツクール", "np2" to "98", "psp" to "PSP")
 
     // 各ゲームアプリが控えを書く場所
     private fun sources() = mapOf(
         "rgss" to File(sd, "RPGPlayer/saves"),
         "np2" to File(sd, "ChakoSaves/np2"),
+        "psp" to pspRoot(),
     )
+
+    // PSP は控えを作らず、本体が使っているメモリースティックを直接読み書きする
+    private fun pspRoot() = File(sd, "Download/psp/PSP")
+
+    private fun files(app: String, dir: File): Sequence<File> {
+        // PSP はゲーム本体なども同じ場所にあるので、セーブとステートだけ見る
+        val all = if (app != "psp") dir.walkTopDown() else
+            File(dir, "SAVEDATA").walkTopDown() + File(dir, "PPSSPP_STATE").walkTopDown().filter { it.name.endsWith(".ppst") }
+        return all.filter { it.isFile && !it.name.endsWith(".part") }
+    }
 
     fun prefs(c: Context) = c.getSharedPreferences("vault", Context.MODE_PRIVATE)
     fun url(c: Context) = prefs(c).getString("url", DEFAULT_URL)!!.trimEnd('/')
@@ -46,7 +57,7 @@ object Vault {
         val pf = prefs(c)
         var sent = 0
         for ((app, dir) in sources()) {
-            for (f in dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }) {
+            for (f in files(app, dir)) {
                 val rel = f.relativeTo(dir).path
                 val len = f.length()
                 val mt = f.lastModified()
@@ -85,23 +96,48 @@ object Vault {
         }
     }
 
+    /** PSP のセーブは1フォルダで1組なので、同じフォルダのファイルも選んだ時点にそろえる */
+    private fun group(c: Context, e: Entry, v: Version): List<Pair<Entry, Version>> {
+        if (e.app != "psp" || !e.path.startsWith("SAVEDATA/")) return listOf(e to v)
+        val folder = e.path.substringBeforeLast('/') + "/"
+        return list(c).filter { it.app == "psp" && it.path.startsWith(folder) }.map { x ->
+            // 選んだ時刻（同時に書かれる分の余裕1分）以前で一番新しい物。無ければ一番古い物
+            val pick = if (x.path == e.path) v else
+                x.versions.filter { it.mtime <= v.mtime + 60_000 }.maxByOrNull { it.mtime }
+                    ?: x.versions.minByOrNull { it.mtime }!!
+            x to pick
+        }
+    }
+
     /** 選んだ世代を書き戻す。先に今の控えを送るので、今のセーブもサーバーに残る */
     fun restore(c: Context, e: Entry, v: Version) {
         sync(c)
         val root = when (e.app) {
             "rgss" -> File(sd, "RPGPlayer/saves")          // 次の起動で新しい方として取り込まれる
             "np2" -> File(sd, "ChakoSaves/_restore/np2")   // 次の起動で 98 側が取り込む
+            "psp" -> pspRoot()
             else -> throw Exception("このアプリは書き戻せません")
         }
-        val out = File(root, e.path)
-        if (!out.canonicalPath.startsWith(root.canonicalPath + "/")) throw Exception("おかしな名前です")
-        out.parentFile?.mkdirs()
-        val tmp = File(out.path + ".part")
-        val h = open("${url(c)}/vault/api/get?app=${e.app}&path=${enc(e.path)}&id=${enc(v.id)}")
-        check(h)
-        h.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
-        if (tmp.length() != v.size) { tmp.delete(); throw Exception("途中で切れました") }
-        if (!tmp.renameTo(out)) { out.delete(); if (!tmp.renameTo(out)) throw Exception("書き込めませんでした") }
-        out.setLastModified(System.currentTimeMillis())
+        // 全部落とせてから置き換える（途中で切れて新旧が混ざらないように）
+        val ready = mutableListOf<Pair<File, File>>()
+        try {
+            for ((x, w) in group(c, e, v)) {
+                val out = File(root, x.path)
+                if (!out.canonicalPath.startsWith(root.canonicalPath + "/")) throw Exception("おかしな名前です")
+                out.parentFile?.mkdirs()
+                val tmp = File(out.path + ".part")
+                ready.add(tmp to out)
+                val h = open("${url(c)}/vault/api/get?app=${x.app}&path=${enc(x.path)}&id=${enc(w.id)}")
+                check(h)
+                h.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+                if (tmp.length() != w.size) throw Exception("途中で切れました")
+            }
+            for ((tmp, out) in ready) {
+                if (!tmp.renameTo(out)) { out.delete(); if (!tmp.renameTo(out)) throw Exception("書き込めませんでした") }
+                out.setLastModified(System.currentTimeMillis())
+            }
+        } finally {
+            ready.forEach { it.first.delete() }
+        }
     }
 }
