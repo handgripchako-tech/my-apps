@@ -40,6 +40,11 @@ class GameListActivity : Activity() {
     // 外（ホームの GAMES）から渡されたディスク。一覧の代わりに、これをすぐ起動する
     private var external: File? = null
 
+    override fun onResume() {
+        super.onResume()
+        SaveVault.mirrorLater(this)
+    }
+
     private fun disksDir() = File(filesDir, "disks").also { it.mkdirs() }
     // エミュ（別プロセス）の設定ファイル "np2" とは分ける。同じファイルを両方のプロセスで書くと、片方が古い内容で上書きして消してしまう
     private fun prefs() = getSharedPreferences("np2_main", Context.MODE_PRIVATE)

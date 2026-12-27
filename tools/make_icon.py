@@ -180,6 +180,13 @@ def g_filer(d):  # フォルダ（見出しのつまみ + 本体 + 中の線）
     line(d, [(250, 580), (430, 580)], 26, fill=(0, 0, 0, 70))
 
 
+def g_savevault(d):  # フロッピー + 下向き矢印（倉庫にしまう）
+    rrect(d, (130, 110, 302, 250), 14, outline=WHITE, width=16)
+    line(d, [(216, 138), (216, 214)], 16)
+    line(d, [(184, 184), (216, 216), (248, 184)], 16)
+    line(d, [(130, 292), (130, 322), (302, 322), (302, 292)], 16)
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -217,6 +224,7 @@ SPECS = {
     "store":    (g_store,    "#00A58E", "#006B8F"),
     "pc98disk": (g_pc98disk, "#5B6770", "#2C343A"),
     "yurirei":  (g_yurirei,  "#F3A6C8", "#6A8FD8"),
+    "savevault": (g_savevault, "#2E7D6B", "#10332B"),
     "rgss":     (g_rgss,     "#C0392B", "#5B1A12"),
     "wolf":     (g_wolf,     "#4B3B8F", "#1B1440"),
     "gamelauncher": (g_gamelauncher, "#FF8A3D", "#B8326A"),

@@ -1,0 +1,81 @@
+name: build-save-vault
+
+on:
+  push:
+    paths:
+      - 'save-vault/**'
+      - '.github/workflows/build-save-vault.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_DEBUG }}
+          path: save-vault/debug.keystore
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.9'
+
+      - name: アイコンを作る
+        run: |
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+          python3 tools/make_icon.py savevault save-vault/app/src/main/res
+
+      - name: Build APK
+        working-directory: save-vault
+        run: gradle --no-daemon assembleRelease
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: save-vault
+
+      - name: Publish release (latest APK)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp save-vault/app/build/outputs/apk/release/app-release.apk save-vault.apk
+          cp save-vault.apk save-vault-v${{ github.run_number }}.apk
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: savevault-latest
+          apk: save-vault-v${{ github.run_number }}.apk
+          title: 最新のセーブ倉庫APK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: セーブ倉庫
+          tag: savevault-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: セーブ倉庫
+          tag: savevault-latest
+          status: failure
+
+# ビルドは my-apps（公開リポジトリ）で行う

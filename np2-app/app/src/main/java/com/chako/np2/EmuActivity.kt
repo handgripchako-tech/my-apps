@@ -168,6 +168,7 @@ class EmuActivity : Activity(), SurfaceHolder.Callback {
             val sys = File(filesDir, "system").also { File(it, "np2kai").mkdirs() }
             val save = File(filesDir, "save").also { it.mkdirs() }
             val core = applicationInfo.nativeLibraryDir + "/libnp2kai_core.so"
+            SaveVault.beforeLoad(this, listOfNotNull(path1, intent.getStringExtra("path2"), intent.getStringExtra("path3")))
             val ok = Native.nInit(core, sys.absolutePath, save.absolutePath) && Native.nLoad(path)
             val pf = getSharedPreferences("np2", Context.MODE_PRIVATE)
             turboDisk = pf.getBoolean("turboDisk", true)
@@ -215,6 +216,7 @@ class EmuActivity : Activity(), SurfaceHolder.Callback {
     override fun onPause() {
         super.onPause()
         Native.nPause(true)
+        SaveVault.mirrorLater(this)
     }
 
     override fun onResume() {
@@ -535,6 +537,7 @@ class EmuActivity : Activity(), SurfaceHolder.Callback {
         AlertDialog.Builder(this)
             .setTitle("B: に入れるフロッピー")
             .setItems(labels) { _, i ->
+                if (i > 0) SaveVault.beforeLoad(this, listOf(fds[i - 1].absolutePath))
                 val ok = Native.nSetFdd(1, if (i == 0) "" else fds[i - 1].absolutePath)
                 Toast.makeText(this, if (!ok) "入れ替えに失敗しました" else if (i == 0) "B: を取り出しました" else "B: に ${fds[i - 1].name} を入れました", Toast.LENGTH_SHORT).show()
             }

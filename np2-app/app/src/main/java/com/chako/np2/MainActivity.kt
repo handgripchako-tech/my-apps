@@ -144,6 +144,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        SaveVault.askOnce(this)
+        SaveVault.mirrorLater(this)
     }
 
     private fun refresh() {
