@@ -202,8 +202,8 @@ class Pmd {
     if (isSpc(p)) return 'spc';
     if (isAgb(p)) return 'gba';
     if (isDew(p) || isBfm(p)) return 'ps';
-    if (p.endsWith('.m') || p.endsWith('.m2') || p.endsWith('.mz') || p.endsWith('.mp') ||
-        _isMdt(p) || _isWm(p) || _isPai(p) || _isFal(p)) return 'pc98';
+    if (p.endsWith('.m') || p.endsWith('.m2') || p.endsWith('.mz') || p.endsWith('.mp')) return 'pmd';
+    if (_isMdt(p) || _isWm(p) || _isPai(p) || _isFal(p)) return 'pc98';
     return 'audio';
   }
 

@@ -30,7 +30,8 @@ const String kAllId = '*all*';
 /// 全リストの絞り込みに出す曲の種類（この順に並べる）
 const Map<String, String> kKindNames = {
   'audio': '音声',
-  'pc98': 'PC98',
+  'pmd': 'PMD',
+  'pc98': 'PC98他',
   'midi': 'MIDI',
   'nes': 'ファミコン',
   'spc': 'スーファミ',
