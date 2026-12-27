@@ -1122,8 +1122,21 @@ class MusicHandler extends BaseAudioHandler with SeekHandler {
 
   String kindOf(Item it) {
     final pd = off.phoneDir;
-    if (pd == null) return Pmd.kindOf(null, it.p);
-    return _kindCache[it.p] ??= Pmd.kindOf(pd, it.p);
+    final k = pd == null ? Pmd.kindOf(null, it.p) : _kindCache[it.p] ??= Pmd.kindOf(pd, it.p);
+    return k == 'audio' ? _oldKind(it) : k;
+  }
+
+  // 古い版で音声に変換して追加した曲は、元データ(.m/.mid)も目印(f)も残っていないので、曲名で分ける
+  static final RegExp _oldPmd = RegExp(r'^\d{3} ');
+  static final RegExp _oldMidi = RegExp(r'^(ssg|kog|th\d+)_\d+$');
+
+  String _oldKind(Item it) {
+    if (!it.isPhone || it.f != null) return 'audio';
+    final p = it.p.toLowerCase();
+    if (!p.endsWith('.wav') && !p.endsWith('.m4a')) return 'audio';
+    if (_oldPmd.hasMatch(it.t)) return 'pmd';
+    if (_oldMidi.hasMatch(it.t)) return 'midi';
+    return 'audio';
   }
 
   /// 全リストにある種類ごとの曲数
