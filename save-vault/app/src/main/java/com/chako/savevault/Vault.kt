@@ -102,7 +102,10 @@ object Vault {
         val grouped = e.app == "winlator" || (e.app == "psp" && e.path.startsWith("SAVEDATA/"))
         if (!grouped) return listOf(e to v)
         val folder = e.path.substringBeforeLast('/') + "/"
-        return list(c).filter { it.app == e.app && it.path.startsWith(folder) && !it.path.removePrefix(folder).contains('/') }.map { x ->
+        val all = list(c).filter { it.app == e.app && it.path.startsWith(folder) && !it.path.removePrefix(folder).contains('/') }
+        // LevelDB（ブラウザ型ゲームのセーブ）は、選んだ時点より後にできたファイルを混ぜない
+        val leveldb = all.any { it.path == folder + "CURRENT" }
+        return all.filter { x -> !leveldb || x.path == e.path || x.versions.any { it.mtime <= v.mtime + 60_000 } }.map { x ->
             // 選んだ時刻（同時に書かれる分の余裕1分）以前で一番新しい物。無ければ一番古い物
             val pick = if (x.path == e.path) v else
                 x.versions.filter { it.mtime <= v.mtime + 60_000 }.maxByOrNull { it.mtime }

@@ -13,8 +13,11 @@ import java.util.regex.Pattern;
  */
 public class VaultSaves {
     private static final String[] USER_DIRS = {"Documents", "Saved Games", "AppData/Roaming", "AppData/Local", "AppData/LocalLow"};
-    private static final Pattern SKIP_DIR = Pattern.compile("(?i)microsoft|temp|cache|caches|crashdumps|wine_gecko|mozilla");
+    private static final Pattern SKIP_DIR = Pattern.compile("(?i)microsoft|temp|.*cache.*|crashdumps|crashpad|wine_gecko|mozilla|blob_storage|service worker|session storage|thumbnails|web applications|shared_proto_db|browsermetrics");
     private static final Pattern SKIP_FILE = Pattern.compile("(?i).*\\.(log|tmp|dmp|part)");
+    // ブラウザ型のゲーム（NW.js など）のセーブ置き場。中身は LevelDB で、.log もセーブの一部
+    private static final Pattern WEB_DIR = Pattern.compile("(?i)local storage|indexeddb|databases");
+    private static final Pattern WEB_SKIP = Pattern.compile("LOCK|LOG|LOG\\.old|.*\\.(tmp|part)");
     private static final Pattern SAVE_DIR = Pattern.compile("(?i)save|saves|savedata|save_data|savefile|savefiles|sav|userdata|セーブ.*");
     private static final Pattern SAVE_FILE = Pattern.compile("(?i).*\\.(sav|ksd|kdt)");
     private static final long MAX_SIZE = 32L << 20;
@@ -55,15 +58,24 @@ public class VaultSaves {
         try {
             if (state.isFile()) try (InputStream in = new FileInputStream(state)) { done.load(in); }
             File out = new File(base, "winlator");
-            for (String d : USER_DIRS) walk(new File(userDir, d), new File(out, container + "/" + d), 0, true);
-            if (gameDir != null) walk(gameDir, new File(out, "game/" + gameKey()), 0, false);
+            // 前の版はブラウザのキャッシュまで写していたので、一度だけ写し直す
+            if (!"2".equals(done.getProperty("format"))) {
+                delete(out);
+                done.clear();
+                done.setProperty("format", "2");
+            }
+            for (String d : USER_DIRS) walk(new File(userDir, d), new File(out, container + "/" + d), 0, true, false, false);
+            if (gameDir != null) walk(gameDir, new File(out, "game/" + gameKey()), 0, false, false, false);
             try (OutputStream o = new FileOutputStream(state)) { done.store(o, null); }
         }
         catch (Exception e) { log("mirror: " + e); }
     }
 
-    /** all が false の間は、セーブらしいファイルとフォルダだけを拾う */
-    private void walk(File src, File dst, int depth, boolean all) {
+    /**
+     * all が false の間は、セーブらしいファイルとフォルダだけを拾う。
+     * browser は「User Data」の中（セーブ置き場だけ拾う）、web はそのセーブ置き場の中
+     */
+    private void walk(File src, File dst, int depth, boolean all, boolean browser, boolean web) {
         File[] list = src.listFiles();
         if (list == null || depth > 8) return;
         for (File f : list) {
@@ -72,12 +84,21 @@ public class VaultSaves {
             if (f.isDirectory()) {
                 if (SKIP_DIR.matcher(name).matches()) continue;
                 boolean save = all || SAVE_DIR.matcher(name).matches();
-                if (save || depth < 2) walk(f, new File(dst, name), depth + 1, save);
+                if (save || depth < 2) walk(f, new File(dst, name), depth + 1, save,
+                        browser || name.equalsIgnoreCase("User Data"), web || WEB_DIR.matcher(name).matches());
+                continue;
             }
-            else if ((all || SAVE_FILE.matcher(name).matches()) && !SKIP_FILE.matcher(name).matches() && f.length() <= MAX_SIZE) {
-                put(f, new File(dst, name));
-            }
+            boolean take;
+            if (web) take = !WEB_SKIP.matcher(name).matches();
+            else take = !browser && (all || SAVE_FILE.matcher(name).matches()) && !SKIP_FILE.matcher(name).matches();
+            if (take && f.length() <= MAX_SIZE) put(f, new File(dst, name));
         }
+    }
+
+    private static void delete(File f) {
+        File[] list = f.listFiles();
+        if (list != null) for (File c : list) delete(c);
+        f.delete();
     }
 
     private void put(File src, File dst) {
@@ -94,6 +115,17 @@ public class VaultSaves {
     private void restore(File from, File to, String rel) {
         File[] list = new File(from, rel).listFiles();
         if (list == null) return;
+        if (new File(new File(from, rel), "CURRENT").isFile()) {
+            File[] old = new File(to, rel).listFiles();
+            if (old != null) for (File f : old) {
+                if (!f.isFile()) continue;
+                try {
+                    copy(f, new File(state.getParentFile(), "vaultbak/" + from.getName() + "/" + rel + "/" + f.getName()));
+                    f.delete();
+                }
+                catch (IOException e) { log(f + ": " + e); }
+            }
+        }
         for (File f : list) {
             String r = rel.isEmpty() ? f.getName() : rel + "/" + f.getName();
             if (f.isDirectory()) restore(from, to, r);
