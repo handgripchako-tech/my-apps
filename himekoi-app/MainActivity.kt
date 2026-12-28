@@ -95,7 +95,8 @@ class MainActivity : Activity() {
         web.webChromeClient = object : WebChromeClient() {
             // ゲーム内のエラーを Download/himekoi-log.txt に残す（不具合の調査用）
             override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
-                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR)
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR &&
+                    !m.message().contains("preventDefault") && !m.message().contains("touchend"))
                     errorLog("${m.sourceId().substringAfterLast('/')}:${m.lineNumber()} ${m.message().take(300)}")
                 return false
             }
@@ -235,6 +236,15 @@ class MainActivity : Activity() {
         val headers = HashMap<String, String>()
         headers["Access-Control-Allow-Origin"] = "*"
         headers["Accept-Ranges"] = "bytes"
+
+        // 調査用: 画面の最初にセーブの記録を仕込む
+        if (path == "/index.html") {
+            val src = String(f.readBytes(), Charsets.UTF_8)
+            val bytes = src.replaceFirst(Regex("(?i)<head[^>]*>"), "$0<script>" + Regex.escapeReplacement(PROBE) + "</script>")
+                .toByteArray(Charsets.UTF_8)
+            headers["Content-Length"] = bytes.size.toString()
+            return WebResourceResponse(mime, "utf-8", 200, "OK", headers, ByteArrayInputStream(bytes))
+        }
 
         // EXIT（ゲームの終了命令）でアプリを閉じるため、エンジンの終了処理に呼び出しを足す
         if (path == "/data/ENGINE.js") {
@@ -384,5 +394,29 @@ class MainActivity : Activity() {
             lastBack = now
             Toast.makeText(this, "もう一度押すと終了します", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    companion object {
+        // localStorage への書き込みと、その後も処理が回っているかをログに出す
+        private const val PROBE = """
+(function(){
+  var log=function(m){console.error('[記録] '+m)};
+  window.addEventListener('error',function(e){log('例外 '+e.message)});
+  window.addEventListener('unhandledrejection',function(e){log('未処理 '+e.reason)});
+  var set=Storage.prototype.setItem, until=0, frames=0, taps=0;
+  Storage.prototype.setItem=function(k,v){
+    var t=Date.now(); log('書込開始 '+k+' '+String(v).length+'文字');
+    try{ set.call(this,k,v); log('書込完了 '+(Date.now()-t)+'ms'); }
+    catch(e){ log('書込失敗 '+e.name); throw e; }
+    until=Date.now()+20000;
+  };
+  (function f(){frames++; requestAnimationFrame(f)})();
+  document.addEventListener('touchend',function(){taps++},true);
+  setInterval(function(){
+    if(Date.now()<until){log('動作中 描画'+frames+' タップ'+taps);}
+    frames=0; taps=0;
+  },3000);
+})();
+"""
     }
 }
