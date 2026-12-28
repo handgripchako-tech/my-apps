@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Base64
 import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -60,8 +61,29 @@ class MvActivity : Activity() {
                 };
                 fsys.pop=function(){if(stack.pop()!==false)return pop.call(this);};
               },200);
+              // MV: ゲーム画面がはみ出さないように、縦横の小さい方の倍率に合わせる（下が見切れるゲーム対策）
+              var told2=false;
+              setInterval(function(){
+                var G=window.Graphics;
+                if(!G||!G._canvas||!G._updateAllElements||!window.Utils||Utils.RPGMAKER_NAME!=='MV')return;
+                var r=G._canvas.getBoundingClientRect();
+                var over=r.bottom>innerHeight+2||r.right>innerWidth+2||r.top<-2||r.left<-2;
+                if(G.__chakoFit&&!over)return;
+                if(!told2){told2=true;console.log('[probe] 画面合わせ 前 '+G._width+'x'+G._height+' 表示 '+Math.round(r.width)+'x'+Math.round(r.height)+' 窓 '+innerWidth+'x'+innerHeight);}
+                G.__chakoFit=true;
+                G._updateRealScale=function(){this._realScale=Math.min(innerWidth/this._width,innerHeight/this._height);};
+                G._centerElement=function(e){
+                  var st=e.style;st.position='absolute';st.margin='auto';st.top=st.left=st.right=st.bottom='0';
+                  st.width=(e.width*this._realScale)+'px';st.height=(e.height*this._realScale)+'px';
+                };
+                G._updateAllElements();
+              },500);
             })();
         """
+
+        /** ゲーム側のスマホ用ボタンの画像。こちらのボタンと二重になるので、透明な画像に差し替える */
+        private val GAME_BUTTONS = setOf("img/system/dirpad.png", "img/system/actionbutton.png", "img/system/cancelbutton.png")
+        private const val CLEAR_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
 
         fun isMvMz(d: File) = File(d, "index.html").isFile &&
             (File(d, "js/rmmz_core.js").isFile || File(d, "js/rpg_core.js").isFile)
@@ -182,6 +204,11 @@ class MvActivity : Activity() {
 
     private fun serve(dir: File, path: String): WebResourceResponse {
         val f = File(dir, path.trimStart('/')).canonicalFile
+        if (path.trimStart('/').lowercase() in GAME_BUTTONS) {
+            val b = Base64.decode(CLEAR_PNG, Base64.DEFAULT)
+            return WebResourceResponse("image/png", null, 200, "OK",
+                mapOf("Content-Length" to b.size.toString()), ByteArrayInputStream(b))
+        }
         val inside = f.path.startsWith(dir.canonicalPath + File.separator)
         if (inside && !f.isFile && f.extension.equals("png", true)) decryptedPng(f)?.let { return it }
         if (!inside || !f.isFile) {
