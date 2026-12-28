@@ -52,6 +52,29 @@ object Net {
         return fileName(finalUrl, disposition, type)
     }
 
+    /**
+     * リンク先がファイルならその名前、ふつうのページなら null。
+     * 確認できないとき（拒否・通信エラーなど）も null にして、ブラウザで開かせる。通信するので別スレッドで呼ぶ
+     */
+    fun fileNameIfFile(u: String, cookie: String?): String? {
+        var c: HttpURLConnection? = null
+        return try {
+            c = URL(u).openConnection() as HttpURLConnection
+            c.requestMethod = "HEAD"; c.connectTimeout = 8000; c.readTimeout = 8000
+            if (!cookie.isNullOrEmpty()) c.setRequestProperty("Cookie", cookie)
+            if (c.responseCode !in 200..299) return null
+            val disposition = c.getHeaderField("Content-Disposition")
+            val type = c.contentType?.substringBefore(';')?.trim()?.lowercase()
+            val attachment = disposition?.trim()?.startsWith("attachment", ignoreCase = true) == true
+            val page = type == null || type == "text/html" || type == "application/xhtml+xml"
+            if (page && !attachment) null else fileName(c.url.toString(), disposition, type)
+        } catch (_: Exception) {
+            null
+        } finally {
+            c?.disconnect()
+        }
+    }
+
     fun fileName(u: String, disposition: String?, type: String?): String {
         // filename*=UTF-8''… の形（日本語名）は自分で読む
         val star = disposition?.let { Regex("filename\\*=(?i:utf-8)''([^;]+)").find(it)?.groupValues?.get(1) }

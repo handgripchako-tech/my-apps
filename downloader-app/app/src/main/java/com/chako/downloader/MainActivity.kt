@@ -40,6 +40,8 @@ class MainActivity : Activity() {
     private var loading = false
     private var lastServer = ""
     private var lastPhone = ""
+    private var shareCount = 0
+    private var asking: AlertDialog? = null
 
     private val tick = object : Runnable {
         override fun run() {
@@ -64,7 +66,7 @@ class MainActivity : Activity() {
             button("スマホに保存") { toPhone() },
         ))
         root.addView(row(button("アプリ内ブラウザで開く（リンクが取れないとき）") {
-            startActivity(Intent(this, BrowserActivity::class.java).putExtra("url", input.text.toString().trim()))
+            openBrowser(input.text.toString().trim())
         }))
         root.addView(title("スマホ"))
         phoneList = column(); root.addView(phoneList)
@@ -86,8 +88,33 @@ class MainActivity : Activity() {
     private fun receive(i: Intent?) {
         if (i?.action != Intent.ACTION_SEND) return
         val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        input.setText(findUrl(text) ?: text)
+        val u = findUrl(text)
+        input.setText(u ?: text)
+        asking?.dismiss()
+        val n = ++shareCount
+        if (u == null) return
+        toast("リンクを確認しています…")
+        net.execute {
+            val cookie = CookieManager.getInstance().getCookie(u)
+            val name = Net.fileNameIfFile(u, cookie)
+            // 確認中に別の共有が来たり、URLを書き換えたりしていたら何もしない
+            ui.post {
+                if (n != shareCount || isFinishing || isDestroyed || input.text.toString() != u) return@post
+                if (name == null) openBrowser(u) else askWhere(u, name)
+            }
+        }
     }
+
+    private fun askWhere(u: String, name: String) {
+        asking = AlertDialog.Builder(this).setTitle("ダウンロード").setMessage("$name\nどこに保存しますか？")
+            .setPositiveButton("サーバー(NAS)") { _, _ -> toServer() }
+            .setNegativeButton("スマホ") { _, _ -> toPhone() }
+            .setNeutralButton("やめる", null)
+            .show()
+    }
+
+    private fun openBrowser(u: String) =
+        startActivity(Intent(this, BrowserActivity::class.java).putExtra("url", u))
 
     private fun findUrl(text: String): String? {
         val m = Patterns.WEB_URL.matcher(text)
