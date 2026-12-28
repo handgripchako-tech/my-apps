@@ -69,6 +69,9 @@ class MainActivity : Activity() {
         web.overScrollMode = View.OVER_SCROLL_NEVER
         val s = web.settings
         s.javaScriptEnabled = true
+        // スマホと判定されると設定画面などが簡易版になるので、PC の Chrome と名乗る
+        s.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
         s.domStorageEnabled = true
         s.allowFileAccess = false
         s.allowContentAccess = false
