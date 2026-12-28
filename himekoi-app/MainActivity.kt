@@ -93,6 +93,12 @@ class MainActivity : Activity() {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            // ゲーム内のエラーを Download/himekoi-log.txt に残す（不具合の調査用）
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR)
+                    errorLog("${m.sourceId().substringAfterLast('/')}:${m.lineNumber()} ${m.message().take(300)}")
+                return false
+            }
             override fun onShowCustomView(view: View?, cb: CustomViewCallback?) {
                 if (customView != null || view == null) {
                     cb?.onCustomViewHidden()
@@ -150,6 +156,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun errorLog(line: String) {
+        try {
+            val f = File(Environment.getExternalStorageDirectory(), "Download/himekoi-log.txt")
+            if (f.length() < 100_000) f.appendText("${java.util.Date()} $line\n")
+        } catch (_: Exception) {
+        }
+    }
+
     private fun startGame() {
         if (started) return
         if (!File(gameDir, "index.html").exists()) {
@@ -164,6 +178,7 @@ class MainActivity : Activity() {
             return
         }
         started = true
+        errorLog("起動")
         web.loadUrl("https://$host/index.html")
     }
 
