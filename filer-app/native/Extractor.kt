@@ -215,16 +215,49 @@ object Extractor {
         Counting(out.outputStream(), job, dir).use { o -> input.copyTo(o, 256 * 1024) }
     }
 
-    // zip4j は ISO_8859_1 を指定しているので、UTF-8 の印がある名前もバイトのまま来る。
-    // どちらも UTF-8 として読めるか試し、だめなら Shift-JIS で読み直す
-    private fun japanese(raw: String): String {
+    // zip4j は ISO_8859_1 を指定しているので、UTF-8 の印がある名前もバイトのまま来る
+    private fun utf8(bytes: ByteArray): String? = try {
+        Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun strict(bytes: ByteArray, cs: Charset): String? = try {
+        cs.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+    } catch (e: Exception) {
+        null
+    }
+
+    /** UTF-8 でない名前の文字コードを、書庫まるごとで決める（Shift-JIS か 中国語の GBK） */
+    private fun legacyCharset(names: List<String>): Charset {
+        val sjis = Charset.forName("windows-31j")
+        val raws = names.filter { n -> n.all { it.code <= 0xFF } }
+            .map { it.toByteArray(Charsets.ISO_8859_1) }
+            .filter { utf8(it) == null }
+        if (raws.isEmpty()) return sjis
+        var bad = 0
+        var half = 0
+        var wide = 0
+        for (r in raws) {
+            val t = strict(r, sjis)
+            if (t == null) {
+                bad++
+                continue
+            }
+            for (c in t) {
+                if (c in '\uff61'..'\uff9f') half++ // 半角カナだらけなら、読み違い
+                else if (c.code > 127) wide++
+            }
+        }
+        if (bad * 10 <= raws.size && half <= wide) return sjis
+        val gbk = Charset.forName("GBK")
+        return if (raws.all { strict(it, gbk) != null }) gbk else sjis
+    }
+
+    private fun decodeName(raw: String, legacy: Charset): String {
         if (raw.any { it.code > 0xFF }) return raw // すでに読めている
         val bytes = raw.toByteArray(Charsets.ISO_8859_1)
-        return try {
-            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        } catch (e: Exception) {
-            String(bytes, Charset.forName("windows-31j"))
-        }
+        return utf8(bytes) ?: String(bytes, legacy)
     }
 
     private fun unzip(job: Job, src: File, dir: File, password: String) {
@@ -238,9 +271,10 @@ object Extractor {
             val headers = zip.fileHeaders
             job.total = headers.sumOf { it.uncompressedSize.coerceAtLeast(0) }
             checkSpace(job, dir, job.total)
+            val legacy = legacyCharset(headers.map { it.fileName })
             for (h in headers) {
                 if (job.cancel) throw Cancel()
-                val n = japanese(h.fileName)
+                val n = decodeName(h.fileName, legacy)
                 val out = safe(dir, n) ?: continue
                 if (h.isDirectory) {
                     out.mkdirs()
