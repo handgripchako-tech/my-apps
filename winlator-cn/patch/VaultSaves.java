@@ -19,7 +19,7 @@ public class VaultSaves {
     private static final Pattern WEB_DIR = Pattern.compile("(?i)local storage|indexeddb|databases");
     private static final Pattern WEB_SKIP = Pattern.compile("LOCK|LOG|LOG\\.old|.*\\.(tmp|part)");
     private static final Pattern SAVE_DIR = Pattern.compile("(?i)save|saves|savedata|save_data|savefile|savefiles|sav|userdata|セーブ.*");
-    private static final Pattern SAVE_FILE = Pattern.compile("(?i).*\\.(sav|ksd|kdt)");
+    private static final Pattern SAVE_FILE = Pattern.compile("(?i).*\\.(sav|ksd|kdt)|(savegame_\\d+(_header)?|globaldata|settings)\\.vndata");
     private static final long MAX_SIZE = 32L << 20;
 
     private static long started;   // ゲームを起動した時刻（調査ログ用）
@@ -48,31 +48,35 @@ public class VaultSaves {
     }
 
     /** 起動前。今の物を控えてから、倉庫から書き戻された物を取り込む */
-    public synchronized void beforeRun() {
-        mirror();
-        File from = new File(base, "_restore/winlator");
-        restore(new File(from, container), userDir, "");
-        if (gameDir != null) restore(new File(from, "game/" + gameKey()), gameDir, "");
-        started = System.currentTimeMillis();
+    public void beforeRun() {
+        synchronized (VaultSaves.class) {
+            mirror();
+            File from = new File(base, "_restore/winlator");
+            restore(new File(from, container), userDir, "");
+            if (gameDir != null) restore(new File(from, "game/" + gameKey()), gameDir, "");
+            started = System.currentTimeMillis();
+        }
     }
 
     /** 変わった物だけ写す */
-    public synchronized void mirror() {
-        try {
-            if (state.isFile()) try (InputStream in = new FileInputStream(state)) { done.load(in); }
-            File out = new File(base, "winlator");
-            // 前の版はブラウザのキャッシュまで写していたので、一度だけ写し直す
-            if (!"2".equals(done.getProperty("format"))) {
-                delete(out);
-                done.clear();
-                done.setProperty("format", "2");
+    public void mirror() {
+        synchronized (VaultSaves.class) {
+            try {
+                if (state.isFile()) try (InputStream in = new FileInputStream(state)) { done.load(in); }
+                File out = new File(base, "winlator");
+                // 前の版はブラウザのキャッシュまで写していたので、一度だけ写し直す
+                if (!"2".equals(done.getProperty("format"))) {
+                    delete(out);
+                    done.clear();
+                    done.setProperty("format", "2");
+                }
+                for (String d : USER_DIRS) walk(new File(userDir, d), new File(out, container + "/" + d), 0, true, false, false);
+                if (gameDir != null) walk(gameDir, new File(out, "game/" + gameKey()), 0, false, false, false);
+                try (OutputStream o = new FileOutputStream(state)) { done.store(o, null); }
             }
-            for (String d : USER_DIRS) walk(new File(userDir, d), new File(out, container + "/" + d), 0, true, false, false);
-            if (gameDir != null) walk(gameDir, new File(out, "game/" + gameKey()), 0, false, false, false);
-            try (OutputStream o = new FileOutputStream(state)) { done.store(o, null); }
+            catch (Exception e) { log("mirror: " + e); }
+            if (started > 0) report();
         }
-        catch (Exception e) { log("mirror: " + e); }
-        if (started > 0) report();
     }
 
     /** 起動してから書き換わったファイルをログに残す（セーブの置き場を調べるため） */
