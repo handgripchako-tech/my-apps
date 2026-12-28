@@ -35,7 +35,8 @@ class MainActivity : Activity() {
         // 他のアプリ（Tyranor など）から パス付きで呼ばれたら、そのまま起動する
         intent?.let { pathFromIntent(it) }?.let { p ->
             val f = File(p)
-            startGame(if (f.isDirectory && MvActivity.isMvMz(f)) File(f, "index.html") else f)
+            val web = listOf(f, File(f, "www")).firstOrNull { it.isDirectory && MvActivity.isMvMz(it) }
+            startGame(if (web != null) File(web, "index.html") else f)
             finish()
             return
         }

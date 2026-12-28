@@ -11,8 +11,8 @@ android {
         applicationId = "com.chako.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.54"
+        versionCode = 21
+        versionName = "1.55"
     }
 
     // 毎回同じ署名にして、APK を上書きインストールできるようにする（個人用の固定キー）

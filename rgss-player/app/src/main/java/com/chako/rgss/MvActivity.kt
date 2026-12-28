@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.security.MessageDigest
 import org.json.JSONObject
 
 /** ツクールMV/MZ。ゲームのフォルダを https://game.local/ として WebView に見せる */
@@ -72,6 +73,8 @@ class MvActivity : Activity() {
         }
     }
 
+    private var host = HOST
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +86,9 @@ class MvActivity : Activity() {
             finish()
             return
         }
+        // MV はセーブの名前がどのゲームも同じ（"RPG File1" など）なので、ゲームごとに置き場（ホスト名）を分ける。
+        // MZ はゲームごとの番号が名前に入るので、今までの置き場のまま（今あるセーブを残す）
+        host = if (File(dir, "js/rpg_core.js").isFile) mvHost(dir) else HOST
         log("=== MV/MZ 起動: ${dir.path}", reset = true)
         log("[probe] アプリ版 " + packageManager.getPackageInfo(packageName, 0).versionName)
 
@@ -97,7 +103,7 @@ class MvActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
-                if (u.host != HOST) return null
+                if (u.host != host) return null
                 return serve(dir, u.path ?: "/")
             }
 
@@ -142,7 +148,15 @@ class MvActivity : Activity() {
         })
         setContentView(root)
         hideBars()
-        web.loadUrl("https://$HOST/index.html")
+        web.loadUrl("https://$host/index.html")
+    }
+
+    /** ゲーム名（無ければフォルダ名）から決めるので、フォルダを移してもセーブは残る */
+    private fun mvHost(dir: File): String {
+        val folder = if (dir.name.equals("www", true)) dir.parentFile?.name ?: dir.name else dir.name
+        val key = readTitle(dir) ?: folder
+        val h = MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
+        return "mv-" + h.take(8).joinToString("") { "%02x".format(it) } + "." + HOST
     }
 
     private fun press(id: Int, down: Boolean) {

@@ -25,7 +25,7 @@ enum class Kind(val label: String, val player: Player, val tag: String) {
     ARTEMIS("アルテミス", Player.TYRANOR, "ART"),
     KIRIKIRI("吉里吉里", Player.TYRANOR, "KRK"),
     NSCRIPTER("NScripter", Player.TYRANOR, "NSC"),
-    RPGMV("ツクールMV/MZ", Player.TYRANOR, "MV"),
+    RPGMV("ツクールMV/MZ", Player.RGSS, "MV"),
     RGSS("ツクールXP/VX/Ace", Player.RGSS, "RPG"),
     WOLF("ウディタ", Player.WOLF, "WLF"),
     PC98("PC-98", Player.NP2, "98"),
@@ -172,7 +172,11 @@ object Launch {
         val f = File(g.path)
         val i: Intent = when (p) {
             Player.TYRANOR -> Intent("com.chako.tyranor.PLAY").setPackage(p.pkg).putExtra("path", g.path)
-            Player.RGSS -> {
+            Player.RGSS -> if (g.kind == Kind.RPGMV) {
+                // MV/MZ はフォルダを渡す（本体が www の中にある形はそちら）
+                val web = File(f, "www").takeIf { File(it, "index.html").isFile } ?: f
+                Intent("com.chako.rgss.PLAY").setPackage(p.pkg).putExtra("path", web.path)
+            } else {
                 val ini = File(f, "Game.ini").takeIf { it.exists() }
                     ?: f.listFiles()?.firstOrNull { it.name.equals("Game.ini", true) }
                     ?: return "Game.ini が見つかりません"
