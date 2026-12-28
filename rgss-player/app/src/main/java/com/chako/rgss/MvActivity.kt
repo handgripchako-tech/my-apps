@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.SequenceInputStream
 import java.security.MessageDigest
 import org.json.JSONObject
 
@@ -181,7 +182,9 @@ class MvActivity : Activity() {
 
     private fun serve(dir: File, path: String): WebResourceResponse {
         val f = File(dir, path.trimStart('/')).canonicalFile
-        if (!f.path.startsWith(dir.canonicalPath + File.separator) || !f.isFile) {
+        val inside = f.path.startsWith(dir.canonicalPath + File.separator)
+        if (inside && !f.isFile && f.extension.equals("png", true)) decryptedPng(f)?.let { return it }
+        if (!inside || !f.isFile) {
             log("無いファイル: $path")
             return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
@@ -208,6 +211,25 @@ class MvActivity : Activity() {
         // どの処理が重いかを調べる（JS Self-Profiling）ための許可
         if (mime == "text/html") headers["Document-Policy"] = "js-profiling"
         return WebResourceResponse(mime, if (text) "utf-8" else null, 200, "OK", headers, f.inputStream())
+    }
+
+    /**
+     * 暗号化された画像（MV は .rpgmvp、MZ は .png_）を、普通の png として返す。
+     * プラグインが .png を直接読みに来るゲーム向け。暗号化されているのは png の先頭16バイトだけで、
+     * そこはどの png でも同じ中身なので、鍵が無くても戻せる。
+     */
+    private fun decryptedPng(png: File): WebResourceResponse? {
+        val enc = listOf(File(png.parentFile, png.nameWithoutExtension + ".rpgmvp"), File(png.path + "_"))
+            .firstOrNull { it.isFile && it.length() > 32 } ?: return null
+        val rest = enc.inputStream().also { s ->
+            var n = 32L  // 目印16バイト + 暗号化された16バイト
+            while (n > 0) { val k = s.skip(n); if (k <= 0) break; n -= k }
+        }
+        val head = intArrayOf(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52)
+            .map { it.toByte() }.toByteArray()
+        val headers = mapOf("Content-Length" to (enc.length() - 16).toString())
+        return WebResourceResponse("image/png", null, 200, "OK", headers,
+            SequenceInputStream(ByteArrayInputStream(head), rest))
     }
 
     @Synchronized
