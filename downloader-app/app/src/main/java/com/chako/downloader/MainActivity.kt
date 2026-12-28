@@ -41,6 +41,8 @@ class MainActivity : Activity() {
     private var lastServer = ""
     private var lastPhone = ""
     private var shareCount = 0
+    private var allPhone = false
+    private var showFiles = false
     private var asking: AlertDialog? = null
 
     private val tick = object : Runnable {
@@ -179,7 +181,11 @@ class MainActivity : Activity() {
         lastPhone = key
         phoneList.removeAllViews()
         if (items.isEmpty()) phoneList.addView(label("なし"))
-        for (it in items.sortedByDescending { i -> i.id }.take(30)) {
+        val recent = items.sortedByDescending { i -> i.id }.take(30)
+        // 完了した分は最新5件だけ出す。ダウンロード中や失敗はいつも出す
+        val done = recent.filter { i -> i.status == DownloadManager.STATUS_SUCCESSFUL }
+        val hidden = if (allPhone) emptySet() else done.drop(5).map { i -> i.id }.toSet()
+        for (it in recent.filter { i -> i.id !in hidden }) {
             val state = when (it.status) {
                 DownloadManager.STATUS_SUCCESSFUL -> "完了（Downloadフォルダ）"
                 DownloadManager.STATUS_FAILED -> "失敗（コード ${it.reason}）"
@@ -195,6 +201,10 @@ class MainActivity : Activity() {
                 val word = if (it.status == DownloadManager.STATUS_FAILED) "一覧から消す" else "中止"
                 phoneList.addView(row(button(word) { dm.remove(it.id); showPhone() }))
             }
+        }
+        if (done.size > 5) {
+            val word = if (allPhone) "閉じる（最新5件だけにする）" else "もっと見る（ほかに${done.size - 5}件）"
+            phoneList.addView(row(button(word) { allPhone = !allPhone; lastPhone = ""; showPhone() }))
         }
     }
 
@@ -258,8 +268,15 @@ class MainActivity : Activity() {
             })
         }
         val files = json.getJSONArray("files")
-        if (files.length() > 0) serverList.addView(title("NASの完了ファイル"))
-        for (n in 0 until files.length()) {
+        if (files.length() > 0) {
+            val word = if (showFiles) "NASの完了ファイルを閉じる" else "NASの完了ファイルを表示（${files.length()}件）"
+            serverList.addView(row(button(word) {
+                showFiles = !showFiles
+                lastServer = ""
+                showServer(json)
+            }))
+        }
+        for (n in 0 until if (showFiles) files.length() else 0) {
             val f = files.getJSONObject(n)
             val name = f.getString("name")
             serverList.addView(label("$name\n${size(f.getLong("size"))}"))
