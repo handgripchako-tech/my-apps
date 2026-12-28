@@ -119,6 +119,7 @@ class _BrowserPageState extends State<BrowserPage> {
   late bool _grid = widget.grid;
   late bool _group = widget.folders; // フォルダ別にするか
   String? _folder; // フォルダ別で開いているフォルダ
+  String? _lastFolder; // 直前に開いていたフォルダ（一覧に戻ったときに色を付ける）
   String _query = '';
   bool _searching = false;
   bool _changed = false;
@@ -167,7 +168,9 @@ class _BrowserPageState extends State<BrowserPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _go(fs.parent(m));
-        _hit.add(m);
+        _hit
+          ..clear()
+          ..add(m);
         unawaited(_load().then((_) => _reveal()));
       });
     }
@@ -222,7 +225,21 @@ class _BrowserPageState extends State<BrowserPage> {
     }
   }
 
+  /// [to] が [from] より上の階層なら、[to] の中で [from] へ続くフォルダを返す
+  String? _cameFrom(String from, String to) {
+    var p = from;
+    for (var i = 0; i < 100 && p != to; i++) {
+      final up = fs.parent(p);
+      if (up == p) return null;
+      if (up == to) return p;
+      p = up;
+    }
+    return null;
+  }
+
   void _go(String path) {
+    // 上の階層へ戻るときは、いま居たフォルダに色を付けて、そこまでスクロールする
+    final back = _flat ? null : _cameFrom(_cur, path);
     setState(() {
       _cur = path;
       _peek = null;
@@ -231,9 +248,10 @@ class _BrowserPageState extends State<BrowserPage> {
       _query = '';
       _searching = false;
       _qc.clear();
+      if (back != null) _hit.add(back);
     });
     widget.onPath?.call(path);
-    _load();
+    unawaited(_load().then((_) => back != null && mounted && _cur == path ? _reveal() : null));
   }
 
   void _back() {
@@ -1268,11 +1286,13 @@ class _BrowserPageState extends State<BrowserPage> {
     final sample = files.firstWhere(hasThumb, orElse: () => files.first);
     final name = dir == Cfg.root ? '（直下）' : fs.basename(dir);
     return InkWell(
-      onTap: () => setState(() => _folder = dir),
+      onTap: () => setState(() => _folder = _lastFolder = dir),
       child: Container(
         constraints: const BoxConstraints(minHeight: 66),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF262626)))),
+        decoration: BoxDecoration(
+            color: dir == _lastFolder ? kSel : null,
+            border: const Border(bottom: BorderSide(color: Color(0xFF262626)))),
         child: Row(
           children: [
             hasThumb(sample)
