@@ -1,0 +1,106 @@
+name: build-himekoi-app
+
+on:
+  push:
+    paths:
+      - 'himekoi-app/**'
+      - '.github/workflows/build-himekoi-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_RELEASE }}
+          path: himekoi-app/release.jks
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project
+        working-directory: himekoi-app
+        run: |
+          rm -rf /tmp/keep && mkdir -p /tmp/keep
+          cp -r lib /tmp/keep/lib
+          cp pubspec.yaml /tmp/keep/pubspec.yaml
+          flutter create . --platforms=android --org com.chako --project-name himekoi_app
+          cp /tmp/keep/pubspec.yaml pubspec.yaml
+          rm -rf lib test
+          cp -r /tmp/keep/lib lib
+
+      - name: Patch Android (WebView)
+        working-directory: himekoi-app
+        run: |
+          python3 patch_android.py
+          cat android/app/src/main/AndroidManifest.xml
+
+      - name: アイコンを作る
+        run: |
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+          python3 tools/make_icon.py himekoi himekoi-app/android/app/src/main/res
+
+      - name: Build release APK (arm64)
+        working-directory: himekoi-app
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64 --build-name=1.0.${{ github.run_number }} --build-number=$(( ($(date +%s) - 1577836800) / 10 ))
+
+      - name: Sign with fixed key
+        working-directory: himekoi-app
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" sign --ks release.jks --ks-pass pass:galleryapp --key-pass pass:galleryapp \
+            --out ../himekoi-app.apk build/app/outputs/flutter-apk/app-release.apk
+          "$BT/apksigner" verify --print-certs ../himekoi-app.apk | head -3
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: himekoi-app
+
+      - name: Publish release (latest himekoi APK)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp himekoi-app.apk himekoi-app-v${{ github.run_number }}.apk
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: himekoi-latest
+          apk: himekoi-app-v${{ github.run_number }}.apk
+          title: 最新の姫恋アプリAPK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: 姫恋
+          tag: himekoi-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: 姫恋
+          tag: himekoi-latest
+          status: failure

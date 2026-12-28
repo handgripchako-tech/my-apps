@@ -187,6 +187,13 @@ def g_savevault(d):  # フロッピー + 下向き矢印（倉庫にしまう）
     line(d, [(130, 292), (130, 322), (302, 322), (302, 292)], 16)
 
 
+def g_himekoi(d):  # ハート + 欠片（ひし形）
+    d.ellipse((210, 250, 450, 490), fill=WHITE)
+    d.ellipse((414, 250, 654, 490), fill=WHITE)
+    d.polygon([(224, 420), (640, 420), (432, 680)], fill=WHITE)
+    d.polygon([(660, 140), (730, 230), (660, 320), (590, 230)], fill=WHITE)
+
+
 def g_letter(d, label=""):  # 文字だけ（予備）
     f = None
     for p in glob.glob("/usr/share/fonts/**/NotoSansCJK-Bold.ttc", recursive=True) + \
@@ -224,6 +231,7 @@ SPECS = {
     "store":    (g_store,    "#00A58E", "#006B8F"),
     "pc98disk": (g_pc98disk, "#5B6770", "#2C343A"),
     "yurirei":  (g_yurirei,  "#F3A6C8", "#6A8FD8"),
+    "himekoi":  (g_himekoi,  "#E8578A", "#7A1F4D"),
     "savevault": (g_savevault, "#2E7D6B", "#10332B"),
     "rgss":     (g_rgss,     "#C0392B", "#5B1A12"),
     "wolf":     (g_wolf,     "#4B3B8F", "#1B1440"),
