@@ -81,6 +81,46 @@ class MainActivity : Activity() {
             fun exit() {
                 runOnUiThread { finishAndRemoveTask() }
             }
+
+            // セーブはファイルに置く（localStorage は約500万文字で一杯になる）
+            @JavascriptInterface
+            fun load(name: String): String? {
+                if (File(saveDir, "$name.del").exists()) return null
+                val f = File(saveDir, "$name.vndata")
+                // まだ無ければ、ゲームのフォルダにある Winlator のセーブを読む（書き換えない）
+                val src = if (f.isFile) f else File(gameDir, "$name.vndata")
+                return try {
+                    if (src.isFile) src.readText() else null
+                } catch (e: Exception) {
+                    errorLog("読込失敗 $name $e")
+                    null
+                }
+            }
+
+            @JavascriptInterface
+            fun save(name: String, value: String): Boolean = try {
+                saveDir.mkdirs()
+                val tmp = File(saveDir, "$name.part")
+                tmp.writeText(value)
+                File(saveDir, "$name.del").delete()
+                val ok = tmp.renameTo(File(saveDir, "$name.vndata"))
+                errorLog("保存 $name ${value.length}文字 ${if (ok) "OK" else "失敗"}")
+                ok
+            } catch (e: Exception) {
+                errorLog("保存失敗 $name $e")
+                false
+            }
+
+            @JavascriptInterface
+            fun del(name: String) {
+                try {
+                    saveDir.mkdirs()
+                    File(saveDir, "$name.vndata").delete()
+                    File(saveDir, "$name.del").createNewFile()
+                } catch (e: Exception) {
+                    errorLog("削除失敗 $name $e")
+                }
+            }
         }, "HimekoiApp")
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -156,6 +196,9 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), 2001)
         }
     }
+
+    private val saveDir: File
+        get() = File(Environment.getExternalStorageDirectory(), "ChakoSaves/himekoi")
 
     private fun errorLog(line: String) {
         try {
@@ -237,7 +280,7 @@ class MainActivity : Activity() {
         headers["Access-Control-Allow-Origin"] = "*"
         headers["Accept-Ranges"] = "bytes"
 
-        // 調査用: 画面の最初にセーブの記録を仕込む
+        // 画面の最初にセーブ先の差し替えを仕込む
         if (path == "/index.html") {
             val src = String(f.readBytes(), Charsets.UTF_8)
             val bytes = src.replaceFirst(Regex("(?i)<head[^>]*>"), "$0<script>" + Regex.escapeReplacement(PROBE) + "</script>")
@@ -397,25 +440,44 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        // localStorage への書き込みと、その後も処理が回っているかをログに出す
+        // ゲームの localStorage のうち、セーブ類（長い ID_名前）だけをファイルに回す
         private const val PROBE = """
 (function(){
-  var log=function(m){console.error('[記録] '+m)};
-  window.addEventListener('error',function(e){log('例外 '+e.message)});
-  window.addEventListener('unhandledrejection',function(e){log('未処理 '+e.reason)});
-  var set=Storage.prototype.setItem, until=0, frames=0, taps=0;
-  Storage.prototype.setItem=function(k,v){
-    var t=Date.now(); log('書込開始 '+k+' '+String(v).length+'文字');
-    try{ set.call(this,k,v); log('書込完了 '+(Date.now()-t)+'ms'); }
-    catch(e){ log('書込失敗 '+e.name); throw e; }
-    until=Date.now()+20000;
+  var real=window.localStorage, app=window.HimekoiApp;
+  if(!real||!app) return;
+  var name=function(k){var m=/^[0-9A-F]{30,}_([A-Za-z0-9_]+)/.exec(String(k)); return m&&m[0]===String(k)?m[1]:null};
+  var api={
+    getItem:function(k){
+      var n=name(k); if(!n) return real.getItem(k);
+      var v=app.load(n); if(v!==null&&v!==undefined) return v;
+      return real.getItem(k);
+    },
+    setItem:function(k,v){
+      var n=name(k); if(!n) return real.setItem(k,v);
+      if(!app.save(n,String(v))) throw new Error('save failed '+n);
+      real.removeItem(k);
+    },
+    removeItem:function(k){var n=name(k); if(n) app.del(n); real.removeItem(k)},
+    clear:function(){real.clear()},
+    key:function(i){return real.key(i)}
   };
-  (function f(){frames++; requestAnimationFrame(f)})();
-  document.addEventListener('touchend',function(){taps++},true);
-  setInterval(function(){
-    if(Date.now()<until){log('動作中 描画'+frames+' タップ'+taps);}
-    frames=0; taps=0;
-  },3000);
+  var proxy=new Proxy(api,{
+    get:function(t,p){
+      if(p==='length') return real.length;
+      if(p in t) return t[p];
+      if(typeof p!=='string') return undefined;
+      var v=t.getItem(p); return v===null?undefined:v;
+    },
+    set:function(t,p,v){t.setItem(p,v); return true},
+    has:function(t,p){return p in t||t.getItem(p)!==null},
+    deleteProperty:function(t,p){t.removeItem(p); return true},
+    ownKeys:function(){return Object.keys(real)},
+    getOwnPropertyDescriptor:function(t,p){
+      var v=t.getItem(p);
+      return v===null?undefined:{value:v,writable:true,enumerable:true,configurable:true};
+    }
+  });
+  Object.defineProperty(window,'localStorage',{configurable:true,get:function(){return proxy}});
 })();
 """
     }
