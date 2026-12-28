@@ -215,8 +215,10 @@ object Extractor {
         Counting(out.outputStream(), job, dir).use { o -> input.copyTo(o, 256 * 1024) }
     }
 
-    // UTF-8 の印がない日本語名（Shift-JIS）を読み直す
+    // zip4j は ISO_8859_1 を指定しているので、UTF-8 の印がある名前もバイトのまま来る。
+    // どちらも UTF-8 として読めるか試し、だめなら Shift-JIS で読み直す
     private fun japanese(raw: String): String {
+        if (raw.any { it.code > 0xFF }) return raw // すでに読めている
         val bytes = raw.toByteArray(Charsets.ISO_8859_1)
         return try {
             Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
@@ -238,7 +240,7 @@ object Extractor {
             checkSpace(job, dir, job.total)
             for (h in headers) {
                 if (job.cancel) throw Cancel()
-                val n = if (h.isFileNameUTF8Encoded) h.fileName else japanese(h.fileName)
+                val n = japanese(h.fileName)
                 val out = safe(dir, n) ?: continue
                 if (h.isDirectory) {
                     out.mkdirs()
