@@ -22,8 +22,6 @@ public class VaultSaves {
     private static final Pattern SAVE_FILE = Pattern.compile("(?i).*\\.(sav|ksd|kdt)|(savegame_\\d+(_header)?|globaldata|settings)\\.vndata");
     private static final long MAX_SIZE = 32L << 20;
 
-    private static long started;   // ゲームを起動した時刻（調査ログ用）
-
     private final File base, state, userDir, gameDir;
     private final String container;
     private final Properties done = new Properties();
@@ -54,7 +52,6 @@ public class VaultSaves {
             File from = new File(base, "_restore/winlator");
             restore(new File(from, container), userDir, "");
             if (gameDir != null) restore(new File(from, "game/" + gameKey()), gameDir, "");
-            started = System.currentTimeMillis();
         }
     }
 
@@ -75,30 +72,6 @@ public class VaultSaves {
                 try (OutputStream o = new FileOutputStream(state)) { done.store(o, null); }
             }
             catch (Exception e) { log("mirror: " + e); }
-            if (started > 0) report();
-        }
-    }
-
-    /** 起動してから書き換わったファイルをログに残す（セーブの置き場を調べるため） */
-    private void report() {
-        List<String> found = new ArrayList<>();
-        File users = userDir.getParentFile();
-        File drive = users == null ? null : users.getParentFile();
-        changed(drive == null ? userDir : drive, 0, found);
-        if (gameDir != null) changed(gameDir, 0, found);
-        log("game=" + gameDir + " changed=" + found.size());
-        for (String f : found) log("  " + f);
-    }
-
-    private void changed(File dir, int depth, List<String> found) {
-        File[] list = dir.listFiles();
-        if (list == null || depth > 9) return;
-        for (File f : list) {
-            if (found.size() >= 60 || Files.isSymbolicLink(f.toPath())) continue;
-            if (f.isDirectory()) {
-                if (!f.getName().equalsIgnoreCase("windows") && !SKIP_DIR.matcher(f.getName()).matches()) changed(f, depth + 1, found);
-            }
-            else if (f.lastModified() >= started) found.add(f.getPath());
         }
     }
 
