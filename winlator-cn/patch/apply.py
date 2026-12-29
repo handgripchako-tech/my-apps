@@ -147,3 +147,34 @@ sub2(E, "        if (request.save) persistOverrides(container, overrides);\n",
      "            try { overrides.put(\"controlsProfile\", padProfile); }\n"
      "            catch (JSONException e) {}\n"
      "        }\n")
+
+# ---- スティックと十字に同じキーを割り当てても打ち消し合わないようにする ----
+J = "widget/InputControlsView.java"
+sub2(J, "        for (byte i = 0; i < axes.length; i++) {\n            boolean beyondDeadZone",
+     "        // いまどれかの軸が押している割り当て（別の軸の「離した」で消さないため）\n"
+     "        java.util.HashSet<Binding> held = new java.util.HashSet<>();\n"
+     "        for (int i = 0; i < axes.length; i++) {\n"
+     "            if (Math.abs(values[i]) <= ControlElement.STICK_DEAD_ZONE) continue;\n"
+     "            ExternalControllerBinding b = controller.getControllerBinding(ExternalControllerBinding.getKeyCodeForAxis(axes[i], Mathf.sign(values[i])));\n"
+     "            if (b != null) held.add(b.getBinding());\n"
+     "        }\n\n"
+     "        for (byte i = 0; i < axes.length; i++) {\n            boolean beyondDeadZone")
+sub2(J, "                byte sign = Mathf.sign(values[i]);\n",
+     "                byte sign = Mathf.sign(values[i]);\n"
+     "                // 中央を通らずに反対へ倒した時は、反対側を離す\n"
+     "                if (axisState[i] == -sign) {\n"
+     "                    ExternalControllerBinding opposite = controller.getControllerBinding(ExternalControllerBinding.getKeyCodeForAxis(axes[i], (byte)-sign));\n"
+     "                    if (opposite != null && !keptByOtherAxis(held, opposite.getBinding())) handleInputEvent(opposite.getBinding(), false, 0, i);\n"
+     "                    axisState[i] = 0;\n"
+     "                }\n")
+sub2(J, "                if (controllerBinding != null) {\n                    handleInputEvent(controllerBinding.getBinding(), false, values[i], i);\n                    consumed = true;\n                }\n                controllerBinding",
+     "                if (controllerBinding != null) {\n                    if (!keptByOtherAxis(held, controllerBinding.getBinding())) handleInputEvent(controllerBinding.getBinding(), false, values[i], i);\n                    consumed = true;\n                }\n                controllerBinding")
+sub2(J, "(byte)-1));\n                if (controllerBinding != null) {\n                    handleInputEvent(controllerBinding.getBinding(), false, values[i], i);",
+     "(byte)-1));\n                if (controllerBinding != null) {\n                    if (!keptByOtherAxis(held, controllerBinding.getBinding())) handleInputEvent(controllerBinding.getBinding(), false, values[i], i);")
+sub2(J, "    @Override\n    public boolean onGenericMotionEvent(MotionEvent event) {",
+     "    // 仮想パッドとマウス移動は軸ごとに別々に数えているので、キーとクリックだけが対象\n"
+     "    private static boolean keptByOtherAxis(java.util.HashSet<Binding> held, Binding b) {\n"
+     "        return held.contains(b) && !b.isGamepad() && !b.name().startsWith(\"MOUSE_MOVE_\");\n"
+     "    }\n\n"
+     "    @Override\n    public boolean onGenericMotionEvent(MotionEvent event) {")
+print("pad axis ok")

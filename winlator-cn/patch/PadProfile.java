@@ -46,6 +46,8 @@ public abstract class PadProfile {
             data.put("cursorSpeed", 1.0);
             data.put("elements", new JSONArray());
             data.put("controllers", controllers);
+            // 先に読み込んで、初回に付属プロファイルがコピーされるようにする（空でないとコピーされない）
+            new InputControlsManager(context).getProfiles();
             // ディレクトリが無ければ getProfilesDir が作る
             FileUtils.writeString(ControlsProfile.getProfileFile(context, ID), data.toString());
             return String.valueOf(ID);
