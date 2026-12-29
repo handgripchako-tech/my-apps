@@ -3349,6 +3349,7 @@ class MainActivity : Activity() {
             Player.PSP -> "PSP"
             Player.WINLATOR -> "WIN"
             Player.ARMBAT -> "32B"
+            Player.WOLFRIUM -> "WFR"
         }
     }
 

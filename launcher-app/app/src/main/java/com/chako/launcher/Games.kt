@@ -17,7 +17,8 @@ enum class Player(val label: String, val pkg: String, val color: Int) {
     MSX("MSX", "com.chako.msx_app", 0xFF2A6FDB.toInt()),
     PSP("PSP", "jp.chako.psp", 0xFF1D3F72.toInt()),
     WINLATOR("Winlator", "com.winlator.cn", 0xFF1F8A70.toInt()),
-    ARMBAT("Armbat", "dev.armbat", 0xFF8A5A1F.toInt());
+    ARMBAT("Armbat", "dev.armbat", 0xFF8A5A1F.toInt()),
+    WOLFRIUM("Wolfrium", "org.wolfnative.library", 0xFF9A3B5B.toInt());
 }
 
 /** 見つけたゲームの種類（表示用）と、標準の起動先 */
@@ -249,6 +250,11 @@ object Launch {
                     .putExtra("launch", name)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            // Wolfrium（改造版 v10 以降）はゲーム名で開く。前の画面が残っていると名前が届かないので開き直す
+            Player.WOLFRIUM -> Intent(Intent.ACTION_MAIN)
+                .setClassName(p.pkg, "org.wolfnative.library.SplashActivity")
+                .putExtra("play", g.title)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             // ウディタはまだ直接起動の入口が無いので、アプリを開くだけ
             Player.WOLF -> c.packageManager.getLaunchIntentForPackage(p.pkg)
                 ?: return "${p.label} を開けません"
