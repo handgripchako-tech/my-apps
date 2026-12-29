@@ -3607,14 +3607,111 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun padMenu(g: Game, back: Boolean = true) {
+    // 全ボタンと割り当て先を1画面に並べる
+    private fun padMenu(g: Game) {
         val m = padMap(winlatorOpts(g)["pad"])
-        fun label(v: String?) = padChoices.firstOrNull { it.second == (v ?: "") }?.first ?: v ?: ""
-        val head = listOf("← 戻る", "型から選ぶ", "他のゲームから写す", "全部 消す（標準）", "ボタンを押して確かめる", "キーを選んで→ボタンを押す")
-        val items = head + padButtons.map { (n, k) -> n + " : " + (if (m[k] == null) "-" else label(m[k])) }
-        pcMenu("コントローラー（${gameTitle(g)}）", items) { w ->
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val d = pcFrame("コントローラー（${gameTitle(g)}）", col, win || mac)
+        fun cell(text: String, f: () -> Unit) = TextView(this).apply {
+            uiFont(if (win) 13f else 15f)
+            this.text = text
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(4), dp(7), dp(4), dp(7))
+            setTextColor(if (win || mac) selFg() else revColors(C_WHITE))
+            background = if (win || mac) selBg() else pressBg()
+            isSoundEffectsEnabled = false
+            setOnClickListener {
+                beep()
+                d.dismiss()
+                f()
+            }
+        }
+        fun row(a: View, b: View) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(a, LinearLayout.LayoutParams(0, wrap, 1f))
+            addView(b, LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // スティックは短い名前にして2列に収める
+        fun short(n: String) = n.replace("スティック ", "s").replace("（左押込）", "").replace("（右押込）", "")
+        padButtons.chunked(2).forEach { pair ->
+            val cells = pair.map { (n, k) ->
+                val to = m[k]?.let { v -> padChoices.firstOrNull { it.second == v }?.first ?: v } ?: "-"
+                cell(short(n) + " : " + to) { padAssign(g, k) }
+            }
+            grid.addView(row(cells[0], cells.getOrElse(1) { View(this) }), LinearLayout.LayoutParams(match, wrap))
+        }
+        // 縦に入りきらない時だけスクロールする
+        val cap = (resources.displayMetrics.heightPixels * 0.48f).toInt()
+        val sc = object : ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) =
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(cap, View.MeasureSpec.AT_MOST))
+        }
+        sc.addView(grid)
+        col.addView(sc, LinearLayout.LayoutParams(match, wrap))
+        col.addView(row(
+            cell("[呼び出す]") { padLoad(g) },
+            cell("[名前を付けて保存]") { padSave(g) }), LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })
+        col.addView(row(
+            cell("[キー→ボタン]") {
+                pcMenu("割り当てるキーを選ぶ", padChoices.map { it.first }) { i -> padTest(g, padChoices[i]) }
+            },
+            cell("[ボタン確認]") { padTest(g) }), LinearLayout.LayoutParams(match, wrap))
+        col.addView(row(
+            cell("[その他]") { padOther(g) },
+            cell("[戻る]") { winlatorMenu(g) }), LinearLayout.LayoutParams(match, wrap))
+        d.window?.decorView?.let { quiet(it) }
+        d.show()
+    }
+
+    // 名前を付けた設定は、どのゲームからも呼び出せる
+    private fun padSets() = prefs.all.keys.filter { it.startsWith("padset:") }.map { it.removePrefix("padset:") }.sorted()
+
+    private fun padSave(g: Game) {
+        val json = winlatorOpts(g)["pad"]
+        if (json == null) {
+            android.widget.Toast.makeText(this, "先にボタンを割り当ててください", android.widget.Toast.LENGTH_SHORT).show()
+            padMenu(g)
+            return
+        }
+        pcInput("設定の名前（同じ名前は上書き）", "", "例: ZXCV", "保存") { t ->
+            if (t.isNotBlank()) {
+                prefs.edit().putString("padset:$t", json).apply()
+                android.widget.Toast.makeText(this, "「$t」を保存しました", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            padMenu(g)
+        }
+    }
+
+    private fun padLoad(g: Game) {
+        val names = padSets()
+        if (names.isEmpty()) {
+            android.widget.Toast.makeText(this, "保存した設定がまだありません", android.widget.Toast.LENGTH_SHORT).show()
+            padMenu(g)
+            return
+        }
+        pcMenu("呼び出す設定（今の割り当ては置き換え）", listOf("← 戻る") + names + "（保存した設定を消す）") { i ->
+            when {
+                i == 0 -> padMenu(g)
+                i <= names.size -> {
+                    setWl(g, "pad", prefs.getString("padset:" + names[i - 1], "") ?: "")
+                    padMenu(g)
+                }
+                else -> pcMenu("どれを消す？", listOf("← やめる") + names) { k ->
+                    if (k > 0) prefs.edit().remove("padset:" + names[k - 1]).apply()
+                    padMenu(g)
+                }
+            }
+        }
+    }
+
+    private fun padOther(g: Game) {
+        pcMenu("その他", listOf("← 戻る", "型から選ぶ", "他のゲームから写す", "全部 消す（標準）")) { w ->
             when (w) {
-                0 -> winlatorMenu(g)
+                0 -> padMenu(g)
                 1 -> pcMenu("型から選ぶ（今の割り当ては置き換え）", listOf("ノベル用", "RPG用（Z/X/Shift）", "マウス中心")) { i ->
                     savePad(g, padPreset(i))
                     padMenu(g)
@@ -3631,13 +3728,10 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                3 -> {
+                else -> {
                     savePad(g, emptyMap())
                     padMenu(g)
                 }
-                4 -> padTest(g)
-                5 -> pcMenu("割り当てるキーを選ぶ", padChoices.map { it.first }) { i -> padTest(g, padChoices[i]) }
-                else -> padAssign(g, padButtons[w - head.size].second)
             }
         }
     }
