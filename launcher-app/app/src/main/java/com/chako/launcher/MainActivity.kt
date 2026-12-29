@@ -3610,7 +3610,7 @@ class MainActivity : Activity() {
     private fun padMenu(g: Game, back: Boolean = true) {
         val m = padMap(winlatorOpts(g)["pad"])
         fun label(v: String?) = padChoices.firstOrNull { it.second == (v ?: "") }?.first ?: v ?: ""
-        val head = listOf("← 戻る", "型から選ぶ", "他のゲームから写す", "全部 消す（標準）", "ボタンを押して確かめる")
+        val head = listOf("← 戻る", "型から選ぶ", "他のゲームから写す", "全部 消す（標準）", "ボタンを押して確かめる", "キーを選んで→ボタンを押す")
         val items = head + padButtons.map { (n, k) -> n + " : " + (if (m[k] == null) "-" else label(m[k])) }
         pcMenu("コントローラー（${gameTitle(g)}）", items) { w ->
             when (w) {
@@ -3636,6 +3636,7 @@ class MainActivity : Activity() {
                     padMenu(g)
                 }
                 4 -> padTest(g)
+                5 -> pcMenu("割り当てるキーを選ぶ", padChoices.map { it.first }) { i -> padTest(g, padChoices[i]) }
                 else -> padAssign(g, padButtons[w - head.size].second)
             }
         }
@@ -3652,7 +3653,7 @@ class MainActivity : Activity() {
     }
 
     // 押したボタンの名前を出す。そのまま割り当てにも進める
-    private fun padTest(g: Game) {
+    private fun padTest(g: Game, pick: Pair<String, String>? = null) {
         var last: Int? = null
         val m = padMap(winlatorOpts(g)["pad"])
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -3663,9 +3664,9 @@ class MainActivity : Activity() {
             setTextColor(if (win || mac) Color.BLACK else C_WHITE)
             this.text = text
         }
-        val shown = line("コントローラーのボタンを押してください", 19f).apply { minLines = 3 }
+        val shown = line(if (pick == null) "コントローラーのボタンを押してください" else "「${pick.first}」にするボタンを\n押してください", 19f).apply { minLines = 3 }
         col.addView(shown)
-        val d = pcFrame("ボタンの確認", col, win || mac)
+        val d = pcFrame(if (pick == null) "ボタンの確認" else "ボタンに割り当て", col, win || mac)
         val assign = line("[このボタンに割り当てる]", 17f).apply { visibility = View.INVISIBLE }
         assign.setOnClickListener {
             val c = last ?: return@setOnClickListener
@@ -3683,6 +3684,16 @@ class MainActivity : Activity() {
         })
         fun hit(code: Int) {
             val name = padButtons.firstOrNull { it.second == code }?.first ?: return
+            if (pick != null) {
+                if (!d.isShowing) return
+                if (pick.second.isEmpty()) m.remove(code) else m[code] = pick.second
+                savePad(g, m)
+                beep()
+                d.dismiss()
+                android.widget.Toast.makeText(this, "$name → ${pick.first}", android.widget.Toast.LENGTH_SHORT).show()
+                padMenu(g)
+                return
+            }
             last = code
             val now = m[code]?.let { v -> padChoices.firstOrNull { it.second == v }?.first ?: v } ?: "そのまま"
             shown.text = "押した: $name\n今の割り当て: $now"
