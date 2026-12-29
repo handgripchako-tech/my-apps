@@ -1,5 +1,7 @@
 package com.chako.launcher
 
+import android.view.KeyEvent
+import android.view.InputDevice
 import android.app.Activity
 import android.app.Dialog
 import android.content.BroadcastReceiver
@@ -3608,7 +3610,7 @@ class MainActivity : Activity() {
     private fun padMenu(g: Game, back: Boolean = true) {
         val m = padMap(winlatorOpts(g)["pad"])
         fun label(v: String?) = padChoices.firstOrNull { it.second == (v ?: "") }?.first ?: v ?: ""
-        val head = listOf("← 戻る", "型から選ぶ", "他のゲームから写す", "全部 消す（標準）")
+        val head = listOf("← 戻る", "型から選ぶ", "他のゲームから写す", "全部 消す（標準）", "ボタンを押して確かめる")
         val items = head + padButtons.map { (n, k) -> n + " : " + (if (m[k] == null) "-" else label(m[k])) }
         pcMenu("コントローラー（${gameTitle(g)}）", items) { w ->
             when (w) {
@@ -3633,16 +3635,94 @@ class MainActivity : Activity() {
                     savePad(g, emptyMap())
                     padMenu(g)
                 }
-                else -> {
-                    val (name, code) = padButtons[w - head.size]
-                    pcMenu("$name に割り当て", padChoices.map { it.first }) { i ->
-                        if (padChoices[i].second.isEmpty()) m.remove(code) else m[code] = padChoices[i].second
-                        savePad(g, m)
-                        padMenu(g)
-                    }
-                }
+                4 -> padTest(g)
+                else -> padAssign(g, padButtons[w - head.size].second)
             }
         }
+    }
+
+    private fun padAssign(g: Game, code: Int) {
+        val m = padMap(winlatorOpts(g)["pad"])
+        val name = padButtons.first { it.second == code }.first
+        pcMenu("$name に割り当て", padChoices.map { it.first }) { i ->
+            if (padChoices[i].second.isEmpty()) m.remove(code) else m[code] = padChoices[i].second
+            savePad(g, m)
+            padMenu(g)
+        }
+    }
+
+    // 押したボタンの名前を出す。そのまま割り当てにも進める
+    private fun padTest(g: Game) {
+        var last: Int? = null
+        val m = padMap(winlatorOpts(g)["pad"])
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun line(text: String, size: Float) = TextView(this).apply {
+            uiFont(size)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            setTextColor(if (win || mac) Color.BLACK else C_WHITE)
+            this.text = text
+        }
+        val shown = line("コントローラーのボタンを押してください", 19f).apply { minLines = 3 }
+        col.addView(shown)
+        val d = pcFrame("ボタンの確認", col, win || mac)
+        val assign = line("[このボタンに割り当てる]", 17f).apply { visibility = View.INVISIBLE }
+        assign.setOnClickListener {
+            val c = last ?: return@setOnClickListener
+            beep()
+            d.dismiss()
+            padAssign(g, c)
+        }
+        col.addView(assign)
+        col.addView(line("[戻る]（画面をタップ）", 17f).apply {
+            setOnClickListener {
+                beep()
+                d.dismiss()
+                padMenu(g)
+            }
+        })
+        fun hit(code: Int) {
+            val name = padButtons.firstOrNull { it.second == code }?.first ?: return
+            last = code
+            val now = m[code]?.let { v -> padChoices.firstOrNull { it.second == v }?.first ?: v } ?: "そのまま"
+            shown.text = "押した: $name\n今の割り当て: $now"
+            assign.visibility = View.VISIBLE
+        }
+        col.isFocusable = true
+        col.isFocusableInTouchMode = true
+        col.setOnKeyListener { _, keyCode, e ->
+            val fromPad = e.isFromSource(InputDevice.SOURCE_GAMEPAD) || e.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
+                KeyEvent.isGamepadButton(keyCode)
+            if (!fromPad) return@setOnKeyListener false
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                if (padButtons.any { it.second == keyCode }) hit(keyCode)
+                else shown.text = "一覧に無いボタンです\n" + KeyEvent.keyCodeToString(keyCode)
+            }
+            true
+        }
+        var held = emptySet<Int>()
+        col.setOnGenericMotionListener { _, e ->
+            if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return@setOnGenericMotionListener false
+            val now = mutableSetOf<Int>()
+            fun axis(a: Int, neg: Int, pos: Int) {
+                val v = e.getAxisValue(a)
+                if (v <= -0.5f) now.add(neg) else if (v >= 0.5f) now.add(pos)
+            }
+            axis(MotionEvent.AXIS_X, -1, -2)
+            axis(MotionEvent.AXIS_Y, -4, -3)
+            axis(MotionEvent.AXIS_Z, -5, -6)
+            axis(MotionEvent.AXIS_RZ, -8, -7)
+            axis(MotionEvent.AXIS_HAT_X, 21, 22)
+            axis(MotionEvent.AXIS_HAT_Y, 19, 20)
+            if (maxOf(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f) now.add(104)
+            if (maxOf(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f) now.add(105)
+            (now - held).forEach { hit(it) }
+            held = now
+            true
+        }
+        d.window?.decorView?.let { quiet(it) }
+        d.show()
+        col.requestFocus()
     }
 
     // ---------- Winlator のゲームごとの設定（空 = Winlator の標準のまま） ----------
