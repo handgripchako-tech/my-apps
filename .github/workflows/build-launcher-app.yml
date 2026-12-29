@@ -1,0 +1,94 @@
+name: build-launcher-app
+
+on:
+  push:
+    paths:
+      - 'launcher-app/**'
+      - '.github/workflows/build-launcher-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名鍵を復元
+        uses: ./.github/actions/restore-key
+        with:
+          key: ${{ secrets.SIGN_DEBUG }}
+          path: launcher-app/debug.keystore
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.9'
+
+      # 古いゲームの真っ暗対策の部品 cnc-ddraw（MIT、https://github.com/FunkyFr3sh/cnc-ddraw）の公式配布物を同梱する
+      - name: cnc-ddraw を取ってくる
+        run: |
+          set -e
+          D=launcher-app/app/src/main/assets/cncddraw
+          mkdir -p "$D" /tmp/cnc
+          curl -fsSL -o /tmp/cnc/cnc.zip https://github.com/FunkyFr3sh/cnc-ddraw/releases/latest/download/cnc-ddraw.zip
+          unzip -o -q /tmp/cnc/cnc.zip -d /tmp/cnc/x
+          find /tmp/cnc/x -maxdepth 2 | head -30
+          cp "$(find /tmp/cnc/x -iname ddraw.dll | head -1)" "$D/ddraw.dll"
+          ls -la "$D"
+      - name: 版の番号を決める
+        run: echo "APP_BUILD=$(( ${{ github.run_number }} + 200 ))" >> "$GITHUB_ENV"
+      - name: Build APK
+        working-directory: launcher-app
+        run: gradle --no-daemon assembleRelease
+
+      - name: 署名が今の版と同じか確認（違うと上書きインストールできない）
+        run: |
+          set -e
+          S=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          GOT=$("$S" verify --print-certs launcher-app/app/build/outputs/apk/release/app-release.apk | grep -m1 SHA-256 | awk '{print $NF}')
+          [ "$GOT" = "7be7b7e0dfa0c2c896e1d4991f4b08ba756d97daa0963deebea8f2a66c6721ed" ] || { echo "::error::署名が今の版と違います"; exit 1; }
+
+      - name: 更新内容を作成
+        uses: ./.github/actions/release-notes
+        with:
+          paths: launcher-app
+
+      - name: Publish release (latest APK)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp launcher-app/app/build/outputs/apk/release/app-release.apk launcher.apk
+          cp launcher.apk launcher-v$APP_BUILD.apk
+
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: launcher-latest
+          apk: launcher-v${{ env.APP_BUILD }}.apk
+          title: 最新のホームAPK
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ntfy 通知（成功）
+        if: success()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ホームアプリ
+          tag: launcher-latest
+          status: success
+
+      - name: ntfy 通知（失敗）
+        if: failure()
+        uses: ./.github/actions/ntfy-notify
+        with:
+          topic: ${{ secrets.NTFY_TOPIC }}
+          app: ホームアプリ
+          tag: launcher-latest
+          status: failure

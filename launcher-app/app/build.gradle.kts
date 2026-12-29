@@ -11,8 +11,10 @@ android {
         applicationId = "com.chako.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "1.55"
+        // my-apps の回数（〜v73）より必ず大きくなるように 100 を足した番号
+        val build = (System.getenv("APP_BUILD") ?: "100").toInt()
+        versionCode = build
+        versionName = "1.0.$build"
     }
 
     // 毎回同じ署名にして、APK を上書きインストールできるようにする（個人用の固定キー）

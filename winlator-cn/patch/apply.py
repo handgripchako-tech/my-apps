@@ -134,3 +134,16 @@ sub2(X, "    private void exit() {\n        winHandler.stop();\n        if (envi
 sub2(X, "        ForegroundService.onPauseSession(this);",
      "        ForegroundService.onPauseSession(this);\n        com.winlator.core.VaultSaves vault = vaultSaves();\n        if (vault != null) new Thread(vault::mirror).start();")
 print("vault ok")
+
+# ---- ホームから渡されたコントローラー割り当て（pad_map）を専用の操作プロファイルにする ----
+import shutil
+shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "PadProfile.java"), base + "inputcontrols/PadProfile.java")
+E = "ExternalLaunchActivity.java"
+sub2(E, "        if (request.save) persistOverrides(container, overrides);\n",
+     "        if (request.save) persistOverrides(container, overrides);\n"
+     "        // save の後で足す（コンテナの設定には残さない）\n"
+     "        String padProfile = com.winlator.inputcontrols.PadProfile.write(this, getIntent().getStringExtra(\"pad_map\"));\n"
+     "        if (padProfile != null) {\n"
+     "            try { overrides.put(\"controlsProfile\", padProfile); }\n"
+     "            catch (JSONException e) {}\n"
+     "        }\n")

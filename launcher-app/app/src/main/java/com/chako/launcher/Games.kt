@@ -16,6 +16,7 @@ enum class Player(val label: String, val pkg: String, val color: Int) {
     NP2("PC-98", "com.chako.np2", 0xFF5B6770.toInt()),
     MSX("MSX", "com.chako.msx_app", 0xFF2A6FDB.toInt()),
     PSP("PSP", "jp.chako.psp", 0xFF1D3F72.toInt()),
+    PS2("ARMSX2改", "com.chako.armsx2", 0xFF2B2F8F.toInt()),
     WINLATOR("Winlator", "com.winlator.cn", 0xFF1F8A70.toInt()),
     ARMBAT("Armbat", "dev.armbat", 0xFF8A5A1F.toInt()),
     WOLFRIUM("Wolfrium", "org.wolfnative.library", 0xFF9A3B5B.toInt());
@@ -32,6 +33,7 @@ enum class Kind(val label: String, val player: Player, val tag: String) {
     PC98("PC-98", Player.NP2, "98"),
     MSX("MSX", Player.MSX, "MSX"),
     PSP("PSP", Player.PSP, "PSP"),
+    PS2("PS2", Player.PS2, "PS2"),
     WINDOWS("Windows", Player.WINLATOR, "WIN"),
     ARMBAT("32bitアプリ", Player.ARMBAT, "32B");
 }
@@ -62,6 +64,53 @@ object Scanner {
     } catch (e: Exception) {
         false
     }
+    /** .iso / .bin が PS2 のものか（ルートの SYSTEM.CNF に BOOT2 がある。PS1 は BOOT） */
+    fun isPs2Iso(f: File): Boolean = try {
+        java.io.RandomAccessFile(f, "r").use { r ->
+            fun le32(b: ByteArray, o: Int) = (b[o].toInt() and 255) or ((b[o + 1].toInt() and 255) shl 8) or
+                ((b[o + 2].toInt() and 255) shl 16) or ((b[o + 3].toInt() and 255) shl 24)
+            // 1セクタの大きさと中身の始まり: ISO は 2048/0、CD の生 bin は 2352/24（MODE2）か 2352/16（MODE1）
+            var size = 2048L
+            var skip = 0L
+            fun read(lba: Long, len: Int): ByteArray {
+                val out = ByteArray(len)
+                var done = 0
+                var n = lba
+                while (done < len) {
+                    r.seek(n * size + skip)
+                    val c = minOf(2048, len - done)
+                    r.readFully(out, done, c)
+                    done += c
+                    n++
+                }
+                return out
+            }
+            var pvd: ByteArray? = null
+            for ((s, k) in listOf(2048L to 0L, 2352L to 24L, 2352L to 16L)) {
+                size = s
+                skip = k
+                if (r.length() < 17 * s) continue
+                val p = read(16, 2048)
+                if (String(p, 1, 5, Charsets.ISO_8859_1) == "CD001") {
+                    pvd = p
+                    break
+                }
+            }
+            val v = pvd ?: return false
+            val buf = read(le32(v, 156 + 2).toLong(), le32(v, 156 + 10).coerceIn(1, 16384))
+            // ディレクトリの記録は、名前の 31 バイト前に先頭位置、23 バイト前に大きさがある
+            val at = String(buf, Charsets.ISO_8859_1).indexOf("SYSTEM.CNF")
+            if (at < 33) return false
+            val cnf = read(le32(buf, at - 31).toLong(), le32(buf, at - 23).coerceIn(1, 2048))
+            String(cnf, Charsets.ISO_8859_1).contains("BOOT2")
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    /** chd / cso は中を見ずに、「ps2」という名前のフォルダの下にあれば PS2 とする */
+    private fun inPs2Folder(f: File) = f.parent?.split('/')?.any { it.equals("ps2", true) } == true
+
     private val skipDirs = setOf("android", "dcim", "pictures", "movies", "music", "notifications",
         "ringtones", "alarms", "podcasts", "audiobooks", "recordings")
 
@@ -91,8 +140,9 @@ object Scanner {
             val k = when (ext) {
                 in pc98Ext -> Kind.PC98
                 in msxExt -> Kind.MSX
-                in pspExt -> Kind.PSP
-                "iso" -> if (isPspIso(f)) Kind.PSP else null
+                in pspExt -> if (ext != "pbp" && inPs2Folder(f)) Kind.PS2 else Kind.PSP
+                "iso" -> if (isPspIso(f)) Kind.PSP else if (isPs2Iso(f)) Kind.PS2 else null
+                "bin" -> if (isPs2Iso(f)) Kind.PS2 else null
                 else -> null
             } ?: continue
             if (seen.add(f.path)) out.add(Game(f.path, f.nameWithoutExtension, k))
@@ -203,8 +253,10 @@ object Launch {
                     .putExtra("launch_id", "gamelauncher:" + dir.path)
                     .also { i ->
                         wl.forEach { (k, v) ->
-                            if (v.isNotBlank() && k !in setOf("exe", "dxwrapper", "cncddraw", "fit", "args", "box64")) i.putExtra(k, v)
+                            if (v.isNotBlank() && k !in setOf("exe", "dxwrapper", "cncddraw", "fit", "args", "box64", "pad")) i.putExtra(k, v)
                         }
+                        // コントローラーの割り当て（winlator-cn がこれから専用の操作プロファイルを作る）
+                        wl["pad"]?.takeIf { it.isNotBlank() }?.let { i.putExtra("pad_map", it) }
                         val ov = org.json.JSONObject()
                         // wined3d_gl / wined3d_gdi は wined3d ＋ 描き方（renderer）の指定にする（Tyranor と同じやり方）
                         when (val dx = wl["dxwrapper"] ?: "") {
@@ -240,6 +292,14 @@ object Launch {
                 Intent(Intent.ACTION_VIEW)
                     .setClassName(p.pkg, "org.ppsspp.ppsspp.PpssppActivity")
                     .setData(android.net.Uri.fromFile(f))
+            }
+            // ARMSX2 のホーム画面ショートカットと同じ呼び方（path にファイルの場所）
+            Player.PS2 -> {
+                if (!f.isFile) return "PS2 は ISO / BIN / CHD / CSO のファイルを選んでください"
+                Intent(Intent.ACTION_VIEW)
+                    .setClassName(p.pkg, "com.armsx2.Main")
+                    .putExtra("path", g.path)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             // Armbat のホーム画面ショートカットと同じ呼び方（launch にパッケージ名）
             Player.ARMBAT -> {

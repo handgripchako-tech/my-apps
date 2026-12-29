@@ -866,6 +866,8 @@ class MainActivity : Activity() {
                 window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         } catch (e: Exception) {
         }
+        if (!prefs.getBoolean("f5_games_done", false))
+            prefs.edit().putString("f4", GAMES).putBoolean("f5_games_done", true).apply()
         initBeep()
         buildUi()
         if (savedInstanceState == null && !win && !term && !mac) showBoot()
@@ -1904,6 +1906,7 @@ class MainActivity : Activity() {
                 val bmp = when {
                     v.isEmpty() -> null
                     v == DIAL -> winGeneric(10)
+                    v == GAMES -> winGeneric(5)
                     else -> all.firstOrNull { it.pkg == v }?.let { winIcon(it) } ?: winGeneric(0)
                 }
                 cell.addView(ImageView(this).apply {
@@ -2210,6 +2213,7 @@ class MainActivity : Activity() {
                 val bmp = when {
                     v.isEmpty() -> macDoc(11)
                     v == DIAL -> macDoc(10)
+                    v == GAMES -> macDoc(5)
                     else -> all.firstOrNull { it.pkg == v }?.let { macIcon(it) } ?: macDoc(0)
                 }
                 cell.addView(ImageView(this).apply {
@@ -2397,6 +2401,7 @@ class MainActivity : Activity() {
             val bmp = when {
                 v.isEmpty() -> null
                 v == DIAL -> winGeneric(10)
+                v == GAMES -> winGeneric(5)
                 else -> all.firstOrNull { it.pkg == v }?.let { winIcon(it) } ?: winGeneric(0)
             }
             cell.addView(ImageView(this).apply {
@@ -2442,6 +2447,18 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
+    /** GAMES のドット絵（16x16のゲームパッド） */
+    private fun padIcon(): Bitmap {
+        val art = arrayOf(
+            "................", "................", "................", "................",
+            "...####..####...", "..############..", ".###.########.#.", ".##...########..",
+            ".###.########.#.", ".##############.", ".#####....#####.", ".####......####.",
+            "..##........##..", "................", "................", "................")
+        val b = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 16) for (x in 0 until 16) if (art[y][x] == '#') b.setPixel(x, y, T_GREEN)
+        return b
+    }
+
     /** ドック: F1〜F5はドット絵アイコン付き、F6〜F10は従来の文字だけ */
     private fun buildTermFkeys() {
         fbar.removeAllViews()
@@ -2453,7 +2470,7 @@ class MainActivity : Activity() {
                 val name = if (v.isEmpty()) "-" else fLabel(v)
                 if (line == 0) {
                     val app = if (v.isEmpty() || v == DIAL) null else all.firstOrNull { it.pkg == v }
-                    row.addView(iconCell(app, "F${i + 1} $name", 11f, 20).apply {
+                    row.addView(iconCell(app, "F${i + 1} $name", 11f, 20, if (v == GAMES) padIcon() else null).apply {
                         setOnClickListener { beep(); runF(i) }
                         setOnLongClickListener { pickForF(i); true }
                     }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -2634,6 +2651,7 @@ class MainActivity : Activity() {
     private fun fLabel(v: String): String = when {
         v.isEmpty() -> ""
         v == DIAL -> "電話"
+        v == GAMES -> "GAMES"
         else -> all.firstOrNull { it.pkg == v }?.label ?: "----"
     }
 
@@ -3211,6 +3229,7 @@ class MainActivity : Activity() {
             when {
                 v.isEmpty() -> pickForF(i) // 空のFキーをタップ → 割り当て画面
                 v == DIAL -> startActivity(Intent(Intent.ACTION_DIAL))
+                v == GAMES -> enter(GAMES)
                 else -> all.firstOrNull { it.pkg == v }?.let { launch(it) }
             }
         } catch (e: Exception) {
@@ -3222,12 +3241,14 @@ class MainActivity : Activity() {
         val names = ArrayList<String>()
         names.add("(解除)")
         names.add("電話")
+        names.add("GAMES")
         all.forEach { names.add(it.label) }
         pcMenu("F${i + 1} に割り当て", names) { which ->
             when (which) {
                 0 -> setFkey(i, "")
                 1 -> setFkey(i, DIAL)
-                else -> setFkey(i, all[which - 2].pkg)
+                2 -> setFkey(i, GAMES)
+                else -> setFkey(i, all[which - 3].pkg)
             }
         }
     }
@@ -3347,6 +3368,7 @@ class MainActivity : Activity() {
             Player.NP2 -> "98"
             Player.MSX -> "MSX"
             Player.PSP -> "PSP"
+            Player.PS2 -> "PS2"
             Player.WINLATOR -> "WIN"
             Player.ARMBAT -> "32B"
             Player.WOLFRIUM -> "WFR"
@@ -3517,9 +3539,115 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- 実物コントローラーの割り当て（ゲームごと。winlator-cn に起動時に渡す） ----------
+
+    // 表示名と Android の keyCode（スティックは winlator の軸番号 -1〜-8）
+    private val padButtons = listOf(
+        "A" to 96, "B" to 97, "X" to 99, "Y" to 100,
+        "L1" to 102, "R1" to 103, "L2" to 104, "R2" to 105,
+        "START" to 108, "SELECT" to 109, "L3（左押込）" to 106, "R3（右押込）" to 107,
+        "十字 上" to 19, "十字 下" to 20, "十字 左" to 21, "十字 右" to 22,
+        "左スティック 上" to -4, "左スティック 下" to -3, "左スティック 左" to -1, "左スティック 右" to -2,
+        "右スティック 上" to -8, "右スティック 下" to -7, "右スティック 左" to -5, "右スティック 右" to -6,
+    )
+
+    private val padChoices: List<Pair<String, String>> = listOf(
+        "そのまま（ゲームパッド）" to "",
+        "Enter" to "KEY_ENTER", "Esc" to "KEY_ESC", "Space" to "KEY_SPACE",
+        "Shift" to "KEY_SHIFT_L", "Ctrl" to "KEY_CTRL_L", "Alt" to "KEY_ALT_L", "Tab" to "KEY_TAB",
+        "BackSpace" to "KEY_BKSP", "Delete" to "KEY_DEL",
+        "矢印 上" to "KEY_UP", "矢印 下" to "KEY_DOWN", "矢印 左" to "KEY_LEFT", "矢印 右" to "KEY_RIGHT",
+        "PageUp" to "KEY_PG_UP", "PageDown" to "KEY_PG_DOWN", "Home" to "KEY_HOME", "End" to "KEY_END",
+        "左クリック" to "MOUSE_LEFT_BUTTON", "右クリック" to "MOUSE_RIGHT_BUTTON", "中クリック" to "MOUSE_MIDDLE_BUTTON",
+        "ホイール 上" to "MOUSE_SCROLL_UP", "ホイール 下" to "MOUSE_SCROLL_DOWN",
+        "マウス移動 上" to "MOUSE_MOVE_UP", "マウス移動 下" to "MOUSE_MOVE_DOWN",
+        "マウス移動 左" to "MOUSE_MOVE_LEFT", "マウス移動 右" to "MOUSE_MOVE_RIGHT",
+    ) + ('A'..'Z').map { it.toString() to "KEY_$it" } +
+        ('0'..'9').map { it.toString() to "KEY_$it" } +
+        (1..12).map { "F$it" to "KEY_F$it" }
+
+    private fun padMap(json: String?): MutableMap<Int, String> {
+        val m = linkedMapOf<Int, String>()
+        if (json.isNullOrBlank()) return m
+        try {
+            val o = org.json.JSONObject(json)
+            o.keys().forEach { k -> m[k.toInt()] = o.getString(k) }
+        } catch (e: Exception) {
+        }
+        return m
+    }
+
+    private fun savePad(g: Game, m: Map<Int, String>) {
+        val o = org.json.JSONObject()
+        m.forEach { (k, v) -> o.put(k.toString(), v) }
+        setWl(g, "pad", if (m.isEmpty()) "" else o.toString())
+    }
+
+    private fun padSummary(json: String?): String {
+        val n = padMap(json).size
+        return if (n == 0) "標準" else "${n}個 割り当て"
+    }
+
+    private fun padPreset(kind: Int): Map<Int, String> {
+        val arrows = mapOf(19 to "KEY_UP", 20 to "KEY_DOWN", 21 to "KEY_LEFT", 22 to "KEY_RIGHT")
+        val mouse = mapOf(-4 to "MOUSE_MOVE_UP", -3 to "MOUSE_MOVE_DOWN", -1 to "MOUSE_MOVE_LEFT", -2 to "MOUSE_MOVE_RIGHT")
+        return when (kind) {
+            // ノベル: 決定・戻る・スキップ・マウス
+            0 -> arrows + mouse + mapOf(96 to "KEY_ENTER", 97 to "MOUSE_RIGHT_BUTTON", 99 to "MOUSE_LEFT_BUTTON",
+                100 to "KEY_SPACE", 103 to "KEY_CTRL_L", 102 to "MOUSE_SCROLL_UP", 108 to "KEY_ESC")
+            // RPG（ツクール系など）: Z 決定 / X 取消 / Shift ダッシュ
+            1 -> arrows + mapOf(-4 to "KEY_UP", -3 to "KEY_DOWN", -1 to "KEY_LEFT", -2 to "KEY_RIGHT",
+                96 to "KEY_Z", 97 to "KEY_X", 99 to "KEY_SHIFT_L", 100 to "KEY_ESC",
+                102 to "KEY_PG_UP", 103 to "KEY_PG_DOWN", 108 to "KEY_ESC")
+            // マウス中心
+            else -> arrows + mouse + mapOf(96 to "MOUSE_LEFT_BUTTON", 97 to "MOUSE_RIGHT_BUTTON",
+                102 to "MOUSE_SCROLL_UP", 103 to "MOUSE_SCROLL_DOWN", 108 to "KEY_ESC", 109 to "KEY_ENTER")
+        }
+    }
+
+    private fun padMenu(g: Game, back: Boolean = true) {
+        val m = padMap(winlatorOpts(g)["pad"])
+        fun label(v: String?) = padChoices.firstOrNull { it.second == (v ?: "") }?.first ?: v ?: ""
+        val head = listOf("← 戻る", "型から選ぶ", "他のゲームから写す", "全部 消す（標準）")
+        val items = head + padButtons.map { (n, k) -> n + " : " + (if (m[k] == null) "-" else label(m[k])) }
+        pcMenu("コントローラー（${gameTitle(g)}）", items) { w ->
+            when (w) {
+                0 -> winlatorMenu(g)
+                1 -> pcMenu("型から選ぶ（今の割り当ては置き換え）", listOf("ノベル用", "RPG用（Z/X/Shift）", "マウス中心")) { i ->
+                    savePad(g, padPreset(i))
+                    padMenu(g)
+                }
+                2 -> {
+                    val others = prefs.all.keys.filter { it.startsWith("gwl:pad:") && it != "gwl:pad:" + g.path }.sorted()
+                    if (others.isEmpty()) {
+                        android.widget.Toast.makeText(this, "割り当て済みのゲームがありません", android.widget.Toast.LENGTH_SHORT).show()
+                        padMenu(g)
+                    } else {
+                        pcMenu("どのゲームから写す？", others.map { File(it.removePrefix("gwl:pad:")).name }) { i ->
+                            setWl(g, "pad", prefs.getString(others[i], "") ?: "")
+                            padMenu(g)
+                        }
+                    }
+                }
+                3 -> {
+                    savePad(g, emptyMap())
+                    padMenu(g)
+                }
+                else -> {
+                    val (name, code) = padButtons[w - head.size]
+                    pcMenu("$name に割り当て", padChoices.map { it.first }) { i ->
+                        if (padChoices[i].second.isEmpty()) m.remove(code) else m[code] = padChoices[i].second
+                        savePad(g, m)
+                        padMenu(g)
+                    }
+                }
+            }
+        }
+    }
+
     // ---------- Winlator のゲームごとの設定（空 = Winlator の標準のまま） ----------
 
-    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw", "fit", "args", "box64")
+    private val wlKeys = listOf("exe", "container_name", "screen_size", "dxwrapper", "graphics_driver", "cncddraw", "fit", "args", "box64", "pad")
 
     private fun winlatorOpts(g: Game): Map<String, String> =
         wlKeys.associateWith { prefs.getString("gwl:$it:" + g.path, "") ?: "" }.filterValues { it.isNotBlank() }
@@ -3545,6 +3673,7 @@ class MainActivity : Activity() {
             "起動オプション: " + (o["args"] ?: "なし"),
             "Box64 の版: " + show("box64") + "（軽さが変わる）",
             "全部 標準に戻す",
+            "コントローラー: " + padSummary(o["pad"]),
         )
         pcMenu("Winlator（${gameTitle(g)}）", items) { w ->
             when (w) {
@@ -3607,6 +3736,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+                10 -> padMenu(g)
                 9 -> {
                     CncDdraw.apply(this, File(g.path).let { if (it.isDirectory) it else it.parentFile!! }, false)
                     wlKeys.forEach { setWl(g, it, "") }
