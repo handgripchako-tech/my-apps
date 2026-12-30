@@ -1,10 +1,7 @@
 name: build-music-app
 
+# 音楽アプリは test-server-backup に移した（2026-12-31）。コードもそちらが正本
 on:
-  push:
-    paths:
-      - 'music-app/**'
-      - '.github/workflows/build-music-app.yml'
   workflow_dispatch:
 
 permissions:
