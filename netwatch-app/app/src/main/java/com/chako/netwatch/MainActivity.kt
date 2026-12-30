@@ -325,6 +325,7 @@ class MainActivity : Activity() {
             }
             ui.post {
                 verifying = false
+                blocked = Rules.blocked(this)
                 lastVerify = v
                 if (fixed && v.bad.isEmpty()) toast("外れていた遮断を掛け直しました")
                 updateStatus()

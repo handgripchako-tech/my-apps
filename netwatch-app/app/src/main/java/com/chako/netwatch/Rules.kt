@@ -1,6 +1,7 @@
 package com.chako.netwatch
 
 import android.content.Context
+import android.content.pm.PackageManager
 
 /**
  * 遮断するアプリの一覧（保存）と、それを Android に反映する処理。
@@ -31,6 +32,20 @@ object Rules {
             .putStringSet("blocked", HashSet(set)).apply()
     }
 
+    /** アンインストール済みのアプリを遮断リストから外す */
+    private fun prune(ctx: Context) {
+        val s = blocked(ctx)
+        val gone = s.filter {
+            try {
+                ctx.packageManager.getPackageInfo(it, 0)
+                false
+            } catch (e: PackageManager.NameNotFoundException) {
+                true
+            }
+        }
+        if (gone.isNotEmpty()) save(ctx, s - gone.toSet())
+    }
+
     /** 1つのアプリを遮断／許可する。戻り値は（成功したか, メッセージ） */
     fun set(ctx: Context, pkg: String, block: Boolean): Pair<Boolean, String> {
         if (!PKG_RE.matches(pkg)) return false to "名前が変です: $pkg"
@@ -49,6 +64,7 @@ object Rules {
 
     /** 保存してある遮断を全部掛け直す（起動時・Shizuku 再接続時） */
     fun applyAll(ctx: Context): Pair<Boolean, String> {
+        prune(ctx)
         val list = blocked(ctx).filter { PKG_RE.matches(it) && it !in PROTECTED }
         if (list.isEmpty()) return true to ""
         val sb = StringBuilder("cmd connectivity set-chain3-enabled true")
@@ -76,6 +92,7 @@ object Rules {
      * 遮断リスト（chain3）自体が無効なら、全部「外れている」扱い。
      */
     fun verify(ctx: Context): Verify {
+        prune(ctx)
         val list = blocked(ctx).filter { PKG_RE.matches(it) && it !in PROTECTED }
         if (list.isEmpty()) return Verify(emptyList(), emptyList(), emptyList(), "")
         val sb = StringBuilder("echo \"#chain \$(cmd connectivity get-chain3-enabled)\"")
