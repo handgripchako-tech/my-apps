@@ -50,6 +50,10 @@ class BrowserActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val scheme = request.url.scheme
+                if (scheme == "magnet") {
+                    magnet(request.url.toString())
+                    return true
+                }
                 // 他のアプリを呼び出すリンクは開かない
                 return !(scheme == "http" || scheme == "https" || scheme == "blob" || scheme == "data")
             }
@@ -115,6 +119,14 @@ class BrowserActivity : Activity() {
                 Toast.makeText(this, "消しました", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("やめる", null).show()
+    }
+
+    private fun magnet(url: String) {
+        AlertDialog.Builder(this).setTitle("torrent")
+            .setMessage("マグネットリンクをサーバー(NAS)で落としますか？\n（自宅のIPアドレスは相手に見えます）")
+            .setPositiveButton("落とす") { _, _ -> toServer(url, null, null, null) }
+            .setNegativeButton("やめる", null)
+            .show()
     }
 
     private fun found(url: String, ua: String?, disposition: String?, type: String?, length: Long) {

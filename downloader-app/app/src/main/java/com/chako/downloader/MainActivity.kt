@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Patterns
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -22,8 +23,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
+private const val PICK_TORRENT = 1
 internal const val DEFAULT_BASE = "https://test-server.tail71fb16.ts.net"
 
 /** 大きいファイルを「サーバー(NAS)」か「スマホ」に落とす。どちらもこの画面を閉じても続く。 */
@@ -56,7 +59,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = column().apply { setPadding(dp(12), dp(12), dp(12), dp(24)) }
-        input = EditText(this).apply { hint = "https://… のURL"; maxLines = 3 }
+        input = EditText(this).apply { hint = "https://… か magnet:… のリンク"; maxLines = 3 }
         root.addView(input)
         root.addView(row(
             button("貼り付け") { paste() },
@@ -70,6 +73,7 @@ class MainActivity : Activity() {
         root.addView(row(button("アプリ内ブラウザで開く（リンクが取れないとき）") {
             openBrowser(input.text.toString().trim())
         }))
+        root.addView(row(button("torrentファイルを選んで追加") { pickTorrent() }))
         root.addView(title("スマホ"))
         phoneList = column(); root.addView(phoneList)
         root.addView(title("サーバー"))
@@ -88,13 +92,25 @@ class MainActivity : Activity() {
     override fun onDestroy() { super.onDestroy(); net.shutdown() }
 
     private fun receive(i: Intent?) {
+        if (i?.action == Intent.ACTION_VIEW) {
+            val data = i.data ?: return
+            if (data.scheme == "magnet") {
+                input.setText(data.toString())
+                askTorrent("マグネットリンク") { toServer() }
+            } else askTorrent("torrentファイル") { sendTorrent(data) }
+            return
+        }
         if (i?.action != Intent.ACTION_SEND) return
+        @Suppress("DEPRECATION")
+        val stream = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        if (stream != null) return askTorrent("torrentファイル") { sendTorrent(stream) }
         val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
         val u = findUrl(text)
         input.setText(u ?: text)
         asking?.dismiss()
         val n = ++shareCount
         if (u == null) return
+        if (u.startsWith("magnet:")) return askTorrent("マグネットリンク") { toServer() }
         toast("リンクを確認しています…")
         net.execute {
             val cookie = CookieManager.getInstance().getCookie(u)
@@ -115,10 +131,60 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun askTorrent(what: String, ok: () -> Unit) {
+        asking?.dismiss()
+        asking = AlertDialog.Builder(this).setTitle("torrent")
+            .setMessage("$what をサーバー(NAS)で落としますか？\n（自宅のIPアドレスは相手に見えます）")
+            .setPositiveButton("落とす") { _, _ -> ok() }
+            .setNegativeButton("やめる", null)
+            .show()
+    }
+
+    private fun pickTorrent() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_TORRENT)
+        } catch (e: Exception) {
+            toast("ファイルを選べるアプリがありません")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_TORRENT && resultCode == RESULT_OK) data?.data?.let { sendTorrent(it) }
+    }
+
+    private fun sendTorrent(file: Uri) {
+        val from = base
+        net.execute {
+            val result = runCatching {
+                val bytes = contentResolver.openInputStream(file)!!.use { s ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(65536)
+                    while (true) {
+                        val n = s.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > 8 shl 20) error("torrentファイルではないようです（大きすぎます）")
+                    }
+                    out.toByteArray()
+                }
+                Net.request("$from/dl/api/torrent",
+                    JSONObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
+            }
+            ui.post {
+                result.fold({ toast("サーバーに追加しました"); lastServer = ""; loadServer() },
+                    { toast(it.message ?: "失敗しました") })
+            }
+        }
+    }
+
     private fun openBrowser(u: String) =
         startActivity(Intent(this, BrowserActivity::class.java).putExtra("url", u))
 
     private fun findUrl(text: String): String? {
+        Regex("magnet:\\?\\S+").find(text)?.let { return it.value }
         val m = Patterns.WEB_URL.matcher(text)
         while (m.find()) if (m.group().startsWith("http")) return m.group()
         return null
@@ -133,8 +199,9 @@ class MainActivity : Activity() {
 
     private fun url(): String? {
         val u = input.text.toString().trim()
-        if (!(u.startsWith("http://") || u.startsWith("https://")) || u.any { it.isWhitespace() }) {
-            toast("http または https のURLを入れてください")
+        val ok = u.startsWith("http://") || u.startsWith("https://") || u.startsWith("magnet:?")
+        if (!ok || u.any { it.isWhitespace() }) {
+            toast("http・https・magnet のリンクを入れてください")
             return null
         }
         return u
@@ -150,6 +217,7 @@ class MainActivity : Activity() {
 
     private fun toPhone() {
         val u = url() ?: return
+        if (u.startsWith("magnet:")) return toast("マグネットリンクはサーバー(NAS)に保存してください")
         input.setText("")
         toast("ファイル名を確認しています…")
         net.execute {
@@ -250,7 +318,7 @@ class MainActivity : Activity() {
             val done = j.getLong("done")
             val total = j.getLong("total")
             val state = when (status) {
-                "active" -> "ダウンロード中 ${size(j.getLong("speed"))}/秒"
+                "active" -> if (total == 0L) "相手を探しています" else "ダウンロード中 ${size(j.getLong("speed"))}/秒"
                 "waiting" -> "順番待ち"
                 "paused" -> "一時停止"
                 "error" -> "失敗: ${j.optString("error")}"
@@ -282,7 +350,7 @@ class MainActivity : Activity() {
             serverList.addView(label("$name\n${size(f.getLong("size"))}"))
             serverList.addView(row(button("スマホに取り込む") {
                 val u = "$base/dl/api/file?name=" + Uri.encode(name)
-                enqueue(u, Net.safeName(name), null)
+                enqueue(u, Net.safeName(name.substringAfterLast('/')), null)
             }))
         }
         if (jobs.length() == 0 && files.length() == 0 && error.isEmpty()) serverList.addView(label("なし"))
