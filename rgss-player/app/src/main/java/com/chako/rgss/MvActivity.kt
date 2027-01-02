@@ -61,6 +61,24 @@ class MvActivity : Activity() {
                 };
                 fsys.pop=function(){if(stack.pop()!==false)return pop.call(this);};
               },200);
+              // 画面が真っ暗のまま進まない対策: MV/MZ はページにフォーカスが無いと場面の更新を飛ばすので、
+              // 常に「操作中」とみなす（裏に回ったときは WebView.onPause で止まる）
+              var ft=setInterval(function(){
+                var sm=window.SceneManager;if(!sm||!sm.isGameActive)return;clearInterval(ft);
+                var orig=sm.isGameActive,told=false;
+                sm.isGameActive=function(){
+                  if(!told&&!orig.call(this)){told=true;console.log('[probe] フォーカス無しを検出。更新は止めずに続ける');}
+                  return true;
+                };
+              },100);
+              // 念のため: 描画の繰り返しが止まっていたら動かし直す（エラー画面のときは触らない）
+              var errorShown=function(){var G=window.Graphics;return !!(G&&(G._errorShowed||(G._errorPrinter&&G._errorPrinter.innerHTML)));};
+              var restarted=0;
+              setInterval(function(){
+                var app=window.Graphics&&Graphics._app;
+                if(!app||!app.ticker||app.ticker.started||errorShown()||restarted>=3)return;
+                restarted++;app.start();console.log('[probe] 止まっていた更新を再開 '+restarted+'回目');
+              },3000);
               // MV: ゲーム画面がはみ出さないように、縦横の小さい方の倍率に合わせる（下が見切れるゲーム対策）
               var told2=false;
               setInterval(function(){
@@ -131,6 +149,7 @@ class MvActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                view.requestFocus()
                 view.evaluateJavascript(PROBE, null)
                 for (js in listOf("chako_cheat_mz.js", "chako_nav_mz.js")) {
                     view.evaluateJavascript(assets.open(js).bufferedReader().use { it.readText() }, null)
@@ -170,6 +189,8 @@ class MvActivity : Activity() {
             setMargins(0, (8 * dp).toInt(), (8 * dp).toInt(), 0)
         })
         setContentView(root)
+        web.isFocusableInTouchMode = true
+        web.requestFocus()
         hideBars()
         web.loadUrl("https://$host/index.html")
     }
@@ -276,7 +297,10 @@ class MvActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideBars()
+        if (hasFocus) {
+            hideBars()
+            if (::web.isInitialized) web.requestFocus()
+        }
     }
 
     override fun onPause() {
